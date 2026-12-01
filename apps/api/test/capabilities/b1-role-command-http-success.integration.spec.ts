@@ -394,15 +394,6 @@ integration('P5-057 B1 — authenticated HTTP successful appointment and replay'
       where: { id: 'B1_GLOBAL' },
     })).epoch).toBe(9n);
 
-    // Opt-in local continuation of this existing fixture with real Chromium/Nest/PG.
-    // The default CI suite stays independent of local browser setup.
-    if (process.env.B1_LOCAL_BROWSER_ACCEPTANCE === '1') {
-      const { runB1LocalBrowserAcceptance } = await import('../helpers/b1-local-browser-acceptance');
-      await runB1LocalBrowserAcceptance({
-        app, db, schema, admin, issuer, principal: target, pht: vice, person,
-      });
-    }
-
     // G4 independent-source regression: an authorized technical source is
     // emulated ONLY in this disposable schema. This does not approve any
     // production technical-direct issuance or revocation.
@@ -501,5 +492,121 @@ integration('P5-057 B1 — authenticated HTTP successful appointment and replay'
     expect((await db.authorizationState.findUniqueOrThrow({
       where: { id: 'B1_GLOBAL' },
     })).epoch).toBe(12n);
+
+    // Two concurrent real HTTP requests, distinct idempotency keys, same CAS epoch.
+    // Keep this after the deterministic G3/G4 sequence and before browser mutation.
+    const racePeople = await Promise.all(['race-a', 'race-b', 'race-c'].map(person));
+    for (const candidate of racePeople) {
+      await db.staffProfile.create({ data: {
+        userId: candidate.id, displayName: 'Synthetic B1 race staff', isTeachingStaff: true,
+      } });
+      for (const key of personalKeys) {
+        await db.capabilityGrant.create({ data: {
+          userId: candidate.id, capabilityKey: key, scopeType: 'PERSONAL',
+          validFrom: before, grantedByUserId: issuer.id,
+        } });
+      }
+    }
+    let raceEpoch = 12n;
+    const raceIds = racePeople.map((candidate) => candidate.id);
+    for (const { role, seat, keys } of [
+      { role: 'PRINCIPAL', seat: principal, keys: principalKeys },
+      { role: 'VICE_PRINCIPAL_ACADEMIC', seat: academic, keys: vpKeys },
+    ] as const) {
+      const runRace = async (
+        left: Record<string, string>, right: Record<string, string>, operation: string,
+      ) => {
+        const requests = [left, right].map((payload) => ({
+          ...payload, role, operation, expectedSeatVersion: seat.policyVersion.toString(),
+          expectedAuthorizationEpoch: raceEpoch.toString(), requestKey: 'b1-race-' + randomUUID(),
+        }));
+        const responses = await Promise.all(requests.map((payload) =>
+          agent.post(endpoint).set('Origin', testOrigin).send(payload)));
+        expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+        const winner = responses.findIndex((response) => response.status === 200);
+        expect(responses[winner].body.state).toBe('APPLIED');
+        expect(await db!.accessCommand.count({ where: {
+          requestKey: { in: requests.map((payload) => payload.requestKey) },
+        } })).toBe(1);
+        raceEpoch += 1n;
+        expect((await db!.authorizationState.findUniqueOrThrow({
+          where: { id: 'B1_GLOBAL' },
+        })).epoch).toBe(raceEpoch);
+        return responses[winner].body as { targetUserId: string; appointmentId: string; sourcesOpened: number; sourcesClosed: number };
+      };
+      const assertRights = async (incumbent: string | null) => {
+        const active = await db!.roleAppointment.findMany({ where: {
+          seatId: seat.id, validUntil: null, cancelledAt: null,
+        }, select: { userId: true } });
+        expect(active.map((appointment) => appointment.userId)).toEqual(incumbent ? [incumbent] : []);
+        for (const userId of raceIds) {
+          const grants = await db!.capabilityGrant.findMany({ where: {
+            userId, scopeType: 'SCHOOL_WIDE', revokedAt: null,
+          }, select: { capabilityKey: true } });
+          expect(grants.map((grant) => grant.capabilityKey).sort())
+            .toEqual(userId === incumbent ? [...keys].sort() : []);
+          expect(await db!.capabilityGrant.count({ where: {
+            userId, scopeType: 'PERSONAL', revokedAt: null,
+          } })).toBe(personalKeys.length);
+        }
+      };
+      const appointed = await runRace(
+        { targetUserId: raceIds[0] }, { targetUserId: raceIds[1] }, 'APPOINT',
+      );
+      expect(appointed.sourcesOpened).toBe(keys.size);
+      await assertRights(appointed.targetUserId);
+      await new Promise((done) => setTimeout(done, 30));
+      const candidates = raceIds.filter((id) => id !== appointed.targetUserId);
+      const transfer = {
+        previousUserId: appointed.targetUserId, expectedAppointmentId: appointed.appointmentId,
+      };
+      const transferred = await runRace(
+        { ...transfer, targetUserId: candidates[0] },
+        { ...transfer, targetUserId: candidates[1] }, 'TRANSFER',
+      );
+      expect(transferred.sourcesOpened).toBe(keys.size);
+      expect(transferred.sourcesClosed).toBe(keys.size);
+      await assertRights(transferred.targetUserId);
+      await new Promise((done) => setTimeout(done, 30));
+      const dismiss = {
+        targetUserId: transferred.targetUserId, expectedAppointmentId: transferred.appointmentId,
+      };
+      const dismissed = await runRace(dismiss, dismiss, 'DISMISS');
+      expect(dismissed.sourcesClosed).toBe(keys.size);
+      await assertRights(null);
+    }
+    expect(raceEpoch).toBe(18n);
+    expect((await db.capabilityGrant.findUniqueOrThrow({
+      where: { id: directG4.grantId },
+    })).revokedAt).toBeNull();
+
+    // DTO edge cases must fail before any mutation, including oversized epoch.
+    for (const invalid of [
+      { previousUserId: null, expectedAuthorizationEpoch: raceEpoch.toString(), status: 403 },
+      { expectedAppointmentId: null, expectedAuthorizationEpoch: raceEpoch.toString(), status: 403 },
+      { expectedAuthorizationEpoch: '9223372036854775808', status: 409 },
+    ]) {
+      const { status, ...fields } = invalid;
+      const requestKey = 'b1-invalid-' + randomUUID();
+      const response = await agent.post(endpoint).set('Origin', testOrigin).send({
+        operation: 'APPOINT', role: 'PRINCIPAL', targetUserId: raceIds[0],
+        expectedSeatVersion: principal.policyVersion.toString(), requestKey, ...fields,
+      });
+      expect(response.status).toBe(status);
+      expect(await db.accessCommand.count({ where: { requestKey } })).toBe(0);
+      expect((await db.authorizationState.findUniqueOrThrow({
+        where: { id: 'B1_GLOBAL' },
+      })).epoch).toBe(raceEpoch);
+    }
+
+    // Opt-in local continuation of this existing fixture with real Chromium/Nest/PG.
+    // The default CI suite stays independent of local browser setup.
+    if (process.env.B1_LOCAL_BROWSER_ACCEPTANCE === '1') {
+      const { runB1LocalBrowserAcceptance } = await import('../helpers/b1-local-browser-acceptance');
+      await runB1LocalBrowserAcceptance({
+        app, db, schema, admin, issuer, principal: target, pht: vice, person,
+      });
+    }
+
   }, 300_000);
 });

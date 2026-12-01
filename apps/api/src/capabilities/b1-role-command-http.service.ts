@@ -1,4 +1,5 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { materializeB1RoleGrants } from './b1-approved-role-policy';
 import { B1_STAGED_SOURCE_KEYS, b1FullRoleSourceKeys } from './b1-role-command-writer';
@@ -141,6 +142,18 @@ export class B1RoleCommandHttpService {
       throw new ForbiddenException('B1_CUTOVER_NOT_AUTHORIZED');
     }
     // This route never reads actorId, seat, issuer or scope from request body.
-    return this.writer.execute(command, { userId: actorUserId, requestId });
+    try {
+      return await this.writer.execute(command, { userId: actorUserId, requestId });
+    } catch (error) {
+      // Only known aborted transaction conflicts become 409. Do not replay
+      // privileged commands or mask unknown database failures.
+      if (error instanceof Prisma.PrismaClientKnownRequestError &&
+          (error.code === 'P2034' ||
+            (error.code === 'P2010' &&
+              ['40001', '40P01'].includes(String(error.meta?.code))))) {
+        throw new ConflictException('B1_CONCURRENT_COMMAND_CONFLICT');
+      }
+      throw error;
+    }
   }
 }
