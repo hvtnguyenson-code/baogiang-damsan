@@ -24,6 +24,7 @@ interface DbState {
   now: Date; seq: number; users: Array<Record<string, any>>;
   seats: Array<Record<string, any>>; appointments: Array<Record<string, any>>;
   commands: Array<Record<string, any>>; grants: Array<Record<string, any>>;
+  definitions: Array<{ key: string; isActive: boolean; allowedScopeTypes: string[] }>;
   coordinates: Array<Record<string, any>>; sources: Array<Record<string, any>>;
   revisions: Array<Record<string, any>>; projections: Array<Record<string, any>>;
   audit: Array<Record<string, any>>; epoch: bigint;
@@ -52,6 +53,7 @@ const initial = (): DbState => ({
     scopeResourceId: null, revokedAt: null, coordinateId: null,
     validFrom: new Date(start.getTime() - 3600000), validUntil: null,
   })),
+  definitions: ['USER_MANAGE', 'CAPABILITY_GRANT'].map((key) => ({ key, isActive: true, allowedScopeTypes: ['SCHOOL_WIDE'] })),
   coordinates: [], sources: [], revisions: [], projections: [], audit: [], epoch: 0n,
 });
 function fake(initialState: DbState = initial()) {
@@ -76,7 +78,13 @@ function fake(initialState: DbState = initial()) {
         const sql = q(text); queries.push(sql);
         if (sql.includes('FROM authority_seats')) return [{ id: principalSeat }];
         if (sql.includes('FROM users')) return s.users.map((u) => ({ id: u.id }));
-        if (sql.includes('transaction_timestamp()')) return [{ at: s.now }];
+        if (sql.includes('FROM capability_definitions') && sql.includes('FOR SHARE NOWAIT')) {
+          return s.definitions.filter((d) => ['USER_MANAGE', 'CAPABILITY_GRANT'].includes(d.key)).map(({ key }) => ({ key }));
+        }
+        if (sql.includes('FROM capability_grants') && sql.includes('FOR SHARE NOWAIT')) {
+          return s.grants.filter((g) => g.userId === actor && ['USER_MANAGE', 'CAPABILITY_GRANT'].includes(g.capabilityKey)).map(({ id }) => ({ id }));
+        }
+        if (sql.includes('clock_timestamp()') || sql.includes('transaction_timestamp()')) return [{ at: s.now }];
         throw Error('UNEXPECTED_QUERY '+sql);
       },
       authoritySeat: { findUnique: async ({ where }: any) => s.seats.find((v) => v.key === where.key) ?? null },
@@ -95,6 +103,9 @@ function fake(initialState: DbState = initial()) {
           Object.assign(a, { validUntil: data.validUntil, version: a.version+1n });
           return { count: 1 };
         },
+      },
+      capabilityDefinition: {
+        findMany: async ({ where }: any) => s.definitions.filter((d) => where.key.in.includes(d.key)),
       },
       capabilityGrant: {
         findMany: async ({ where }: any) => s.grants.filter((g) =>
@@ -200,6 +211,9 @@ describe('P5-057 WS1 / inert B1 writer: atomic source-aware personnel commands',
     expect(db.queries[0]).toContain('SET LOCAL statement_timeout');
     expect(db.queries[1]).toContain('FROM authority_seats');
     expect(db.queries[2]).toContain('FROM users');
+    expect(db.queries[3]).toContain('FROM capability_definitions');
+    expect(db.queries[4]).toContain('FROM capability_grants');
+    expect(db.queries[5]).toContain('clock_timestamp()');
   });
 
   it('is idempotent for same request and rejects same key with different arguments', async () => {
@@ -228,6 +242,15 @@ describe('P5-057 WS1 / inert B1 writer: atomic source-aware personnel commands',
       s.appointments=s.appointments.filter((x)=>x.userId!==actor);});
     await expect(w.execute(appoint(),trusted)).rejects.toThrow();
     expect(db.snapshot().sources).toHaveLength(0);
+  });
+
+  it('rejects appointment when a required technical capability is disabled', async () => {
+    const db = fake();
+    db.mutate((s) => { s.definitions.find((d) => d.key === 'CAPABILITY_GRANT')!.isActive = false; });
+    await expect(new B1RoleCommandWriter(db.prisma).execute(appoint(), trusted))
+      .rejects.toThrow('Danh mục quyền kỹ thuật chưa hợp lệ');
+    expect(db.snapshot().sources).toHaveLength(0);
+    expect(db.snapshot().audit).toHaveLength(0);
   });
 
   it('refuses to grant leadership to a non-teaching staff profile', async () => {
