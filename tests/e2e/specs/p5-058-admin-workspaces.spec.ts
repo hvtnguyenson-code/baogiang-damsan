@@ -46,8 +46,15 @@ test('P5-058 admin slice: responsive Vietnamese pages, keyboard, reduced motion 
     await expect(page.getByRole('heading', { name: heading, exact: true, level: 1 })).toBeVisible();
     if (index === 0) {
       await page.getByRole('button', { name: 'Tạo người dùng', exact: true }).click();
-      await page.getByLabel('Tên đăng nhập', { exact: true }).focus(); await page.keyboard.press('Tab');
+      await page.getByLabel('Họ và tên', { exact: true }).focus();
+      await page.keyboard.press('Tab');
+      await expect(page.getByLabel('Tên đăng nhập', { exact: true })).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(page.getByLabel('Vai trò / chức danh trong hồ sơ', { exact: true })).toBeFocused();
+      await page.keyboard.press('Tab');
       await expect(page.getByLabel('Mật khẩu khởi tạo', { exact: true })).toBeFocused();
+      await expect(page.getByLabel('Mã nhân sự', { exact: true })).not.toBeVisible();
+      await expect(page.getByLabel('Email', { exact: true })).not.toBeVisible();
     }
     if (index === 1) await expect(page.getByRole('cell', { name: /Công việc giáo viên cơ bản/ })).toBeVisible();
     if (index === 2) await expect(page.getByRole('button', { name: 'Tạo bản nháp', exact: true })).toBeVisible();

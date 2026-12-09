@@ -105,6 +105,10 @@ test.describe('P5-052: Task-Oriented Workspace & Information Architecture Screen
       }),
     );
 
+    await page.route('**/api/data-readiness/summary*', (route) =>
+      route.fulfill({ json: { academicYear: null, overallStatus: 'NO_DATA', overallStatusLabel: 'Chưa có dữ liệu năm học' } }),
+    );
+
     await page.route('**/api/reporting-statements/pending-decision*', (route) =>
       route.fulfill({
         status: 200,
@@ -116,6 +120,7 @@ test.describe('P5-052: Task-Oriented Workspace & Information Architecture Screen
     await page.goto('/');
     await expect(page.getByRole('heading', { name: /chào thầy lê văn cường/i })).toBeVisible();
     await expect(page.getByText(/có 6 báo cáo chờ phê duyệt/i)).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Thiết lập và vận hành chuyên môn dành cho PHT' })).toContainText('Chưa có dữ liệu năm học');
     await assertNoSeriousAxeViolations(page);
 
     const viewports = [
@@ -168,6 +173,10 @@ test.describe('P5-052: Task-Oriented Workspace & Information Architecture Screen
       }),
     );
 
+    await page.route('**/api/data-readiness/summary*', (route) =>
+      route.fulfill({ json: { academicYear: null, overallStatus: 'NO_DATA', overallStatusLabel: 'Chưa có dữ liệu năm học' } }),
+    );
+
     await page.route('**/api/reporting-statements/pending-decision*', (route) =>
       route.fulfill({
         status: 200,
@@ -178,6 +187,8 @@ test.describe('P5-052: Task-Oriented Workspace & Information Architecture Screen
 
     await page.goto('/');
     await expect(page.getByRole('heading', { name: /chào trần văn quản trị/i })).toBeVisible();
+
+    await expect(page.getByRole('region', { name: 'Thiết lập vận hành dành cho Admin' })).toContainText('Chưa có dữ liệu năm học');
 
     // Desktop 1366 and 1440
     for (const vp of [{ width: 1366, height: 768 }, { width: 1440, height: 900 }]) {
