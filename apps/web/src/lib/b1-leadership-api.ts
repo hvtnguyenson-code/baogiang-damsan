@@ -17,6 +17,7 @@ export interface LeadershipContext {
   commandSubmissionReady: boolean;
   verifiedTechnicalSeat: boolean;
   seatEnabled: boolean;
+  canInitializeSeat?: boolean;
   activationBlockers: string[];
   expectedSeatVersion: string | null;
   expectedAuthorizationEpoch: string;
@@ -86,6 +87,47 @@ export const leadershipApi = {
     if (!receipt || receipt.state !== 'APPLIED' || receipt.operation !== command.operation ||
         receipt.role !== command.role || receipt.targetUserId !== command.targetUserId) {
       throw new ApiError(0, 'Chưa xác minh được kết quả thao tác.');
+    }
+    return receipt;
+  },
+};
+
+export interface SubjectLeaderContext {
+  group: { id: string; name: string; status: string };
+  members: { id: string; displayName: string }[];
+  subjects: { id: string; name: string; code: string }[];
+  holder: { appointmentId: string; userId: string; displayName: string } | null;
+  ready: boolean;
+  truncated: boolean;
+  cutoverReady: boolean;
+  issuerReady: boolean;
+}
+
+export interface SubjectLeaderCommand {
+  operation: 'APPOINT' | 'DISMISS';
+  subjectGroupId: string;
+  targetUserId: string;
+  subjectIds?: string[];
+  expectedAppointmentId?: string;
+  requestKey: string;
+}
+
+export const subjectLeaderApi = {
+  async inspect(subjectGroupId: string) {
+    const data = await apiFetch<SubjectLeaderContext>('/role-appointments/subject-leader-context' + queryString({ subjectGroupId }));
+    if (!data || data.group?.id !== subjectGroupId || !Array.isArray(data.members) ||
+        !Array.isArray(data.subjects) || typeof data.ready !== 'boolean' || typeof data.truncated !== 'boolean') {
+      throw new ApiError(0, 'Không thể kiểm tra chức trách tổ trưởng.');
+    }
+    return data;
+  },
+  async execute(command: SubjectLeaderCommand) {
+    const receipt = await apiFetch<{ state: string; role: string; operation: string; targetUserId: string; subjectGroupId: string }>(
+      '/role-appointments/subject-leader-commands', { method: 'POST', body: JSON.stringify(command) });
+    if (!receipt || receipt.state !== 'APPLIED' || receipt.role !== 'SUBJECT_LEADER' ||
+        receipt.operation !== command.operation || receipt.targetUserId !== command.targetUserId ||
+        receipt.subjectGroupId !== command.subjectGroupId) {
+      throw new ApiError(0, 'Chưa xác minh được kết quả giao chức trách.');
     }
     return receipt;
   },

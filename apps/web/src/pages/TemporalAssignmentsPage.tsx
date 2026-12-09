@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState, type FormEvent } from 'react';
 import { useAuth } from '../auth/auth-context';
 import { Button } from '../components/ui/button';
+import { SubjectLeaderPanel } from '../components/SubjectLeaderPanel';
 import { FormField } from '../components/ui/form-field';
 import { DataTable, EmptyState, MutationNotice, PageHeader, PageLoading, Pagination, QueryFailure, SelectField, StatusText } from '../components/ui/management';
 import { hasSchoolCapability } from '../lib/capabilities';
@@ -22,7 +23,10 @@ export function TemporalAssignmentsPage({ kind }: { kind: 'subject-group-members
   const catalogKind = isGroup ? 'subject-groups' : 'subjects';
   const resourceQueryKey = isGroup ? 'subjectGroupId' : 'subjectId';
   const { auth } = useAuth();
-  const canLookupUsers = hasSchoolCapability(auth?.capabilities ?? [], 'USER_MANAGE');
+  const canManageUsers = hasSchoolCapability(auth?.capabilities ?? [], 'USER_MANAGE');
+  const canAcademicLookup = hasSchoolCapability(auth?.capabilities ?? [], 'APPROVAL_VICE_PRINCIPAL') &&
+    hasSchoolCapability(auth?.capabilities ?? [], isGroup ? 'SUBJECT_GROUP_MANAGE' : 'SUBJECT_MANAGE');
+  const canLookupUsers = canManageUsers || canAcademicLookup;
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [filters, setFilters] = useState<Filters>(emptyFilters);
@@ -44,7 +48,16 @@ export function TemporalAssignmentsPage({ kind }: { kind: 'subject-group-members
       isPrimary: filters.isPrimary || undefined,
     }),
   });
-  const users = useQuery({ queryKey: ['users', 'lookup'], queryFn: () => usersApi.list({ page: 1, pageSize: 100 }), enabled: canLookupUsers });
+  const users = useQuery({
+    queryKey: ['assignment-personnel', kind, auth?.user.id, canManageUsers],
+    enabled: canLookupUsers,
+    queryFn: async () => {
+      if (!canManageUsers) return api.personnelOptions();
+      const response = await usersApi.list({ page: 1, pageSize: 100 });
+      return { items: response.items.map((user) => ({ id: user.id, displayName: displayUser(user), selectable: true })),
+        truncated: response.total > response.items.length };
+    },
+  });
   const resources = useQuery({ queryKey: ['catalog', catalogKind, 'history-lookup'], queryFn: () => resourceApi.list({ page: 1, pageSize: 100 }) });
   const save = useMutation({
     mutationFn: (variables: SaveVariables) => variables.operation === 'update'
@@ -58,7 +71,7 @@ export function TemporalAssignmentsPage({ kind }: { kind: 'subject-group-members
     onMutate: () => { setSuccess(''); save.reset(); },
     onSuccess: async () => { setEndId(undefined); setEndAt(''); setSuccess('Đã kết thúc phân công; lịch sử vẫn được giữ lại.'); await queryClient.invalidateQueries({ queryKey: ['assignments', kind] }); },
   });
-  const userNames = useMemo(() => new Map(users.data?.items.map((user) => [user.id, displayUser(user)])), [users.data]);
+  const userNames = useMemo(() => new Map(users.data?.items.map((user) => [user.id, user.displayName])), [users.data]);
   const resourceNames = useMemo(() => new Map(resources.data?.items.map((resource) => [resource.id, `${resource.code} — ${resource.name}`])), [resources.data]);
   const activeResources = resources.data?.items.filter((resource) => resource.status === 'ACTIVE') ?? [];
   const filtered = Object.values(filters).some(Boolean);
@@ -79,17 +92,20 @@ export function TemporalAssignmentsPage({ kind }: { kind: 'subject-group-members
     setDraft({ id: row.id, userId: row.userId, resourceId: isGroup ? (row as SubjectGroupMembershipRecord).subjectGroupId : (row as StaffSubjectRecord).subjectId, validFrom: toLocalInput(row.validFrom), validUntil: toLocalInput(row.validUntil), isPrimary: row.isPrimary, original: row });
   }
   return <div className="management-page temporal-ledger">
-    <PageHeader eyebrow="Phân công có hiệu lực" title={title} action={<Button type="button" disabled={!canLookupUsers} onClick={() => { setSuccess(''); setDraft({ userId: '', resourceId: '', validFrom: '', validUntil: '', isPrimary: false }); }}>Tạo phân công</Button>}>Khoảng hiệu lực dùng quy tắc từ thời điểm bắt đầu đến trước thời điểm kết thúc.</PageHeader>
+    <PageHeader eyebrow="Phân công có hiệu lực" title={title} action={<Button type="button" disabled={!canLookupUsers || (!canManageUsers && !users.isSuccess)} onClick={() => { setSuccess(''); setDraft({ userId: '', resourceId: '', validFrom: '', validUntil: '', isPrimary: false }); }}>Tạo phân công</Button>}>Khoảng hiệu lực dùng quy tắc từ thời điểm bắt đầu đến trước thời điểm kết thúc.</PageHeader>
+    {isGroup && canAcademicLookup && auth && <SubjectLeaderPanel groups={resources.data?.items ?? []} actorId={auth.user.id} />}
     {!canLookupUsers && <div className="limitation-note"><strong>Chưa thể tạo phân công.</strong> Tài khoản này không có quyền đọc danh sách người dùng; hệ thống không yêu cầu nhập mã kỹ thuật thay cho việc chọn người.</div>}
+    {canLookupUsers && users.isError && <QueryFailure error={users.error} retry={() => void users.refetch()} />}
+    {users.data?.truncated && <div className="limitation-note">Danh sách nhân sự chưa hiển thị đầy đủ. Không suy ra người vắng trong danh sách là chưa có tài khoản.</div>}
     <MutationNotice error={save.error ?? endMutation.error} success={success} />
     {draft && <form className="inline-work-form" onSubmit={submit}><h2>{draft.id ? 'Điều chỉnh hiệu lực' : 'Tạo phân công'}</h2><div className="form-grid">
-      {draft.id ? <p><strong>Người:</strong> {userNames.get(draft.userId) ?? 'Chưa tra cứu được tên người được phân công'}</p> : <SelectField label="Người được phân công" id={`${kind}-user`} value={draft.userId} onChange={(event) => setDraft({ ...draft, userId: event.target.value })} required><option value="">Chọn người</option>{users.data?.items.map((user) => <option key={user.id} value={user.id}>{displayUser(user)}</option>)}</SelectField>}
+      {draft.id ? <p><strong>Người:</strong> {userNames.get(draft.userId) ?? 'Chưa tra cứu được tên người được phân công'}</p> : <SelectField label="Người được phân công" id={`${kind}-user`} value={draft.userId} onChange={(event) => setDraft({ ...draft, userId: event.target.value })} required><option value="">Chọn người</option>{users.data?.items.filter((user) => user.selectable).map((user) => <option key={user.id} value={user.id}>{user.displayName}</option>)}</SelectField>}
       {draft.id ? <p><strong>{resourceLabel}:</strong> {resourceNames.get(draft.resourceId) ?? `Chưa tra cứu được tên ${resourceLabel.toLowerCase()}`}</p> : <SelectField label={resourceLabel} id={`${kind}-resource`} value={draft.resourceId} onChange={(event) => setDraft({ ...draft, resourceId: event.target.value })} required><option value="">Chọn {resourceLabel.toLowerCase()}</option>{activeResources.map((resource) => <option key={resource.id} value={resource.id}>{resource.code} — {resource.name}</option>)}</SelectField>}
       <FormField label="Có hiệu lực từ" name={`${kind}-from`} type="datetime-local" value={draft.validFrom} onChange={(event) => setDraft({ ...draft, validFrom: event.target.value })} hint="Để trống để dùng thời điểm mặc định của hệ thống." />
       <FormField label="Có hiệu lực đến" name={`${kind}-until`} type="datetime-local" value={draft.validUntil} onChange={(event) => setDraft({ ...draft, validUntil: event.target.value })} hint="Thời điểm này không còn thuộc khoảng hiệu lực." />
     </div><label className="check-field"><input type="checkbox" checked={draft.isPrimary} onChange={(event) => setDraft({ ...draft, isPrimary: event.target.checked })} /> Phân công chính</label><div className="form-actions"><Button type="submit" loading={save.isPending}>Lưu phân công</Button><Button type="button" variant="quiet" onClick={() => setDraft(null)}>Hủy</Button></div></form>}
     <div className="filter-bar">
-      {canLookupUsers && <SelectField label="Người" id={`${kind}-filter-user`} value={filters.userId} onChange={(event) => updateFilter('userId', event.target.value)}><option value="">Tất cả</option>{users.data?.items.map((user) => <option key={user.id} value={user.id}>{displayUser(user)}</option>)}</SelectField>}
+      {canLookupUsers && <SelectField label="Người" id={`${kind}-filter-user`} value={filters.userId} onChange={(event) => updateFilter('userId', event.target.value)}><option value="">Tất cả</option>{users.data?.items.map((user) => <option key={user.id} value={user.id}>{user.displayName}</option>)}</SelectField>}
       <SelectField label={resourceLabel} id={`${kind}-filter-resource`} value={filters.resourceId} onChange={(event) => updateFilter('resourceId', event.target.value)}><option value="">Tất cả</option>{resources.data?.items.map((resource) => <option key={resource.id} value={resource.id}>{resource.code} — {resource.name}</option>)}</SelectField>
       <SelectField label="Loại phân công" id={`${kind}-filter-primary`} value={filters.isPrimary} onChange={(event) => updateFilter('isPrimary', event.target.value)}><option value="">Tất cả</option><option value="true">Phân công chính</option><option value="false">Phân công khác</option></SelectField>
       <FormField label="Đang hiệu lực tại" name={`${kind}-active-at`} type="datetime-local" value={filters.activeAt} onChange={(event) => updateFilter('activeAt', event.target.value)} />

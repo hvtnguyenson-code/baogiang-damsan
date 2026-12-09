@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { AuditResult, Prisma, UserStatus } from '@prisma/client';
 import { UserManagementListResponse, UserManagementRecord } from '@baogiang/contracts';
 import { AuditService } from '../audit/audit.service';
@@ -6,6 +6,8 @@ import { RequestMeta } from '../auth/auth.types';
 import { PasswordService } from '../auth/password.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AccessBaselineService } from '../capabilities/access-baseline.service';
+import { CapabilityAuthorizationService } from '../authorization/capability-authorization.service';
+import { materializeTemplateGrants } from '../capabilities/responsibility-template-catalog';
 import { CreateUserDto } from './dto/create-user.dto';
 import { ListUsersDto } from './dto/list-users.dto';
 import { StaffProfileDto } from './dto/staff-profile.dto';
@@ -222,6 +224,58 @@ export class UsersService {
       }
       return activeUser;
     });
+  }
+
+  /** Initial teacher setup only: the existing fixed PERSONAL template and
+   * activation commit together. No leadership or arbitrary role input. */
+  async activateTeacher(id: string, actorUserId: string, meta: RequestMeta,
+    authorization: CapabilityAuthorizationService): Promise<UserManagementRecord> {
+    if (id === actorUserId) throw new ForbiddenException('Không được tự giao quyền cho chính mình.');
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const ids = [id, actorUserId].sort();
+        await tx.$queryRaw`SELECT id FROM users WHERE id IN (${Prisma.join(ids.map((uid) => Prisma.sql`${uid}::uuid`))}) ORDER BY id FOR UPDATE`;
+        const actor = await tx.user.findUnique({ where: { id: actorUserId }, select: { mustChangePassword: true } });
+        if (!actor || actor.mustChangePassword) throw new ForbiddenException('Tài khoản xác nhận không hợp lệ.');
+        // The evaluator reads grants and definitions, not just users. Hold row
+        // locks on the exact authorization inputs until commit. If a concurrent
+        // revocation changed a snapshot row, SERIALIZABLE fails rather than
+        // permitting a decision based on stale authority.
+        await tx.$queryRaw`SELECT key FROM capability_definitions WHERE key IN ('CAPABILITY_GRANT', 'USER_MANAGE') ORDER BY key FOR SHARE`;
+        await tx.$queryRaw`SELECT id FROM capability_grants WHERE user_id = ${actorUserId}::uuid AND capability_key IN ('CAPABILITY_GRANT', 'USER_MANAGE') AND scope_type = 'SCHOOL_WIDE' AND scope_resource_id IS NULL AND revoked_at IS NULL ORDER BY id FOR SHARE`;
+        const atTime = new Date();
+        for (const capabilityKey of ['USER_MANAGE', 'CAPABILITY_GRANT'] as const) {
+          if (!(await authorization.hasCapability({ userId: actorUserId, capabilityKey, requestedScope: 'SCHOOL_WIDE', atTime }, tx))) {
+            throw new ForbiddenException('Không đủ thẩm quyền kích hoạt và giao quyền giáo viên.');
+          }
+        }
+        const user = await tx.user.findUnique({ where: { id }, include: { profile: true } });
+        if (!user) throw new NotFoundException('Không tìm thấy người dùng.');
+        if (user.status !== UserStatus.PENDING || user.profile?.isTeachingStaff !== true) {
+          throw new ConflictException('Chỉ áp dụng cho tài khoản giảng dạy mới đang chờ kích hoạt.');
+        }
+        const specs = materializeTemplateGrants({ templateKey: 'TEACHER' });
+        const allowed = new Set(['TEACHER_BASE', 'TEACHING_EXECUTION_RECORD', 'REPORTING_STATEMENT_SUBMIT', 'REPORTING_STATEMENT_READ']);
+        if (specs.length !== allowed.size || new Set(specs.map((s) => s.capabilityKey)).size !== allowed.size ||
+            specs.some((s) => !allowed.has(s.capabilityKey) || s.scopeType !== 'PERSONAL' || s.scopeResourceId !== null)) {
+          throw new ConflictException('Mẫu quyền giáo viên không còn khớp phạm vi khởi tạo đã xác nhận.');
+        }
+        const active = await tx.user.update({ where: { id }, data: { status: UserStatus.ACTIVE }, include: { profile: true } });
+        await this.accessBaseline.applyTemplate(id, { templateKey: 'TEACHER' }, actorUserId, meta, tx);
+        await this.writeAudit('USER_ACTIVATED', id, actorUserId, meta, { initialTemplate: 'TEACHER' }, tx);
+        return toUserManagementRecord(active);
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    } catch (error) {
+      // Only known aborted transaction conflicts are safe to report as retryable.
+      // Never silently replay a privileged write or hide an unknown failure.
+      if ((error instanceof Prisma.PrismaClientKnownRequestError &&
+          (error.code === 'P2034' || (error.code === 'P2010' &&
+            ['40001', '40P01'].includes(String(error.meta?.code))))) ||
+          (error instanceof Prisma.PrismaClientUnknownRequestError && /\b(?:40001|40P01)\b/u.test(error.message))) {
+        throw new ConflictException('Trạng thái tài khoản hoặc quyền vừa thay đổi. Tải lại hồ sơ và xác nhận lại.');
+      }
+      throw error;
+    }
   }
 
   async disable(id: string, actorUserId: string, meta: RequestMeta): Promise<UserManagementRecord> {

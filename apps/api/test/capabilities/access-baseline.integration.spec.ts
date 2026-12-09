@@ -1,6 +1,8 @@
 import request from 'supertest';
 import { CatalogStatus, UserStatus } from '@prisma/client';
 import { AccessBaselineService } from '../../src/capabilities/access-baseline.service';
+import { AuditService } from '../../src/audit/audit.service';
+import { UsersModule } from '../../src/users/users.module';
 import { CapabilityAuthorizationService } from '../../src/authorization/capability-authorization.service';
 import { Phase01Harness, integration, normalizedCode, testOrigin } from '../helpers/phase01-test-harness';
 
@@ -124,6 +126,117 @@ integration('P5-051 Professional Baseline & Responsibility Templates (Isolated P
       scopeResourceId: null,
       validUntil: null,
     });
+  });
+
+  it('initial teacher setup atomically activates and adds only the four existing PERSONAL capabilities', async () => {
+    const admin = await h.actor({ grants: [{ capabilityKey: 'USER_MANAGE' }, { capabilityKey: 'CAPABILITY_GRANT' }] });
+    const userId = await createTestUser({ status: UserStatus.PENDING, positionTitle: 'Hiệu trưởng' });
+    const path = '/api/users/' + userId + '/activate-teacher';
+    const res = await admin.agent.post(path).set('Origin', testOrigin).send({});
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('ACTIVE');
+    const grants = await h.prisma.capabilityGrant.findMany({ where: { userId, revokedAt: null }, orderBy: { capabilityKey: 'asc' } });
+    expect(grants.map((g) => g.capabilityKey)).toEqual(['REPORTING_STATEMENT_READ', 'REPORTING_STATEMENT_SUBMIT', 'TEACHER_BASE', 'TEACHING_EXECUTION_RECORD']);
+    expect(grants.every((g) => g.scopeType === 'PERSONAL' && g.scopeResourceId === null && g.validUntil === null)).toBe(true);
+    expect(await h.prisma.auditEvent.count({ where: { actorUserId: admin.id, entityId: userId, action: 'RESPONSIBILITY_TEMPLATE_APPLIED' } })).toBe(1);
+    expect((await admin.agent.post(path).set('Origin', testOrigin).send({})).status).toBe(409);
+    expect(await h.prisma.capabilityGrant.count({ where: { userId } })).toBe(4);
+  });
+
+  it.each(['USER_MANAGE', 'CAPABILITY_GRANT'] as const)('initial teacher setup denies a single authority (%s)', async (capabilityKey) => {
+    const admin = await h.actor({ grants: [{ capabilityKey }] });
+    const userId = await createTestUser({ status: UserStatus.PENDING });
+    expect((await admin.agent.post('/api/users/' + userId + '/activate-teacher').set('Origin', testOrigin).send({})).status).toBe(403);
+    expect((await h.prisma.user.findUniqueOrThrow({ where: { id: userId } })).status).toBe('PENDING');
+    expect(await h.prisma.capabilityGrant.count({ where: { userId } })).toBe(0);
+  });
+
+  it('initial teacher setup refuses self and non-teaching accounts', async () => {
+    const admin = await h.actor({ grants: [{ capabilityKey: 'USER_MANAGE' }, { capabilityKey: 'CAPABILITY_GRANT' }] });
+    const userId = await createTestUser({ status: UserStatus.PENDING, isTeachingStaff: false });
+    expect((await admin.agent.post('/api/users/' + admin.id + '/activate-teacher').set('Origin', testOrigin).send({})).status).toBe(403);
+    expect((await admin.agent.post('/api/users/' + userId + '/activate-teacher').set('Origin', testOrigin).send({})).status).toBe(409);
+    expect((await h.prisma.user.findUniqueOrThrow({ where: { id: userId } })).status).toBe('PENDING');
+    expect(await h.prisma.capabilityGrant.count({ where: { userId } })).toBe(0);
+  });
+
+  it('initial teacher setup rolls back activation when any fixed template capability is inactive', async () => {
+    const admin = await h.actor({ grants: [{ capabilityKey: 'USER_MANAGE' }, { capabilityKey: 'CAPABILITY_GRANT' }] });
+    const userId = await createTestUser({ status: UserStatus.PENDING });
+    await h.prisma.capabilityDefinition.update({ where: { key: 'REPORTING_STATEMENT_SUBMIT' }, data: { isActive: false } });
+    expect((await admin.agent.post('/api/users/' + userId + '/activate-teacher').set('Origin', testOrigin).send({})).status).toBe(409);
+    expect((await h.prisma.user.findUniqueOrThrow({ where: { id: userId } })).status).toBe('PENDING');
+    expect(await h.prisma.capabilityGrant.count({ where: { userId } })).toBe(0);
+    expect(await h.prisma.auditEvent.count({ where: { entityId: userId, action: { in: ['RESPONSIBILITY_TEMPLATE_APPLIED', 'USER_ACTIVATED'] } } })).toBe(0);
+  });
+
+  it('initial teacher setup serializes two concurrent requests, without duplicate grants or audit', async () => {
+    const admin = await h.actor({ grants: [{ capabilityKey: 'USER_MANAGE' }, { capabilityKey: 'CAPABILITY_GRANT' }] });
+    const userId = await createTestUser({ status: UserStatus.PENDING });
+    const path = '/api/users/' + userId + '/activate-teacher';
+    const results = await Promise.all([
+      admin.agent.post(path).set('Origin', testOrigin).send({}),
+      admin.agent.post(path).set('Origin', testOrigin).send({}),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(await h.prisma.capabilityGrant.count({ where: { userId } })).toBe(4);
+    expect(await h.prisma.auditEvent.count({ where: { entityId: userId, action: 'USER_ACTIVATED' } })).toBe(1);
+  });
+
+  it('initial teacher setup rejects a concurrent revocation after the transaction snapshot', async () => {
+    const admin = await h.actor({ grants: [{ capabilityKey: 'USER_MANAGE' }, { capabilityKey: 'CAPABILITY_GRANT' }] });
+    const userId = await createTestUser({ status: UserStatus.PENDING });
+    const path = '/api/users/' + userId + '/activate-teacher';
+    const grant = await h.prisma.capabilityGrant.findFirstOrThrow({ where: { userId: admin.id, capabilityKey: 'CAPABILITY_GRANT' } });
+    let started!: () => void;
+    let release!: () => void;
+    const revokedInTransaction = new Promise<void>((resolve) => { started = resolve; });
+    const canCommit = new Promise<void>((resolve) => { release = resolve; });
+    const revoke = h.prisma.$transaction(async (tx) => {
+      await tx.capabilityGrant.update({ where: { id: grant.id }, data: { revokedAt: new Date(), revokedByUserId: defaultAdminId } });
+      started();
+      await canCommit;
+    }, { timeout: 15000 });
+    let activation: Promise<request.Response> | undefined;
+    let waiting = false;
+    try {
+      await Promise.race([revokedInTransaction, revoke.then(() => { throw new Error('Revocation committed before barrier'); })]);
+      activation = admin.agent.post(path).set('Origin', testOrigin).send({}).then((res) => res);
+      const deadline = Date.now() + 4000;
+      while (Date.now() < deadline) {
+        const rows = await h.prisma.$queryRaw<Array<{ waiting: boolean }>>`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock' AND query LIKE '%capability_grants%FOR SHARE%') AS waiting`;
+        if (rows[0]?.waiting) { waiting = true; break; }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    } finally {
+      release();
+      await revoke;
+    }
+    expect((await activation!)?.status).toBe(409);
+    expect(waiting).toBe(true);
+    expect((await h.prisma.user.findUniqueOrThrow({ where: { id: userId } })).status).toBe('PENDING');
+    expect(await h.prisma.capabilityGrant.count({ where: { userId } })).toBe(0);
+    expect((await admin.agent.post(path).set('Origin', testOrigin).send({})).status).toBe(403);
+  }, 20000);
+
+  it('initial teacher setup rolls back grants and template audit when the final activation audit fails', async () => {
+    const admin = await h.actor({ grants: [{ capabilityKey: 'USER_MANAGE' }, { capabilityKey: 'CAPABILITY_GRANT' }] });
+    const userId = await createTestUser({ status: UserStatus.PENDING });
+    const audit = h.app.select(UsersModule).get(AuditService, { strict: true });
+    const original = audit.write.bind(audit);
+    const spy = jest.spyOn(audit, 'write').mockImplementation(async (event, tx) => {
+      if (event.action === 'USER_ACTIVATED' && event.entityId === userId) throw new Error('fixture final audit failure');
+      return original(event, tx);
+    });
+    try {
+      expect((await admin.agent.post('/api/users/' + userId + '/activate-teacher').set('Origin', testOrigin).send({})).status).toBe(500);
+      expect(spy).toHaveBeenCalledWith(expect.objectContaining({ action: 'USER_ACTIVATED', entityId: userId }), expect.anything());
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await h.prisma.user.findUniqueOrThrow({ where: { id: userId } })).status).toBe('PENDING');
+    expect(await h.prisma.capabilityGrant.count({ where: { userId } })).toBe(0);
+    expect(await h.prisma.auditEvent.count({ where: { entityId: userId, action: { in: ['RESPONSIBILITY_TEMPLATE_APPLIED', 'USER_ACTIVATED'] } } })).toBe(0);
   });
 
   it('2. activate technical user (isTeachingStaff = false) does NOT grant baseline', async () => {

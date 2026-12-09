@@ -25,10 +25,11 @@ const json = (method: string, body?: unknown) => ({ method, ...(body === undefin
 
 export type UserInput = { username: string; password?: string; profile?: { staffCode?: string | null; displayName?: string; email?: string | null; phone?: string | null; positionTitle?: string | null; isTeachingStaff?: boolean } };
 export const usersApi = {
+  get: (id: string) => apiFetch<UserManagementRecord>('/users/' + id, { notifyUnauthorized: true }),
   list: (q: { page: number; pageSize: number }) => apiFetch<UserManagementListResponse>(`/users${queryString(q)}`, { notifyUnauthorized: true }),
   create: (input: UserInput) => apiFetch<UserManagementRecord>('/users', json('POST', input)),
   update: (id: string, input: Omit<UserInput, 'password'>) => apiFetch<UserManagementRecord>(`/users/${id}`, json('PATCH', input)),
-  action: (id: string, action: 'activate' | 'disable' | 'unlock') => apiFetch<UserManagementRecord>(`/users/${id}/${action}`, json('POST')),
+  action: (id: string, action: 'activate' | 'activate-teacher' | 'disable' | 'unlock') => apiFetch<UserManagementRecord>(`/users/${id}/${action}`, json('POST')),
   resetPassword: (id: string, newPassword: string) => apiFetch<UserManagementRecord>(`/users/${id}/reset-password`, json('POST', { newPassword })),
   deletePreflight: (id: string) => apiFetch<UserDeletePreflightResponse>(`/users/${id}/delete-preflight`, { notifyUnauthorized: true }),
   delete: (id: string, input: { confirmUsername: string }) => apiFetch<UserDeleteResponse>(`/users/${id}`, json('DELETE', input)),
@@ -74,7 +75,9 @@ export function buildTemporalAssignmentUpdate(values: TemporalAssignmentFormValu
     ...(values.isPrimary !== original.isPrimary ? { isPrimary: values.isPrimary } : {}),
   };
 }
+export interface AssignmentPersonnelOption { id: string; displayName: string; selectable: boolean }
 export const assignmentApi = (kind: 'subject-group-memberships' | 'staff-subjects') => ({
+  personnelOptions: () => apiFetch<{ items: AssignmentPersonnelOption[]; truncated: boolean }>('/' + kind + '/personnel-options', { notifyUnauthorized: true }),
   list: (q: Record<string, QueryValue>) => apiFetch<SubjectGroupMembershipListResponse | StaffSubjectListResponse>(`/${kind}${queryString(q)}`, { notifyUnauthorized: true }),
   create: (input: AssignmentInput) => {
     const resourceKey = kind === 'subject-group-memberships' ? 'subjectGroupId' : 'subjectId';

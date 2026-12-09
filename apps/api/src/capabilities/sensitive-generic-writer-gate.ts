@@ -15,8 +15,11 @@ export function isGenericB1CutoverEnabled(): boolean {
   return process.env.B1_REJECT_GENERIC_SENSITIVE_WRITES === 'true';
 }
 
-export function isGenericGrantSourceBlocked(capabilityKey: string): boolean {
-  return isGenericB1CutoverEnabled() && sensitiveKeys.has(capabilityKey);
+const scopedLeadershipKeys = new Set(['PPCT_MANAGE', 'TEACHING_OPERATION_MANAGE', 'TEACHING_EXECUTION_MANAGE', 'REPORTING_READ', 'REPORTING_STATEMENT_READ']);
+export function isGenericGrantSourceBlocked(capabilityKey: string, scopeType?: string): boolean {
+  return isGenericB1CutoverEnabled() && (sensitiveKeys.has(capabilityKey) || capabilityKey === 'SUBJECT_GROUP_LEAD' ||
+    (scopeType === 'SUBJECT_GROUP' && capabilityKey === 'ADDITIONAL_DUTY_ASSIGNMENT_MANAGE') ||
+    (scopeType === 'SUBJECT' && scopedLeadershipKeys.has(capabilityKey)));
 }
 
 /**
@@ -54,7 +57,7 @@ export async function assertGenericCoordinatesUnmanaged(
 }
 
 export function assertGenericGrantSourceSafe(
-  capabilityKey: string, coordinateId: string | null = null,
+  capabilityKey: string, coordinateId: string | null = null, scopeType?: string,
 ): void {
   // A source-linked B1 grant must never be revoked by the legacy endpoint,
   // including non-sensitive full-role keys. The gate remains inert until the
@@ -65,16 +68,16 @@ export function assertGenericGrantSourceSafe(
       'Grant đã gắn nguồn B1 phải được quản lý qua lệnh chức trách có kiểm chứng nguồn.',
     );
   }
-  if (!isGenericGrantSourceBlocked(capabilityKey)) return;
+  if (!isGenericGrantSourceBlocked(capabilityKey, scopeType)) return;
   throw new ForbiddenException(
     'Quyền nhạy cảm phải được cấp hoặc thu hồi bằng lệnh B1 có chứng minh nguồn.',
   );
 }
 
 export function assertGenericTemplateSourceSafe(
-  specifications: readonly { capabilityKey: string }[],
+  specifications: readonly { capabilityKey: string; scopeType?: string }[],
 ): void {
   for (const specification of specifications) {
-    assertGenericGrantSourceSafe(specification.capabilityKey);
+    assertGenericGrantSourceSafe(specification.capabilityKey, null, specification.scopeType);
   }
 }

@@ -21,6 +21,7 @@ import { createHash, randomUUID } from 'crypto';
 import {
   CapabilityKey,
   ReportingStatementAllowedAction,
+  TeachingStatisticsResponse,
   ReportingStatementDetailResponse,
   ReportingStatementListResponse,
   ReportingStatementPreviewResponse,
@@ -68,6 +69,59 @@ export class ReportingStatementsService {
     private readonly officialWorkloadProjection: OfficialWorkloadProjectionService,
     @Optional() private readonly notificationsService?: NotificationsService,
   ) {}
+
+  async teachingStatistics(dto: PreviewReportingStatementDto, request: AuthenticatedRequest): Promise<TeachingStatisticsResponse> {
+    await this.require(request, 'REPORTING_STATEMENT_READ', 'SCHOOL_WIDE');
+    const from = parseCivilDate(dto.fromCivilDate), to = parseCivilDate(dto.toCivilDate);
+    const asOf = this.clock.now();
+    if (from > to || to.getTime() - from.getTime() > 366 * 86400000 || dto.toCivilDate > hcmCivilDate(asOf)) {
+      throw new BadRequestException('Chọn khoảng ngày đã qua hoặc đến hôm nay, không quá một năm học.');
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const year = await tx.academicYear.findUnique({ where: { id: dto.academicYearId }, select: { id: true } });
+      if (!year) throw new NotFoundException('Không tìm thấy năm học.');
+      const range = { gte: from, lte: to };
+      const [profiles, assignments, curricular, special] = await Promise.all([
+        tx.staffProfile.findMany({ where: { isTeachingStaff: true, user: { status: 'ACTIVE' } }, select: { userId: true } }),
+        tx.teachingAssignment.findMany({ where: { academicYearId: year.id, validFrom: { lte: to },
+          OR: [{ validUntil: null }, { validUntil: { gt: from } }] }, select: { teacherUserId: true }, distinct: ['teacherUserId'] }),
+        tx.curricularTeachingExecution.groupBy({ by: ['actualTeacherUserId'], where: {
+          academicYearId: year.id, status: 'ACTIVE', executionCivilDate: range,
+        }, _count: { _all: true } }),
+        tx.specialActivityParticipationExecution.findMany({ where: {
+          academicYearId: year.id, status: 'ACTIVE', executionCivilDate: range,
+        }, select: { actualTeacherUserId: true }, distinct: ['actualTeacherUserId'] }),
+      ]);
+      const ids = [...new Set([...profiles.map(r => r.userId), ...assignments.map(r => r.teacherUserId),
+        ...curricular.map(r => r.actualTeacherUserId), ...special.map(r => r.actualTeacherUserId)])];
+      const people = await tx.user.findMany({ where: { id: { in: ids } },
+        select: { id: true, username: true, profile: { select: { displayName: true } } },
+        orderBy: [{ profile: { displayName: 'asc' } }, { id: 'asc' }] });
+      const projections = await this.officialWorkloadProjection.resolveManyInTransaction(tx, people.map(person => ({
+        academicYearId: year.id, targetUserId: person.id, fromCivilDate: dto.fromCivilDate as never,
+        toCivilDate: dto.toCivilDate as never, asOfInstant: asOf,
+      })));
+      const counts = new Map(curricular.map(row => [row.actualTeacherUserId, row._count._all]));
+      const items: TeachingStatisticsResponse['items'] = people.map((person, index) => {
+        const result = projections[index];
+        return { userId: person.id, displayName: person.profile?.displayName ?? person.username,
+          recordedPeriods: counts.get(person.id) ?? 0,
+          specialProgrammeCredit: result.specialProgrammeWorkload.status === 'PASS' ? result.specialProgrammeWorkload.totalCredit : null,
+          earnedCredit: result.earnedCredit, requiredCredit: result.requiredCredit,
+          varianceCredit: result.varianceCredit, status: result.status,
+          notes: result.findings.map(f => f.message) };
+      });
+      const sum = (key: 'specialProgrammeCredit' | 'earnedCredit' | 'requiredCredit' | 'varianceCredit') =>
+        items.some(row => row[key] === null) ? null : items.reduce((total, row) => exactAdd(total, row[key]!), 0);
+      return { academicYearId: year.id, fromCivilDate: dto.fromCivilDate, toCivilDate: dto.toCivilDate,
+        asOfInstant: asOf.toISOString(), items, totals: {
+          recordedPeriods: items.reduce((total, row) => total + row.recordedPeriods, 0),
+          specialProgrammeCredit: sum('specialProgrammeCredit'), earnedCredit: sum('earnedCredit'),
+          requiredCredit: sum('requiredCredit'), varianceCredit: sum('varianceCredit'),
+          blockedTeachers: items.filter(row => row.status === 'BLOCKED').length,
+        } };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 90000 });
+  }
 
   async preview(dto: PreviewReportingStatementDto, request: AuthenticatedRequest): Promise<ReportingStatementPreviewResponse> {
     const actor = request.auth!.user.id;

@@ -441,11 +441,11 @@ export function DataReadinessPage() {
                   {/* Card Actions Footer */}
                   <footer className="domain-card-footer">
                     <Link
-                      to={domain.key === 'TKB' ? '/quan-tri/thoi-khoa-bieu?tab=import' : domain.primaryAction.to}
+                      to={domain.key === 'TKB' && domain.primaryAction.to === '/quan-tri/thoi-khoa-bieu' ? '/quan-tri/thoi-khoa-bieu?tab=import' : domain.primaryAction.to}
                       className="button button--primary domain-action-btn"
                       data-testid={`action-${domain.key.toLowerCase()}`}
                     >
-                      {domain.key === 'TKB' ? 'Nhập TKB Đam San' : domain.primaryAction.label}
+                      {domain.key === 'TKB' && domain.primaryAction.to === '/quan-tri/thoi-khoa-bieu' ? 'Nhập TKB Đam San' : domain.primaryAction.label}
                     </Link>
                     {domain.secondaryAction && (
                       <Link

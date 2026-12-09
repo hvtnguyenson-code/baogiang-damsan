@@ -22,7 +22,7 @@ import { requestMeta } from '../auth/auth-http';
 import { AuthenticatedRequest } from '../auth/auth.types';
 import { SessionAuthGuard } from '../auth/session-auth.guard';
 import { CapabilityGuard } from '../authorization/capability.guard';
-import { RequireCapability } from '../authorization/require-capability.decorator';
+import { RequireCapability, RequireCapabilities } from '../authorization/require-capability.decorator';
 import { AssignmentsService } from './assignments.service';
 import {
   CreateMembershipDto,
@@ -49,6 +49,14 @@ export class MembershipsController {
   create(@Body() dto: CreateMembershipDto, @Req() request: AuthenticatedRequest): Promise<SubjectGroupMembershipRecord> {
     return this.service.createMembership(dto, request.auth!.user.id, requestMeta(request));
   }
+
+  @Get('personnel-options')
+  @RequireCapabilities(
+    { capabilityKey: 'SUBJECT_GROUP_MANAGE', scope: 'SCHOOL_WIDE' },
+    { capabilityKey: 'APPROVAL_VICE_PRINCIPAL', scope: 'SCHOOL_WIDE' },
+  )
+  @UseGuards(SessionAuthGuard, CapabilityGuard)
+  personnelOptions() { return this.service.personnelOptions(); }
 
   @Get(':id')
   @UseGuards(SessionAuthGuard, CapabilityGuard)
@@ -86,6 +94,14 @@ export class StaffSubjectsController {
   create(@Body() dto: CreateStaffSubjectDto, @Req() request: AuthenticatedRequest): Promise<StaffSubjectRecord> {
     return this.service.createStaffSubject(dto, request.auth!.user.id, requestMeta(request));
   }
+
+  @Get('personnel-options')
+  @RequireCapabilities(
+    { capabilityKey: 'SUBJECT_MANAGE', scope: 'SCHOOL_WIDE' },
+    { capabilityKey: 'APPROVAL_VICE_PRINCIPAL', scope: 'SCHOOL_WIDE' },
+  )
+  @UseGuards(SessionAuthGuard, CapabilityGuard)
+  personnelOptions() { return this.service.personnelOptions(); }
 
   @Get(':id')
   @UseGuards(SessionAuthGuard, CapabilityGuard)

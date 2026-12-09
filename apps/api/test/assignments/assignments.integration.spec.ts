@@ -12,6 +12,7 @@ integration('Assignments API (isolated PostgreSQL integration)', () => {
       { key: 'SUBJECT_GROUP_MANAGE', scopes: ['SCHOOL_WIDE'] },
       { key: 'SUBJECT_MANAGE', scopes: ['SCHOOL_WIDE'] },
       { key: 'SYSTEM_ADMIN', scopes: ['SCHOOL_WIDE'] },
+      { key: 'APPROVAL_VICE_PRINCIPAL', scopes: ['SCHOOL_WIDE'] },
     ]);
   });
   afterAll(async () => {
@@ -45,6 +46,27 @@ integration('Assignments API (isolated PostgreSQL integration)', () => {
     expect((await manager.agent.get(`/api/subject-group-memberships/${created.body.id as string}`)).status).toBe(200);
     expect((await manager.agent.get('/api/subject-group-memberships/not-a-uuid')).status).toBe(400);
     expect((await manager.agent.get('/api/subject-group-memberships/00000000-0000-4000-8000-000000000000')).status).toBe(404);
+  });
+
+  it('allows PHT to select staff for assignments without account-management access', async () => {
+    const pht = await h.actor({ grants: [{ capabilityKey: 'APPROVAL_VICE_PRINCIPAL' },
+      { capabilityKey: 'SUBJECT_GROUP_MANAGE' }, { capabilityKey: 'SUBJECT_MANAGE' }] });
+    const groupOnly = await h.actor({ grants: [{ capabilityKey: 'SUBJECT_GROUP_MANAGE' }] });
+    const teacher = await h.actor();
+    await h.prisma.staffProfile.update({ where: { userId: teacher.id }, data: { isTeachingStaff: true, displayName: 'Fixture teacher' } });
+    const before = await h.prisma.capabilityGrant.count();
+    for (const path of ['/api/subject-group-memberships/personnel-options', '/api/staff-subjects/personnel-options']) {
+      const result = await pht.agent.get(path);
+      expect(result.status).toBe(200);
+      expect(result.body.items.find((item: { id: string }) => item.id === teacher.id)).toEqual({
+        id: teacher.id, displayName: 'Fixture teacher', selectable: true,
+      });
+      expect(result.body.items.every((item: object) => Object.keys(item).sort().join(',') === 'displayName,id,selectable')).toBe(true);
+      expect((await teacher.agent.get(path)).status).toBe(403);
+      expect((await groupOnly.agent.get(path)).status).toBe(403);
+    }
+    expect((await pht.agent.get('/api/users')).status).toBe(403);
+    expect(await h.prisma.capabilityGrant.count()).toBe(before);
   });
 
   it('creates both public-safe assignment records without capability side effects', async () => {

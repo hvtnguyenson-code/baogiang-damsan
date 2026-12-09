@@ -291,7 +291,7 @@ export class AccessBaselineService {
 
     // The generic apply endpoint fails closed on sensitive templates after B1 cutover.
     // Reflect that same rule in the preview without enabling the new writer.
-    if (grantSpecs.some((spec) => isGenericGrantSourceBlocked(spec.capabilityKey))) {
+    if (grantSpecs.some((spec) => isGenericGrantSourceBlocked(spec.capabilityKey, spec.scopeType))) {
       isEligible = false;
       ineligibilityReason = 'Mẫu này không còn được áp dụng trực tiếp. Hãy sử dụng khu vực chức trách lãnh đạo hoặc đề nghị quản trị kiểm tra nguồn quyền.';
     }
@@ -430,12 +430,13 @@ export class AccessBaselineService {
     dto: ResponsibilityTemplateApplyRequest,
     actorUserId: string,
     meta: RequestMeta,
+    externalTx?: Prisma.TransactionClient,
   ): Promise<ResponsibilityTemplateApplyResponse> {
     // WS1/D2: applying a role template to oneself is not an appointment.
     if (userId === actorUserId) throw new ForbiddenException('Không được tự gán mẫu chức trách cho chính mình.');
     const templateDef = getTemplateDefinition(dto.templateKey);
 
-    return this.prisma.$transaction(async (tx) => {
+    const run = async (tx: Prisma.TransactionClient): Promise<ResponsibilityTemplateApplyResponse> => {
       // 1. Serialization: lock user row FOR UPDATE
       await tx.$queryRaw`SELECT id FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
 
@@ -604,7 +605,8 @@ export class AccessBaselineService {
         grantsAdded: createdGrants,
         alreadyPresent,
       };
-    });
+    };
+    return externalTx ? run(externalTx) : this.prisma.$transaction(run);
   }
 
   /**

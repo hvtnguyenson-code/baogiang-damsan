@@ -308,6 +308,52 @@ describe('P5-055 Data Readiness & Import Center Page', () => {
     expect(screen.getByText('Trung tâm sẵn sàng dữ liệu & nhập liệu')).toBeInTheDocument();
   });
 
+  it.each([true, false])('P5-057: follows the no-year setup action without granting academic structure access (allowed=%s)', async (allowed) => {
+    const summary: DataReadinessSummaryResponse = {
+      ...mockSummary,
+      academicYear: null,
+      academicYears: [],
+      overallStatus: 'NO_DATA',
+      overallStatusLabel: 'Chưa có dữ liệu năm học',
+      domains: mockSummary.domains.map((domain) => ({
+        ...domain,
+        status: 'NO_DATA',
+        statusLabel: 'Chưa có năm học',
+        latestVersion: null,
+        latestImport: null,
+        findings: [{ code: 'NO_ACADEMIC_YEAR', severity: 'BLOCKER', message: 'Hệ thống chưa thiết lập năm học nào.' }],
+        nextAction: 'Thiết lập năm học tại phân hệ Cấu trúc năm học.',
+        primaryAction: { label: 'Đến cấu trúc năm học', to: '/quan-tri/cau-truc-nam-hoc' },
+        secondaryAction: null,
+        stats: {},
+      })),
+    };
+    const auth = allowed ? {
+      ...adminAuth,
+      capabilities: [{ key: 'ACADEMIC_STRUCTURE_MANAGE', scope: 'SCHOOL_WIDE' }],
+    } : adminAuth;
+    const fallback = setupFetch(auth, summary);
+    const fetchMock = vi.fn((input: RequestInfo | URL) => String(input).includes('/api/academic-years')
+      ? Promise.resolve(jsonResponse({ items: [], page: 1, pageSize: 20, total: 0 }))
+      : fallback(input));
+    global.fetch = fetchMock;
+    renderApp(route);
+
+    const action = await screen.findByTestId('action-tkb');
+    expect(action).toHaveAttribute('href', '/quan-tri/cau-truc-nam-hoc');
+    expect(action).toHaveTextContent('Đến cấu trúc năm học');
+    expect(screen.getByTestId('overall-status-badge')).toHaveTextContent('Chưa có dữ liệu năm học');
+    fireEvent.click(action);
+    if (allowed) {
+      expect(await screen.findByRole('heading', { name: 'Cấu trúc năm học' })).toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: 'Tạo năm học' })).toBeInTheDocument();
+    } else {
+      expect(await screen.findByRole('heading', { name: /không có quyền/i })).toBeInTheDocument();
+      expect(fetchMock.mock.calls.some(([input]) => String(input).includes('/api/academic-years'))).toBe(false);
+    }
+    expect(fetchMock.mock.calls.some(([input]) => /timetable-import|timetable-versions/.test(String(input)))).toBe(false);
+  });
+
   it('redirects unauthorized users (e.g. ordinary teacher) to access-denied page', async () => {
     global.fetch = setupFetch(teacherOnlyAuth, mockSummary);
     renderApp(route);

@@ -7,6 +7,7 @@ import {
   B1RoleCommandInput,
   B1RoleCommandWriter,
   B1RoleReceipt,
+  B1SubjectLeaderCommand,
 } from './b1-role-command-writer';
 
 /**
@@ -64,14 +65,16 @@ export class B1RoleCommandHttpService {
     }) : [];
     const activationBlockers = B1RoleCommandHttpService.activationBlockers(role);
     const inventoryTruncated = appointments.length >= 32;
+    const canInitializeSeat = !seat && verifiedTechnicalSeat && activationBlockers.length === 0 &&
+      await this.prisma.roleAppointment.count({ where: { templateKey: role } }) === 0;
     // Submission readiness is a UI precheck only, never writer authorization.
     // All issuer, source, epoch and target conditions are revalidated in the command transaction.
     return { role, mode: 'READ_ONLY' as const, canConfirm: false as const,
       verifiedTechnicalSeat, activationBlockers,
       commandSubmissionReady: verifiedTechnicalSeat && activationBlockers.length === 0
-        && seat?.enabled === true && seat.policyVersion >= 1n && !inventoryTruncated,
-      seatEnabled: seat?.enabled ?? false,
-      expectedSeatVersion: seat?.policyVersion.toString() ?? null,
+        && ((seat?.enabled === true && seat.policyVersion >= 1n) || canInitializeSeat) && !inventoryTruncated,
+      seatEnabled: seat?.enabled ?? false, canInitializeSeat,
+      expectedSeatVersion: seat?.policyVersion.toString() ?? (canInitializeSeat ? '1' : null),
       expectedAuthorizationEpoch: (epoch?.epoch ?? 0n).toString(),
       activeAppointments: appointments.map((item) => ({
         appointmentId: item.id, userId: item.userId, validFrom: item.validFrom.toISOString(),
@@ -133,6 +136,57 @@ export class B1RoleCommandHttpService {
     };
   }
 
+  async subjectLeaderContext(subjectGroupId: string, actorUserId: string) {
+    const at = new Date();
+    const group = await this.prisma.subjectGroup.findUnique({
+      where: { id: subjectGroupId }, select: { id: true, name: true, status: true },
+    });
+    if (!group) throw new NotFoundException('Không tìm thấy tổ chuyên môn.');
+    const [memberships, subjects, holderRows, issuerReady] = await Promise.all([
+      this.prisma.subjectGroupMembership.findMany({
+        where: { subjectGroupId, validFrom: { lte: at }, OR: [{ validUntil: null }, { validUntil: { gt: at } }],
+          user: { status: 'ACTIVE', profile: { isTeachingStaff: true } } },
+        select: { user: { select: { id: true, username: true, profile: { select: { displayName: true } } } } },
+        orderBy: { userId: 'asc' }, take: 501,
+      }),
+      this.prisma.subject.findMany({ where: { status: 'ACTIVE' }, select: { id: true, name: true, code: true },
+        orderBy: { name: 'asc' }, take: 501 }),
+      this.prisma.roleAppointment.findMany({
+        where: { templateKey: 'SUBJECT_LEADER', seat: { key: 'SUBJECT_LEADER:' + subjectGroupId },
+          cancelledAt: null, validFrom: { lte: at }, OR: [{ validUntil: null }, { validUntil: { gt: at } }] },
+        select: { id: true, userId: true, user: { select: { username: true, profile: { select: { displayName: true } } } } },
+        take: 2,
+      }),
+      this.writer.subjectLeaderIssuerReady(actorUserId),
+    ]);
+    const blockers = B1RoleCommandHttpService.activationBlockers('VICE_PRINCIPAL_ACADEMIC');
+    const truncated = memberships.length > 500 || subjects.length > 500 || holderRows.length > 1;
+    return { group, members: [...new Map(memberships.slice(0, 500).map(({ user }) =>
+        [user.id, { id: user.id, displayName: user.profile?.displayName ?? user.username }])).values()],
+      subjects: subjects.slice(0, 500),
+      holder: holderRows.length === 1 ? { appointmentId: holderRows[0].id, userId: holderRows[0].userId,
+        displayName: holderRows[0].user.profile?.displayName ?? holderRows[0].user.username } : null,
+      // Advisory only. The writer verifies current authority and source lineage again.
+      ready: blockers.length === 0 && issuerReady && !truncated,
+      truncated, cutoverReady: blockers.length === 0, issuerReady };
+  }
+
+  async executeSubjectLeader(command: B1SubjectLeaderCommand, actorUserId: string, requestId?: string) {
+    if (B1RoleCommandHttpService.activationBlockers('VICE_PRINCIPAL_ACADEMIC').length > 0) {
+      throw new ForbiddenException('B1_CUTOVER_NOT_AUTHORIZED');
+    }
+    try {
+      return await this.writer.executeSubjectLeader(command, { userId: actorUserId, requestId });
+    } catch (error) {
+      if ((error instanceof Prisma.PrismaClientKnownRequestError &&
+          (error.code === 'P2034' || (error.code === 'P2010' && ['55P03', '40001', '40P01'].includes(String(error.meta?.code))))) ||
+          (error instanceof Prisma.PrismaClientUnknownRequestError && /\b(?:55P03|40001|40P01)\b/u.test(error.message))) {
+        throw new ConflictException('B1_CONCURRENT_COMMAND_CONFLICT');
+      }
+      throw error;
+    }
+  }
+
   async execute(
     command: B1RoleCommandInput,
     actorUserId: string,
@@ -150,7 +204,7 @@ export class B1RoleCommandHttpService {
       if (error instanceof Prisma.PrismaClientKnownRequestError &&
           (error.code === 'P2034' ||
             (error.code === 'P2010' &&
-              ['40001', '40P01'].includes(String(error.meta?.code))))) {
+              ['55P03', '40001', '40P01'].includes(String(error.meta?.code))))) {
         throw new ConflictException('B1_CONCURRENT_COMMAND_CONFLICT');
       }
       throw error;

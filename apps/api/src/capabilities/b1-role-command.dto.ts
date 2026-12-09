@@ -1,5 +1,35 @@
-import { IsIn, IsOptional, IsUUID, Matches } from 'class-validator';
-import { B1RoleCommandInput } from './b1-role-command-writer';
+import { ArrayMaxSize, ArrayUnique, IsArray, IsIn, IsOptional, IsUUID, Matches } from 'class-validator';
+import { B1RoleCommandInput, B1SubjectLeaderCommand } from './b1-role-command-writer';
+
+export class B1SubjectLeaderContextQueryDto {
+  @IsUUID('4')
+  subjectGroupId!: string;
+}
+
+export class B1SubjectLeaderCommandDto implements B1SubjectLeaderCommand {
+  @IsIn(['APPOINT', 'DISMISS'])
+  operation!: 'APPOINT' | 'DISMISS';
+
+  @IsUUID('4')
+  targetUserId!: string;
+
+  @IsUUID('4')
+  subjectGroupId!: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ArrayUnique()
+  @IsUUID('4', { each: true })
+  subjectIds?: string[];
+
+  @IsOptional()
+  @IsUUID('4')
+  expectedAppointmentId?: string;
+
+  @Matches(/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/)
+  requestKey!: string;
+}
 
 /**
  * Client input carries concurrency tokens only; actor authority is taken

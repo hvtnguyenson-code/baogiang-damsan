@@ -88,3 +88,19 @@ Không sử dụng mã nguồn hiện tại hoặc bản prototype để âm th�
 - Đã tách nhánh docs riêng `docs/p5-057-four-stage-realignment` từ `origin/main@85c406572400789fab5d3ec693a67d05528a9fec`.
 - WS1 bắt đầu bằng bản ma trận dự thảo; **chưa được phép sửa quyền backend trước khi chốt chi tiết**.
 - Các WS2–WS8 là **gói công việc đề xuất** dưới P5-057, không tự tạo mã số task chính thức mới trong register. P5-051–P5-056 đã đóng ở phạm vi kỹ thuật; không mở lại khi không có bằng chứng.
+
+## 6. Checkpoint local 2026-12-09 (not released)
+
+- Candidate: `feat/p5-057-practical-operability-20261208`, base `0e72a2c06f03db0ae9664ec45cec797ebe170c51`; root worktree unchanged. No commit, push, production write or migration added.
+- Simplified onboarding, Admin/PHT operational navigation, staged bootstrap lock correction, first HT/PHT appointment initialization, PHT minimal personnel lookup and scoped TTCM appointment/dismissal implemented. Source-aware dismissal retains independently supported grants and personal teacher baseline; existing cutover gate unchanged. Subject scope is explicitly selected by PHT; no inferred subject-group ownership.
+- Evidence: 86/86 real isolated PostgreSQL integration tests (7 suites), 83/83 frontend tests (7 suites), API/web typecheck and diff check passed. PostgreSQL scratch instance stopped. Frontend tests are not full real-browser E2E. Consolidated independent read-only Codex review: `06c3cf87-f196-4dab-b02c-7c898ef1d6ed` (submitted, verdict pending).
+- Remaining before operational acceptance: bootstrap confirmation still test-only; independently approved production activation and reconciliation of 9 existing legacy grants; actual HT profile is non-teaching and must not be silently changed to satisfy full-role prerequisites; broader D4/D5/D6 workflow gaps, consolidated statistics and seven-persona real-browser/full-week verification. P5-057 remains IN_PROGRESS, P6-050 blocked. No claim of production readiness.
+
+
+### 2026-12-09 — Thống kê tiết dạy, ưu tiên vận hành thực tế
+
+- PO yêu cầu đánh giá rủi ro tương xứng với hệ thống nội bộ một trường; duy nhất một PHT thực hiện bổ nhiệm TTCM. P2 tại SubjectLeaderPanel (xác nhận cũ sau refetch thay holder) được PO chấp nhận rủi ro, không chặn tiến độ; không đánh dấu đã sửa. Review tổng hợp `06c3cf87-f196-4dab-b02c-7c898ef1d6ed` không phát hiện lỗi backend mới.
+- Đã thêm `/thong-ke-tiet-day` và API chỉ đọc `/reporting-statements/teaching-statistics` theo năm học/khoảng ngày, quyền đọc toàn trường hiện hữu; sử dụng bộ máy tính official workload, đếm tiết curricular ACTIVE theo actualTeacherUserId và ngày thực dạy; không cộng chồng các báo cáo tuần. Tách số đã ghi nhận khỏi kết quả định mức chưa đủ dữ liệu (null, không giả 0), xuất CSV, giữ nguyên schema.
+- Bằng chứng local: API/web TypeScript PASS; 32/32 frontend PASS (3 suites); 25/25 integration PASS (official workload + reporting statements HTTP, PostgreSQL 17.10 riêng cổng 55439, stop exit 0, port closed); test API mới kiểm tra dạy thay ghi đúng giáo viên thực tế, lọc ngày, từ chối quyền cá nhân. Git diff check PASS (cảnh báo CRLF doc cũ không chặn). Chưa kiểm chứng tải toàn trường hay UAT dữ liệu thật. Không commit/push/deploy. P5-057 vẫn IN_PROGRESS, P6-050 blocked; khởi tạo thẩm quyền thật và chuỗi vận hành đầy đủ còn mở.
+
+- Release checkpoint 2026-12-09: PO authorizes code-only release for actual UI acceptance if eligible. Codex `15d0ffba-ce25-461a-9dc9-143660ab0270` RELEASE OK for statistics; accepted prior P2 unchanged. Web lint, API changed-file lint, contracts/config/API/Web production builds, static UI/PWA gates, and final statistics 2/2 replay PASS. Full local API lint exhausted Node memory; authoritative GitHub CI still required. Fixed two test-only TypeScript errors before final Web build. No migration, no production cutover flags, no grant reconciliation/activation authorized in this release. This is an operability checkpoint, not closure of P5-057.

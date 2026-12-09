@@ -8,12 +8,49 @@ import {
   canReadPersonalReporting,
   canReviewReportingStatements,
   canSubmitPersonalReporting,
+  hasSchoolCapability,
 } from '../lib/capabilities';
 import {
   getAccessibleNavigationFamilies,
+  NAVIGATION_REGISTRY,
   type NavigationFamilyId,
 } from '../lib/navigation-registry';
 import { reportingStatementsApi } from '../lib/reporting-statements-api';
+import { dataReadinessApi } from '../lib/data-readiness-api';
+import { Button } from '../components/ui/button';
+
+const ADMIN_SETUP_STEPS = [
+  {
+    title: 'Nhân sự và vai trò',
+    description: 'Admin tạo tài khoản, kích hoạt đăng nhập và kiểm tra quyền cơ sở giáo viên. Chức danh hồ sơ không cấp quyền. Admin ghi nhận HT/PHT theo thẩm quyền; PHT bổ nhiệm TTCM.',
+    routes: ['/quan-tri/nguoi-dung'],
+  },
+  {
+    title: 'Năm học, lịch và lớp',
+    description: 'Bàn giao PHT phụ trách chuyên môn thiết lập năm học, học kỳ, tuần học, lịch và lớp. Mở Cấu trúc năm học rồi chọn năm để quản lý lịch và lớp.',
+    routes: ['/quan-tri/cau-truc-nam-hoc'],
+  },
+  {
+    title: 'Tổ chuyên môn, môn học và phân công',
+    description: 'PHT tổ chức danh mục tổ, môn và phân công giáo viên theo năm học. Kiểm tra nhân sự, lớp và môn trước khi phân công.',
+    routes: ['/quan-tri/to-chuyen-mon', '/quan-tri/mon-hoc', '/quan-tri/phan-cong-to', '/quan-tri/phan-cong-mon', '/quan-tri/phan-cong-giang-day', '/quan-tri/phan-cong-chu-nhiem'],
+  },
+  {
+    title: 'TKB, PPCT và sẵn sàng dữ liệu',
+    description: 'PHT hoặc người được giao quyền nhập, kiểm tra và phê duyệt TKB/PPCT theo luồng hiện có. Nhập file không đồng nghĩa đã được phê duyệt. Mở trung tâm dữ liệu để xem rào cản và bước xử lý.',
+    routes: ['/quan-tri/thoi-khoa-bieu', '/quan-tri/ppct/nhap', '/quan-tri/san-sang-du-lieu'],
+  },
+  {
+    title: 'Giảng dạy, báo cáo tuần và phê duyệt',
+    description: 'Khi dữ liệu đủ điều kiện, giáo viên xem lịch và kê khai theo tuần; PHT/người có thẩm quyền kiểm tra, phê duyệt báo cáo và xử lý điều hành chuyên môn.',
+    routes: ['/lich-day', '/bao-cao-ke-khai', '/quan-tri/dieu-hanh-chuyen-mon', '/bao-cao-ke-khai/duoc-xem', '/phe-duyet-bao-cao'],
+  },
+  {
+    title: 'Thống kê',
+    description: 'BGH tổng hợp tiết đã ghi nhận, tiết quy đổi, định mức và chênh lệch theo khoảng ngày. Đối chiếu các trường hợp thiếu dữ liệu trước khi chốt.',
+    routes: ['/thong-ke-tiet-day'],
+  },
+];
 
 function familyHeaderClass(id: NavigationFamilyId): string {
   switch (id) {
@@ -35,6 +72,17 @@ export function HomePage() {
   const capabilities = auth.auth?.capabilities ?? [];
   const accessibleFamilies = getAccessibleNavigationFamilies(capabilities);
   const userId = auth.auth?.user.id;
+  const canManageUsers = hasSchoolCapability(capabilities, 'USER_MANAGE');
+  const canManageAcademic = hasSchoolCapability(capabilities, 'APPROVAL_VICE_PRINCIPAL');
+  const showSetup = canManageUsers || canManageAcademic;
+  const readinessQuery = useQuery({
+    queryKey: ['home-setup-readiness', userId],
+    queryFn: () => dataReadinessApi.getSummary(),
+    enabled: Boolean(userId && showSetup),
+    retry: false,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+  });
 
   const canReview = canReviewReportingStatements(capabilities);
   const canSubmitPersonal = canSubmitPersonalReporting(capabilities);
@@ -75,6 +123,53 @@ export function HomePage() {
           <p>Tổng hợp nhiệm vụ cần xử lý và các không gian làm việc chuyên môn theo thẩm quyền được cấp.</p>
         </div>
       </header>
+
+      {showSetup && (
+        <section className="form-card mb-6" aria-labelledby="admin-setup-heading">
+          <div className="form-card-header form-card-header--blue">
+            <h2 id="admin-setup-heading" className="text-base font-bold m-0 text-white">{canManageUsers ? 'Thiết lập vận hành dành cho Admin' : 'Thiết lập và vận hành chuyên môn dành cho PHT'}</h2>
+          </div>
+          <div className="form-card-body">
+            <p className="text-sm text-slate-700">
+              {canManageUsers
+                ? 'Thực hiện theo thứ tự dưới đây. Admin chuẩn bị tài khoản rồi bàn giao cấu hình chuyên môn cho PHT.'
+                : 'Tiếp nhận tài khoản từ Admin, sau đó thiết lập dữ liệu chuyên môn theo thứ tự dưới đây.'}
+              Các nút chỉ xuất hiện theo quyền truy cập hiện tại; mở được trang chưa có nghĩa dữ liệu đã sẵn sàng hay bước đã hoàn tất.
+            </p>
+            <div className="border-l-4 border-slate-500 pl-3 my-4">
+              <p role="status" className="text-sm font-semibold text-slate-800">
+                Sẵn sàng dữ liệu: {readinessQuery.isPending ? 'Đang kiểm tra…'
+                  : readinessQuery.isError ? 'Chưa xác minh được. Hãy thử lại hoặc mở trung tâm dữ liệu ở bước 4.'
+                    : readinessQuery.data?.overallStatusLabel ?? 'Chưa có kết quả xác minh.'}
+              </p>
+              {readinessQuery.data?.academicYear === null && <p className="text-sm text-slate-700">
+                Chưa có năm học. Cần hoàn thành thiết lập năm học ở bước 2 trước khi nhập dữ liệu.
+              </p>}
+              {readinessQuery.isError && <Button type="button" variant="secondary" onClick={() => void readinessQuery.refetch()}>Thử lại kiểm tra dữ liệu</Button>}
+              <p className="text-sm text-slate-700">Đánh giá dữ liệu không xác nhận hoàn tất toàn bộ quy trình vận hành.</p>
+            </div>
+            <ol className="list-decimal pl-6 m-0 divide-y divide-slate-300" aria-label="Thứ tự thiết lập vận hành">
+              {ADMIN_SETUP_STEPS.map((step) => {
+                const links = step.routes.flatMap((to) => {
+                  const item = NAVIGATION_REGISTRY.find((entry) => entry.to === to);
+                  return item?.isVisible(capabilities) ? [item] : [];
+                });
+                return <li key={step.title} className="py-4 pl-1">
+                  <h3 className="text-base font-bold text-slate-900 m-0">{step.title}</h3>
+                  <p className="text-sm text-slate-700 my-2">{step.description}</p>
+                  <p className="text-sm font-semibold text-slate-800">
+                    {links.length > 0 ? 'Truy cập: có thể mở các trang bên dưới theo quyền được cấp.'
+                        : 'Truy cập: bạn chưa có quyền mở các trang ở bước này. Liên hệ người phụ trách.'}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {links.map((item) => <Link key={item.to} to={item.to} className="button button--secondary">{item.label}</Link>)}
+                  </div>
+                </li>;
+              })}
+            </ol>
+          </div>
+        </section>
+      )}
 
       {/* KHU VỰC 1: VIỆC CẦN XỬ LÝ (ACTION QUEUE VỚI BẰNG CHỨNG XÁC THỰC) */}
       <section className="work-queue-section" aria-labelledby="work-queue-heading">

@@ -184,6 +184,11 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
 
   // 4. Báo cáo & phê duyệt
   {
+    to: '/thong-ke-tiet-day', label: 'Thống kê tiết dạy', familyId: 'reporting-approval',
+    actionHint: 'Tổng hợp tiết dạy thực tế và định mức theo thời gian',
+    isVisible: (c) => hasSchoolCapability(c, 'REPORTING_STATEMENT_READ'),
+  },
+  {
     to: '/bao-cao-ke-khai/duoc-xem',
     label: 'Báo cáo được phép xem',
     familyId: 'reporting-approval',
