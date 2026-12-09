@@ -328,8 +328,28 @@ export class B1AuthenticatedTechnicalAdminBootstrap {
       input.currentPassword.length > 0 && input.currentPassword.length <= 1024;
     if (!validContext || !validDeadline(new Date())) reject('B1_AUTHENTICATED_BOOTSTRAP_CONFIRMATION_INVALID');
     const identity = trust.databaseIdentity;
+    // GitHub service containers are reached via a loopback published port,
+    // but PostgreSQL reports its private container IP in inet_server_addr().
+    // Keep the test-only restriction and bind to the exact measured identity.
+    const trustedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'true' &&
+      process.env.GITHUB_REPOSITORY === 'hvtnguyenson-code/baogiang-damsan';
+    let ciContainer = false;
+    if (trustedCi && identity.database === 'baogiang_test' && identity.port === 5432 &&
+        /^b1init_[0-9a-f]{32}$/.test(identity.schema)) {
+      try {
+        const url = new URL(process.env.TEST_DATABASE_URL ?? '');
+        const parts = identity.host.split('.').map(Number);
+        const privateIpv4 = /^\d{1,3}(\.\d{1,3}){3}$/.test(identity.host) &&
+          parts.every((part) => part >= 0 && part <= 255) &&
+          (parts[0] === 10 || (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) ||
+            (parts[0] === 192 && parts[1] === 168));
+        ciContainer = ['postgres:', 'postgresql:'].includes(url.protocol) &&
+          ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) &&
+          url.pathname === '/baogiang_test' && (url.port || '5432') === '5432' && privateIpv4;
+      } catch { /* invalid test URL stays denied */ }
+    }
     if (!/^baogiang(?:_[a-z0-9]+)*_test$/i.test(identity.database) ||
-        !['127.0.0.1', '::1'].includes(identity.host) ||
+        (!['127.0.0.1', '::1'].includes(identity.host) && !ciContainer) ||
         !identity.schema || !Number.isInteger(identity.port) || identity.port < 1 || identity.port > 65535) {
       reject('B1_AUTHENTICATED_BOOTSTRAP_TEST_DATABASE_REQUIRED');
     }

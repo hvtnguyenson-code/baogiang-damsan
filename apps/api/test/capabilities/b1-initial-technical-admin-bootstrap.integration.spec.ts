@@ -291,7 +291,7 @@ integration('B1 INITIAL technical Admin bootstrap: isolated, sign-verified, zero
     await expect(service.execute(input, { ...actor, sessionId: otherSession.id })).rejects.toThrow('SESSION_OR_PASSWORD_INVALID');
     await expect(service.execute({ ...input, currentPassword: 'wrong-password' }, actor)).rejects.toThrow('SESSION_OR_PASSWORD_INVALID');
     await expect(create({ approvedUntil: new Date(Date.now() - 1000).toISOString() }).execute(input, actor)).rejects.toThrow('CONFIRMATION_INVALID');
-    await expect(create({ databaseIdentity: { ...databaseIdentity, port: databaseIdentity.port + 1 } }).execute(input, actor)).rejects.toThrow('DATABASE_MISMATCH');
+    await expect(create({ databaseIdentity: { ...databaseIdentity, port: databaseIdentity.port + 1 } }).execute(input, actor)).rejects.toThrow(/DATABASE_MISMATCH|TEST_DATABASE_REQUIRED/);
     await expect(create({ expectedRightsSha256: 'a'.repeat(64) }).execute(input, actor)).rejects.toThrow('RIGHTS_SNAPSHOT_CHANGED');
     await expect(create({ expectedLinkageSha256: 'b'.repeat(64) }).execute(input, actor)).rejects.toThrow('LINKAGE_SNAPSHOT_CHANGED');
     await db.authSession.update({ where: { id: session.id }, data: { revokedAt: new Date() } });
