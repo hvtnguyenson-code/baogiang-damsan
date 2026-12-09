@@ -40,12 +40,14 @@ describe('P5-052: Task-Oriented Workspace & Information Architecture', () => {
       ]);
     });
 
-    it('preserves all 23 legacy routes and adds verified operation and readiness routes', () => {
-      expect(NAVIGATION_REGISTRY.length).toBe(25);
+    it('preserves all 23 legacy routes and adds operation, readiness and teaching statistics routes', () => {
+      expect(NAVIGATION_REGISTRY.length).toBe(26);
       const allRoutes = new Set(NAVIGATION_REGISTRY.map((r) => r.to));
-      expect(allRoutes.size).toBe(25);
+      expect(allRoutes.size).toBe(26);
       expect(allRoutes.has('/quan-tri/dieu-hanh-chuyen-mon')).toBe(true);
       expect(allRoutes.has('/quan-tri/san-sang-du-lieu')).toBe(true);
+      expect(allRoutes.has('/thong-ke-tiet-day')).toBe(true);
+      expect(NAVIGATION_REGISTRY.find((route) => route.to === '/thong-ke-tiet-day')?.familyId).toBe('reporting-approval');
 
       // Đối soát 23/23 với các route cũ trong accessibleProfessionalRoutes và accessibleManagementRoutes
       const dummyAllCaps: ScopedCapability[] = [
@@ -90,7 +92,7 @@ describe('P5-052: Task-Oriented Workspace & Information Architecture', () => {
       expect(familyCounts['my-work']).toBe(2);
       expect(familyCounts['academic-data']).toBe(13);
       expect(familyCounts['teaching-operations']).toBe(4);
-      expect(familyCounts['reporting-approval']).toBe(2);
+      expect(familyCounts['reporting-approval']).toBe(3);
       expect(familyCounts['administration']).toBe(4);
     });
   });
