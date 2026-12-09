@@ -12,6 +12,7 @@
 import { createHash, createPublicKey, randomUUID, verify } from 'node:crypto';
 import { AuditResult, Prisma, PrismaClient, UserStatus } from '@prisma/client';
 import { ConflictException, ForbiddenException } from '@nestjs/common';
+import type { PasswordService } from '../auth/password.service';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const sha256 = /^[0-9a-f]{64}$/;
@@ -101,32 +102,49 @@ type GrantRow = {
   scopeResourceId: string | null; validFrom: Date; validUntil: Date | null;
   grantedByUserId: string | null; coordinateId: string | null;
 };
-function rightsHash(grants: GrantRow[]): string {
+function rightsHash(grants: GrantRow[], includeLinkage = false): string {
   const normalized = grants.map((g) => ({
     id: g.id, userId: g.userId, capabilityKey: g.capabilityKey,
     scopeType: g.scopeType, scopeResourceId: g.scopeResourceId,
     validFrom: g.validFrom.toISOString(),
     validUntil: g.validUntil?.toISOString() ?? null,
     grantedByUserId: g.grantedByUserId,
+    ...(includeLinkage ? { coordinateId: g.coordinateId } : {}),
   })).sort((a,b) => a.id.localeCompare(b.id));
   return hash(JSON.stringify(normalized));
 }
 
-export class B1InitialTechnicalAdminBootstrap {
-  constructor(private readonly prisma: PrismaClient, private readonly trust: B1InitialBootstrapTrust) {}
-  async execute(input: B1InitialBootstrapInput): Promise<B1InitialBootstrapReceipt> {
-    const digest = authenticateApproval(input, this.trust, new Date());
-    return this.prisma.$transaction(async (tx) => {
+type BootstrapCoreInput = Pick<B1InitialBootstrapInput, 'issuerUserId' | 'adminUserId' | 'requestKey' | 'expectedRightsSha256'>;
+type SignedEvidence = { externalDecisionSha256: string; signerKeyFingerprintSha256: string };
+type SessionEvidence = { confirmationSha256: string; grantLinkageFingerprintSha256: string; confirmationMethod: 'AUTHENTICATED_ACCOUNT' };
+type BootstrapReceipt = B1InitialBootstrapReceipt | B1AuthenticatedBootstrapReceipt;
+
+export interface B1AuthenticatedBootstrapReceipt extends Omit<B1InitialBootstrapReceipt, 'externalDecisionSha256'>, SessionEvidence {}
+
+/** Private shared writer. No request-supplied verifier or evidence. */
+async function applyBootstrap(
+  prisma: PrismaClient, input: BootstrapCoreInput, digest: string,
+  evidence: SignedEvidence | SessionEvidence,
+  revalidate: (tx: Prisma.TransactionClient, at: Date) => Promise<void>,
+): Promise<BootstrapReceipt> {
+    const sessionMode = 'confirmationMethod' in evidence;
+    return prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SET LOCAL statement_timeout = '8000ms'`;
-      // Serialize all bootstrap attempts, including attempts against distinct admins.
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(152075, 1)::text AS "locked"`;
-      const [clock] = await tx.$queryRaw<Array<{ at: Date }>>`SELECT transaction_timestamp() AS "at"`;
+      // Freeze the inventory before the staged confirmation establishes its snapshot.
+      if (sessionMode) {
+        // One-time setup must never wait while holding locks required by an ordinary writer.
+        await tx.$executeRaw`LOCK TABLE capability_definitions, capability_grants IN SHARE MODE NOWAIT`;
+        const [lock] = await tx.$queryRaw<Array<{ locked: boolean }>>`SELECT pg_try_advisory_xact_lock(152075, 1) AS "locked"`;
+        if (!lock?.locked) fail('B1_AUTHENTICATED_BOOTSTRAP_BUSY');
+      } else {
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(152075, 1)::text AS "locked"`;
+      }
+      let [clock] = await tx.$queryRaw<Array<{ at: Date }>>`SELECT transaction_timestamp() AS "at"`;
       if (!(clock?.at instanceof Date)) fail('B1_INITIAL_BOOTSTRAP_CLOCK_UNAVAILABLE');
-      authenticateApproval(input, this.trust, clock.at);
       const ids = [input.issuerUserId, input.adminUserId].sort();
       await tx.$queryRaw`SELECT id FROM users
         WHERE id IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))})
-        ORDER BY id FOR UPDATE`;
+        ORDER BY id FOR UPDATE ${sessionMode ? Prisma.sql`NOWAIT` : Prisma.empty}`;
       const people = await tx.user.findMany({
         where: { id: { in: ids } },
         select: { id: true, status: true, mustChangePassword: true },
@@ -135,6 +153,11 @@ export class B1InitialTechnicalAdminBootstrap {
         p.status !== UserStatus.ACTIVE || p.mustChangePassword)) {
         reject('B1_INITIAL_BOOTSTRAP_USER_NOT_ELIGIBLE');
       }
+      if (sessionMode) {
+        [clock] = await tx.$queryRaw<Array<{ at: Date }>>`SELECT clock_timestamp() AS "at"`;
+        if (!(clock?.at instanceof Date)) fail('B1_INITIAL_BOOTSTRAP_CLOCK_UNAVAILABLE');
+      }
+      await revalidate(tx, clock.at);
       const existing = await tx.accessCommand.findUnique({
         where: { actorUserId_commandType_requestKey: {
           actorUserId: input.issuerUserId,
@@ -145,8 +168,9 @@ export class B1InitialTechnicalAdminBootstrap {
         if (existing.fingerprint !== digest || existing.targetUserId !== input.adminUserId) {
           fail('B1_INITIAL_BOOTSTRAP_IDEMPOTENCY_CONFLICT');
         }
-        const receipt = existing.result as unknown as B1InitialBootstrapReceipt;
-        if (receipt?.state !== 'BOOTSTRAP_APPLIED' || receipt.commandId !== existing.id) {
+        const receipt = existing.result as unknown as BootstrapReceipt;
+        if (receipt?.state !== 'BOOTSTRAP_APPLIED' || receipt.commandId !== existing.id ||
+            sessionMode !== ('confirmationMethod' in receipt)) {
           fail('B1_INITIAL_BOOTSTRAP_RECEIPT_INVALID');
         }
         return receipt;
@@ -171,6 +195,15 @@ export class B1InitialTechnicalAdminBootstrap {
       });
       if (activeGrants.length > maxGrants || rightsHash(activeGrants) !== input.expectedRightsSha256) {
         fail('B1_INITIAL_BOOTSTRAP_RIGHTS_SNAPSHOT_CHANGED');
+      }
+      if (sessionMode && rightsHash(activeGrants, true) !== evidence.grantLinkageFingerprintSha256) {
+        fail('B1_INITIAL_BOOTSTRAP_LINKAGE_SNAPSHOT_CHANGED');
+      }
+      if (sessionMode) {
+        const definitions = await tx.capabilityDefinition.findMany({ where: { key: { in: ['USER_MANAGE', 'CAPABILITY_GRANT'] } } });
+        if (definitions.length !== 2 || definitions.some((d) => !d.isActive || !d.allowedScopeTypes.includes('SCHOOL_WIDE'))) {
+          fail('B1_INITIAL_BOOTSTRAP_TECHNICAL_CATALOG_NOT_READY');
+        }
       }
       const candidate = new Map<string, Set<string>>();
       for (const grant of activeGrants) {
@@ -199,10 +232,10 @@ export class B1InitialTechnicalAdminBootstrap {
       const commandId = randomUUID();
       const appointmentId = randomUUID();
       const seatId = randomUUID();
-      const receipt: B1InitialBootstrapReceipt = {
+      const receipt: BootstrapReceipt = {
         state: 'BOOTSTRAP_APPLIED', commandId, appointmentId, seatId,
         rightsFingerprintSha256: input.expectedRightsSha256,
-        externalDecisionSha256: input.externalDecisionSha256,
+        ...(sessionMode ? evidence : { externalDecisionSha256: evidence.externalDecisionSha256 }),
         issuedAt: clock.at.toISOString(), grantWrites: 0, coordinateWrites: 0, sourceWrites: 0,
       };
       await tx.authoritySeat.create({ data: {
@@ -217,11 +250,10 @@ export class B1InitialTechnicalAdminBootstrap {
       await tx.roleAppointment.create({ data: {
         id: appointmentId, userId: input.adminUserId, seatId, createdCommandId: command.id,
         templateKey: 'TECHNICAL_ACCOUNT_ADMIN',
-        templateVersion: 'WS1-B1-INITIAL-v1',
+        templateVersion: sessionMode ? 'WS1-B1-INITIAL-SESSION-v1' : 'WS1-B1-INITIAL-v1',
         templateSnapshot: {
-          decisionSha256: input.externalDecisionSha256,
+          ...(sessionMode ? evidence : { decisionSha256: evidence.externalDecisionSha256, signerKeyFingerprintSha256: evidence.signerKeyFingerprintSha256 }),
           decisionPayloadFingerprintSha256: digest,
-          signerKeyFingerprintSha256: this.trust.pinnedKeyDerSha256,
           rightsFingerprintSha256: input.expectedRightsSha256,
           preExistingLegacyGrantsUntouched: true,
         },
@@ -237,13 +269,139 @@ export class B1InitialTechnicalAdminBootstrap {
         action: 'B1_INITIAL_TECHNICAL_ADMIN_BOOTSTRAP',
         entityType: 'AccessCommand', entityId: command.id, result: AuditResult.SUCCESS,
         metadata: { targetUserId: input.adminUserId,
-          decisionSha256: input.externalDecisionSha256,
-          signerKeyFingerprintSha256: this.trust.pinnedKeyDerSha256,
+          ...(sessionMode ? evidence : { decisionSha256: evidence.externalDecisionSha256, signerKeyFingerprintSha256: evidence.signerKeyFingerprintSha256 }),
           rightsFingerprintSha256: input.expectedRightsSha256,
           appointmentId, seatId, grantWrites: 0, sourceWrites: 0 },
       } });
       return receipt;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
       maxWait: 4000, timeout: 20000 });
+}
+
+export class B1InitialTechnicalAdminBootstrap {
+  constructor(private readonly prisma: PrismaClient, private readonly trust: B1InitialBootstrapTrust) {}
+  async execute(input: B1InitialBootstrapInput): Promise<B1InitialBootstrapReceipt> {
+    const digest = authenticateApproval(input, this.trust, new Date());
+    const evidence = { externalDecisionSha256: input.externalDecisionSha256, signerKeyFingerprintSha256: this.trust.pinnedKeyDerSha256 };
+    const receipt = await applyBootstrap(this.prisma, input, digest, evidence, async (_tx, at) => { authenticateApproval(input, this.trust, at); });
+    if (!('externalDecisionSha256' in receipt)) fail('B1_INITIAL_BOOTSTRAP_RECEIPT_INVALID');
+    return receipt;
+  }
+}
+
+/** Staged alternative for isolated development only. The operator pins both
+ * accounts and the reviewed snapshot outside any browser request. This class
+ * is intentionally NOT registered in Nest, a CLI, or any production caller.
+ * A separate policy decision is needed before exposing a real endpoint. */
+export interface B1AuthenticatedBootstrapTrust {
+  approverUserId: string;
+  adminUserId: string;
+  expectedRightsSha256: string;
+  expectedLinkageSha256: string;
+  approvedUntil: string;
+  databaseIdentity: { database: string; schema: string; host: string; port: number };
+}
+
+export class B1AuthenticatedTechnicalAdminBootstrap {
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly trust: Readonly<B1AuthenticatedBootstrapTrust>,
+    private readonly passwords: Pick<PasswordService, 'verify'>,
+  ) {}
+
+  async execute(
+    input: { requestKey: string; currentPassword: string; confirmed: true },
+    // Future HTTP integration must take this from SessionAuthGuard, never body.
+    actor: { userId: string; sessionId: string },
+  ): Promise<B1AuthenticatedBootstrapReceipt> {
+    if (process.env.NODE_ENV !== 'test') reject('B1_AUTHENTICATED_BOOTSTRAP_STAGED_ONLY');
+    const trust = this.trust;
+    const deadline = new Date(trust.approvedUntil);
+    const validDeadline = (now: Date) => Number.isFinite(deadline.getTime()) &&
+      deadline.toISOString() === trust.approvedUntil && deadline > now &&
+      deadline.getTime() - now.getTime() <= 86_400_000;
+    const validContext = uuid.test(trust.approverUserId) && uuid.test(trust.adminUserId) &&
+      trust.approverUserId !== trust.adminUserId && actor.userId === trust.approverUserId &&
+      uuid.test(actor.sessionId) && sha256.test(trust.expectedRightsSha256) &&
+      sha256.test(trust.expectedLinkageSha256) && keyFormat.test(input.requestKey) &&
+      input.confirmed === true && typeof input.currentPassword === 'string' &&
+      input.currentPassword.length > 0 && input.currentPassword.length <= 1024;
+    if (!validContext || !validDeadline(new Date())) reject('B1_AUTHENTICATED_BOOTSTRAP_CONFIRMATION_INVALID');
+    const identity = trust.databaseIdentity;
+    // GitHub service containers are reached via a loopback published port,
+    // but PostgreSQL reports its private container IP in inet_server_addr().
+    // Keep the test-only restriction and bind to the exact measured identity.
+    const trustedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'true' &&
+      process.env.GITHUB_REPOSITORY === 'hvtnguyenson-code/baogiang-damsan';
+    let ciContainer = false;
+    if (trustedCi && identity.database === 'baogiang_test' && identity.port === 5432 &&
+        /^b1init_[0-9a-f]{32}$/.test(identity.schema)) {
+      try {
+        const url = new URL(process.env.TEST_DATABASE_URL ?? '');
+        const parts = identity.host.split('.').map(Number);
+        const privateIpv4 = /^\d{1,3}(\.\d{1,3}){3}$/.test(identity.host) &&
+          parts.every((part) => part >= 0 && part <= 255) &&
+          (parts[0] === 10 || (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) ||
+            (parts[0] === 192 && parts[1] === 168));
+        ciContainer = ['postgres:', 'postgresql:'].includes(url.protocol) &&
+          ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) &&
+          url.pathname === '/baogiang_test' && (url.port || '5432') === '5432' && privateIpv4;
+      } catch { /* invalid test URL stays denied */ }
+    }
+    if (!/^baogiang(?:_[a-z0-9]+)*_test$/i.test(identity.database) ||
+        (!['127.0.0.1', '::1'].includes(identity.host) && !ciContainer) ||
+        !identity.schema || !Number.isInteger(identity.port) || identity.port < 1 || identity.port > 65535) {
+      reject('B1_AUTHENTICATED_BOOTSTRAP_TEST_DATABASE_REQUIRED');
+    }
+    const digest = hash(JSON.stringify([
+      'B1_INITIAL_TECHNICAL_ADMIN_SESSION_V1', actor.userId, trust.adminUserId, input.requestKey,
+      trust.expectedRightsSha256, trust.expectedLinkageSha256, trust.approvedUntil,
+      identity.database, identity.schema, identity.host, identity.port,
+    ]));
+    const evidence: SessionEvidence = {
+      confirmationMethod: 'AUTHENTICATED_ACCOUNT', confirmationSha256: digest,
+      grantLinkageFingerprintSha256: trust.expectedLinkageSha256,
+    };
+    const receipt = await applyBootstrap(this.prisma, {
+      issuerUserId: actor.userId, adminUserId: trust.adminUserId,
+      requestKey: input.requestKey, expectedRightsSha256: trust.expectedRightsSha256,
+    }, digest, evidence, async (tx) => {
+      const [actual] = await tx.$queryRaw<Array<typeof identity>>`
+        SELECT current_database()::text AS "database", current_schema()::text AS "schema",
+          host(inet_server_addr()) AS "host", inet_server_port() AS "port"
+      `;
+      if (!actual || actual.database !== identity.database || actual.schema !== identity.schema ||
+          actual.host !== identity.host || actual.port !== identity.port) {
+        reject('B1_AUTHENTICATED_BOOTSTRAP_DATABASE_MISMATCH');
+      }
+      await tx.$queryRaw`SELECT id FROM auth_sessions WHERE id = ${actor.sessionId}::uuid FOR SHARE NOWAIT`;
+      const session = await tx.authSession.findUnique({ where: { id: actor.sessionId },
+        select: { userId: true, revokedAt: true, expiresAt: true, user: {
+          select: { passwordHash: true, status: true, lockedUntil: true, mustChangePassword: true },
+        } } });
+      const now = new Date();
+      if (!validDeadline(now) || !session || session.userId !== actor.userId ||
+          session.revokedAt || session.expiresAt <= now || session.user.status !== UserStatus.ACTIVE ||
+          session.user.mustChangePassword || (session.user.lockedUntil && session.user.lockedUntil > now) ||
+          !(await this.passwords.verify(session.user.passwordHash, input.currentPassword))) {
+        reject('B1_AUTHENTICATED_BOOTSTRAP_SESSION_OR_PASSWORD_INVALID');
+      }
+      // Authentication is independent, not an inference from a title or a grant.
+      // Recheck deadline after password verification under the same locks.
+      if (!validDeadline(new Date()) || session.expiresAt <= new Date()) {
+        reject('B1_AUTHENTICATED_BOOTSTRAP_CONFIRMATION_EXPIRED');
+      }
+    }).catch((error: unknown) => {
+      if (error instanceof Prisma.PrismaClientKnownRequestError &&
+          (error.code === 'P2034' || (error.code === 'P2010' && ['55P03', '40001', '40P01'].includes(String(error.meta?.code))))) {
+        fail('B1_AUTHENTICATED_BOOTSTRAP_BUSY');
+      }
+      if (error instanceof Prisma.PrismaClientUnknownRequestError && /\b(?:55P03|40001|40P01)\b/u.test(error.message)) {
+        fail('B1_AUTHENTICATED_BOOTSTRAP_BUSY');
+      }
+      throw error;
+    });
+    if (!('confirmationMethod' in receipt)) fail('B1_INITIAL_BOOTSTRAP_RECEIPT_INVALID');
+    return receipt;
   }
 }

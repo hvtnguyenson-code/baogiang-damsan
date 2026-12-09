@@ -12,6 +12,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { AuditResult, Prisma, PrismaClient, UserStatus } from '@prisma/client';
 import { CapabilityKey } from '@baogiang/contracts';
+import { materializeTemplateGrants } from './responsibility-template-catalog';
 import {
   B1_APPROVED_ROLE_SOURCE_KEYS as roles, B1_SUPPORTED_SEATS_FOR_KEY as supportedSeatsForKey,
   B1PolicyRole, materializeB1RoleGrants,
@@ -33,6 +34,21 @@ export interface B1TrustedActor {
   userId: string; // MUST be supplied by verified session, never request body
   requestId?: string;
 }
+export interface B1SubjectLeaderCommand {
+  operation: 'APPOINT' | 'DISMISS';
+  targetUserId: string;
+  subjectGroupId: string;
+  subjectIds?: string[];
+  expectedAppointmentId?: string;
+  requestKey: string;
+}
+
+export interface B1SubjectLeaderReceipt extends Omit<B1RoleReceipt, 'role' | 'operation'> {
+  role: 'SUBJECT_LEADER';
+  operation: 'APPOINT' | 'DISMISS';
+  subjectGroupId: string;
+}
+
 export interface B1RoleReceipt {
   state: 'APPLIED';
   commandId: string;
@@ -68,6 +84,12 @@ const current = (from: Date, until: Date | null, at: Date): boolean =>
   (until === null || until instanceof Date && Number.isFinite(until.getTime()) && at < until);
 
 type Tx = Prisma.TransactionClient;
+type CoordinateScope = { scopeType: 'SCHOOL_WIDE' | 'SUBJECT_GROUP' | 'SUBJECT'; scopeResourceId: string | null };
+type ScopedRoleSpec = CoordinateScope & { capabilityKey: string };
+const schoolScope: CoordinateScope = { scopeType: 'SCHOOL_WIDE', scopeResourceId: null };
+const groupSeatKey = (id: string) => 'SUBJECT_LEADER:' + id;
+const specKey = (spec: ScopedRoleSpec) => JSON.stringify([spec.capabilityKey, spec.scopeType, spec.scopeResourceId]);
+const sortedSpecs = (specs: ScopedRoleSpec[]) => specs.sort((a, b) => specKey(a).localeCompare(specKey(b)));
 type SourceRev = { sourceId: string; revisionId: string; validFrom: Date; validUntil: Date | null };
 type Summary = {
   sourcesOpened: number; sourcesClosed: number; grantsCreated: number; grantsRevoked: number;
@@ -182,8 +204,19 @@ export class B1RoleCommandWriter {
       const lockedSeats = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM authority_seats WHERE key = ${input.role} FOR UPDATE
       `;
-      if (lockedSeats.length !== 1) error('AUTHORITY_SEAT_NOT_INITIALIZED');
-      const seat = await tx.authoritySeat.findUnique({ where: { key: input.role } });
+      if (lockedSeats.length > 1) error('AUTHORITY_SEAT_NOT_UNIQUE');
+      let seat = await tx.authoritySeat.findUnique({ where: { key: input.role } });
+      // Only a first full-role appointment may initialize an unused seat.
+      // It is created after actual issuer proof below and rolls back on failure.
+      if (!seat) {
+        if (!this.fullTemplate || input.operation !== 'APPOINT' || input.expectedSeatVersion !== '1') {
+          error('AUTHORITY_SEAT_NOT_INITIALIZED');
+        }
+        const [lock] = await tx.$queryRaw<Array<{ locked: boolean }>>`
+          SELECT pg_try_advisory_xact_lock(152075, ${input.role === 'PRINCIPAL' ? 2 : 3}::int) AS "locked"
+        `;
+        if (!lock?.locked) error('B1_CONCURRENT_COMMAND_CONFLICT');
+      }
 
       const people = [...new Set([actor.userId, input.targetUserId, ...(oldUserId ? [oldUserId] : [])])].sort();
       await tx.$queryRaw`
@@ -191,13 +224,14 @@ export class B1RoleCommandWriter {
         ORDER BY id FOR UPDATE
       `;
       const dbUsers = await tx.user.findMany({ where: { id: { in: people } }, select: {
-        id: true, status: true, mustChangePassword: true,
+        id: true, status: true, mustChangePassword: true, lockedUntil: true,
         profile: { select: { isTeachingStaff: true } },
       } });
       if (dbUsers.length !== people.length) error('USER_MISSING');
       const userStatus = new Map(dbUsers.map((u) => [u.id, u]));
       const actorRow = userStatus.get(actor.userId)!;
-      if (actorRow.status !== UserStatus.ACTIVE || actorRow.mustChangePassword) {
+      if (actorRow.status !== UserStatus.ACTIVE || actorRow.mustChangePassword ||
+          (actorRow.lockedUntil && actorRow.lockedUntil > new Date())) {
         throw new ForbiddenException('Admin chưa đủ điều kiện xác nhận.');
       }
       if (input.operation !== 'DISMISS') {
@@ -210,7 +244,15 @@ export class B1RoleCommandWriter {
         }
       }
 
-      const clock = await tx.$queryRaw<Array<{ at: Date }>>`SELECT transaction_timestamp() AS "at"`;
+      // Bind the decision to the actual current technical grants, not only an
+      // earlier HTTP guard. A concurrent revoke must abort or serialize.
+      await tx.$queryRaw`SELECT key FROM capability_definitions WHERE key IN ('USER_MANAGE', 'CAPABILITY_GRANT') ORDER BY key FOR SHARE NOWAIT`;
+      await tx.$queryRaw`SELECT id FROM capability_grants WHERE user_id = ${actor.userId}::uuid AND capability_key IN ('USER_MANAGE', 'CAPABILITY_GRANT') ORDER BY id FOR SHARE NOWAIT`;
+      const technicalDefinitions = await tx.capabilityDefinition.findMany({ where: { key: { in: ['USER_MANAGE', 'CAPABILITY_GRANT'] } } });
+      if (technicalDefinitions.length !== 2 || technicalDefinitions.some((d) => !d.isActive || !d.allowedScopeTypes.includes('SCHOOL_WIDE'))) {
+        throw new ForbiddenException('Danh mục quyền kỹ thuật chưa hợp lệ.');
+      }
+      const clock = await tx.$queryRaw<Array<{ at: Date }>>`SELECT clock_timestamp() AS "at"`;
       if (clock.length !== 1 || !(clock[0].at instanceof Date)) error('CLOCK_UNAVAILABLE');
       const at = clock[0].at;
 
@@ -249,6 +291,12 @@ export class B1RoleCommandWriter {
         throw new ForbiddenException('Thiếu quyền kỹ thuật hợp lệ.');
       }
 
+      if (!seat) {
+        if (await tx.roleAppointment.count({ where: { templateKey: input.role } }) !== 0) {
+          error('ROLE_SOURCE_POLICY_RECONCILIATION_REQUIRED');
+        }
+        seat = await tx.authoritySeat.create({ data: { key: input.role, policyVersion: 1n, enabled: true } });
+      }
       const existingCommand = await tx.accessCommand.findUnique({
         where: { actorUserId_commandType_requestKey: {
           actorUserId: actor.userId, commandType, requestKey: input.requestKey,
@@ -415,6 +463,256 @@ export class B1RoleCommandWriter {
         techGrants.some((g) => g.capabilityKey === key));
   }
 
+  /** PHT records a bounded appointment; personal teacher rights stay independent. */
+  async executeSubjectLeader(input: B1SubjectLeaderCommand, actor: B1TrustedActor): Promise<B1SubjectLeaderReceipt> {
+    const { operation, targetUserId, subjectGroupId, requestKey, expectedAppointmentId } = input;
+    if (!this.fullTemplate || !uuid.test(actor.userId || '') || !uuid.test(targetUserId || '') ||
+        actor.userId === targetUserId || !uuid.test(subjectGroupId || '') || !token.test(requestKey || '') ||
+        !['APPOINT', 'DISMISS'].includes(operation) ||
+        (operation === 'APPOINT' && expectedAppointmentId !== undefined) ||
+        (operation === 'DISMISS' && (!uuid.test(expectedAppointmentId ?? '') || input.subjectIds !== undefined))) {
+      throw new ForbiddenException('Yêu cầu giao chức trách tổ trưởng không hợp lệ.');
+    }
+    const requestedSubjects = input.subjectIds ?? [];
+    const requestedSpecs = this.subjectLeaderSpecs(subjectGroupId, requestedSubjects);
+    const seatKey = groupSeatKey(subjectGroupId);
+    const commandType = 'B1_' + operation + '_SUBJECT_LEADER';
+    const digest = createHash('sha256').update(JSON.stringify([
+      actor.userId, operation, targetUserId, subjectGroupId, [...requestedSubjects].sort(), expectedAppointmentId ?? null,
+    ])).digest('hex');
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL statement_timeout = '8000ms'`;
+      const groups = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM subject_groups WHERE id = ${subjectGroupId}::uuid FOR UPDATE NOWAIT
+      `;
+      if (groups.length !== 1) error('SUBJECT_GROUP_NOT_FOUND');
+      const ids = [actor.userId, targetUserId].sort();
+      await tx.$queryRaw`SELECT id FROM users WHERE id IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))}) ORDER BY id FOR UPDATE NOWAIT`;
+      await tx.$queryRaw`SELECT id FROM capability_grants WHERE user_id IN (${Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`))}) ORDER BY id FOR UPDATE NOWAIT`;
+      const at = new Date();
+      const users = await tx.user.findMany({ where: { id: { in: ids } }, include: { profile: true } });
+      const issuer = users.find((user) => user.id === actor.userId);
+      const target = users.find((user) => user.id === targetUserId);
+      await tx.$queryRaw`SELECT key FROM capability_definitions WHERE key = 'APPROVAL_VICE_PRINCIPAL' FOR SHARE NOWAIT`;
+      const vpDefinition = await tx.capabilityDefinition.findUnique({ where: { key: 'APPROVAL_VICE_PRINCIPAL' } });
+      if (!issuer || issuer.status !== UserStatus.ACTIVE || issuer.mustChangePassword ||
+          (issuer.lockedUntil && issuer.lockedUntil > at) ||
+          !vpDefinition?.isActive || !vpDefinition.allowedScopeTypes.includes('SCHOOL_WIDE') ||
+          !await this.wasVicePrincipalIssuer(tx, actor.userId, at) ||
+          !(await this.coordinate(tx, actor.userId, 'APPROVAL_VICE_PRINCIPAL', at)).grantId) {
+        throw new ForbiddenException('Chỉ PHT phụ trách chuyên môn có chức trách đang hiệu lực được xác nhận.');
+      }
+      if (!target) error('USER_MISSING');
+      const previous = await tx.accessCommand.findUnique({
+        where: { actorUserId_commandType_requestKey: { actorUserId: actor.userId, commandType, requestKey } },
+      });
+      if (previous) {
+        const receipt = previous.result as unknown as B1SubjectLeaderReceipt;
+        if (previous.fingerprint !== digest || previous.targetUserId !== targetUserId ||
+            receipt.state !== 'APPLIED' || receipt.commandId !== previous.id || receipt.subjectGroupId !== subjectGroupId) {
+          error('IDEMPOTENCY_KEY_CONFLICT');
+        }
+        return receipt;
+      }
+      let seat = await tx.authoritySeat.findUnique({ where: { key: seatKey } });
+      if (!seat && operation === 'APPOINT') {
+        seat = await tx.authoritySeat.create({ data: { key: seatKey, enabled: true, policyVersion: 1n } });
+      }
+      if (!seat?.enabled || seat.policyVersion !== 1n) error('SUBJECT_LEADER_SEAT_NOT_READY');
+      const holders = await tx.roleAppointment.findMany({ where: {
+        seatId: seat.id, templateKey: 'SUBJECT_LEADER', cancelledAt: null,
+        validFrom: { lte: at }, OR: [{ validUntil: null }, { validUntil: { gt: at } }],
+      }, take: 2 });
+      if (holders.length > 1) error('SUBJECT_LEADER_MULTIPLE_HOLDERS');
+      const holder = holders[0];
+      if (operation === 'APPOINT' && holder) error('SUBJECT_LEADER_ALREADY_APPOINTED');
+      if (operation === 'DISMISS' && (!holder || holder.userId !== targetUserId || holder.id !== expectedAppointmentId)) {
+        error('SUBJECT_LEADER_APPOINTMENT_STALE');
+      }
+      const specs = operation === 'APPOINT' ? requestedSpecs : this.subjectLeaderSnapshot(holder.templateSnapshot, seatKey);
+      const planned = await this.planSubjectLeader(tx, operation, targetUserId, subjectGroupId, requestedSubjects, specs, target, holder?.id, at);
+      const commandId = randomUUID();
+      const appointmentId = operation === 'APPOINT' ? randomUUID() : null;
+      const receipt: B1SubjectLeaderReceipt = { state: 'APPLIED', commandId, role: 'SUBJECT_LEADER',
+        operation, targetUserId, subjectGroupId, previousUserId: operation === 'DISMISS' ? targetUserId : null,
+        appointmentId, effectiveAt: at.toISOString(), ...planned };
+      await tx.accessCommand.create({ data: { id: commandId, actorUserId: actor.userId, targetUserId,
+        commandType, requestKey, fingerprint: digest, effectiveAt: at, result: receipt as unknown as Prisma.InputJsonValue } });
+      const summary = initSummary();
+      if (operation === 'APPOINT') {
+        await tx.roleAppointment.create({ data: {
+          id: appointmentId!, userId: targetUserId, seatId: seat.id, templateKey: 'SUBJECT_LEADER',
+          templateVersion: 'WS1-B1-SUBJECT-LEADER-v1',
+          templateSnapshot: { subjectGroupId, subjectIds: [...requestedSubjects].sort(), specs },
+          validFrom: at, createdCommandId: commandId,
+        } });
+        for (const { capabilityKey, ...scope } of specs) {
+          await this.openSource(tx, targetUserId, capabilityKey, appointmentId!, at, commandId, summary, scope);
+        }
+      } else {
+        await this.closeAppointment(tx, holder.id, targetUserId, 'SUBJECT_LEADER', at, commandId, summary, specs);
+      }
+      await tx.authorizationState.upsert({ where: { id: 'B1_GLOBAL' },
+        create: { id: 'B1_GLOBAL', epoch: 1n, lastMutationAt: at },
+        update: { epoch: { increment: 1n }, lastMutationAt: at } });
+      if ((Object.keys(summary) as Array<keyof Summary>).some((key) => summary[key] !== planned[key])) error('B1_PLAN_ACTUAL_RESULT_MISMATCH');
+      await tx.auditEvent.create({ data: { actorUserId: actor.userId, action: commandType,
+        entityType: 'AccessCommand', entityId: commandId, requestId: actor.requestId?.slice(0, 100),
+        result: AuditResult.SUCCESS, metadata: { targetUserId, subjectGroupId, appointmentId, ...summary } } });
+      return receipt;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 4000, timeout: 30000 });
+  }
+
+  private async planSubjectLeader(
+    tx: Tx, operation: 'APPOINT' | 'DISMISS', userId: string, groupId: string,
+    subjectIds: string[], specs: ScopedRoleSpec[],
+    target: { status: UserStatus; profile: { isTeachingStaff: boolean } | null },
+    appointmentId: string | undefined, at: Date,
+  ): Promise<Summary> {
+    const planned = initSummary();
+    if (operation === 'APPOINT') {
+      if (target.status !== UserStatus.ACTIVE || target.profile?.isTeachingStaff !== true) error('TARGET_NOT_TEACHING_STAFF');
+      const group = await tx.subjectGroup.findUnique({ where: { id: groupId } });
+      if (group?.status !== 'ACTIVE') error('SUBJECT_GROUP_NOT_ACTIVE');
+      await tx.$queryRaw`SELECT id FROM subject_group_memberships WHERE user_id = ${userId}::uuid AND subject_group_id = ${groupId}::uuid FOR SHARE NOWAIT`;
+      const membership = await tx.subjectGroupMembership.findFirst({ where: {
+        userId, subjectGroupId: groupId, validFrom: { lte: at },
+        OR: [{ validUntil: null }, { validUntil: { gt: at } }],
+      } });
+      if (!membership) error('SUBJECT_LEADER_NOT_GROUP_MEMBER');
+      if (subjectIds.length > 0) {
+        await tx.$queryRaw`SELECT id FROM subjects WHERE id IN (${Prisma.join(subjectIds.map((id) => Prisma.sql`${id}::uuid`))}) ORDER BY id FOR SHARE NOWAIT`;
+        const subjects = await tx.subject.count({ where: { id: { in: subjectIds }, status: 'ACTIVE' } });
+        if (subjects !== subjectIds.length) error('SUBJECT_LEADER_SUBJECT_NOT_ACTIVE');
+      }
+      // The PHT explicitly selects the subjects; there is no direct subject-group
+      // ownership FK in the existing catalog. Do not infer scope from a title.
+      const personal = materializeTemplateGrants({ templateKey: 'TEACHER' });
+      const required = [...specs, ...personal];
+      const keys = [...new Set(required.map((spec) => spec.capabilityKey))].sort();
+      await tx.$queryRaw`SELECT key FROM capability_definitions WHERE key IN (${Prisma.join(keys)}) ORDER BY key FOR SHARE NOWAIT`;
+      const defs = await tx.capabilityDefinition.findMany({ where: { key: { in: keys } } });
+      if (required.some((spec) => !defs.some((d) => d.key === spec.capabilityKey && d.isActive &&
+          d.allowedScopeTypes.includes(spec.scopeType)))) error('SUBJECT_LEADER_CAPABILITY_CATALOG_NOT_READY');
+      for (const spec of personal) {
+        const grants = await tx.capabilityGrant.count({ where: {
+          userId, capabilityKey: spec.capabilityKey, scopeType: 'PERSONAL', scopeResourceId: null,
+          revokedAt: null, validFrom: { lte: at }, OR: [{ validUntil: null }, { validUntil: { gt: at } }],
+        } });
+        if (grants !== 1) error('INDEPENDENT_TEACHER_BASELINE_NOT_READY');
+      }
+      for (const { capabilityKey, ...scope } of specs) {
+        const before = await this.coordinate(tx, userId, capabilityKey, at, scope);
+        planned.sourcesOpened++;
+        if (!before.grantId) planned.grantsCreated++;
+      }
+    } else {
+      const sources = await tx.grantSource.findMany({ where: { appointmentId }, take: specs.length + 1 });
+      if (!appointmentId || sources.length !== specs.length) error('SOURCE_INVENTORY_NEEDS_RECONCILIATION');
+      for (const { capabilityKey, ...scope } of specs) {
+        const before = await this.coordinate(tx, userId, capabilityKey, at, scope);
+        const source = sources.find((s) => s.coordinateId === before.coordinateId && s.userId === userId && s.kind === 'ROLE_TEMPLATE');
+        if (!source || !before.active.some((s) => s.sourceId === source.id)) error('SOURCE_NOT_CURRENT_FOR_APPOINTMENT');
+        planned.sourcesClosed++;
+        if (before.active.length === 1) planned.grantsRevoked++;
+      }
+    }
+    return planned;
+  }
+
+  async subjectLeaderIssuerReady(userId: string): Promise<boolean> {
+    const at = new Date();
+    return this.wasVicePrincipalIssuer(this.prisma, userId, at);
+  }
+
+  private subjectLeaderSpecs(groupId: string, subjectIds: string[]): ScopedRoleSpec[] {
+    if (!uuid.test(groupId) || !Array.isArray(subjectIds) || subjectIds.length > 20 ||
+        new Set(subjectIds).size !== subjectIds.length || subjectIds.some((id) => !uuid.test(id))) {
+      error('SUBJECT_LEADER_SCOPE_INVALID');
+    }
+    const specs = sortedSpecs(materializeTemplateGrants({
+      templateKey: 'SUBJECT_LEADER', subjectGroupId: groupId, resolvedSubjectIds: [...subjectIds].sort(),
+    }).filter((spec) => spec.scopeType !== 'PERSONAL').map((spec) => {
+      if ((spec.scopeType !== 'SUBJECT_GROUP' && spec.scopeType !== 'SUBJECT') ||
+          !spec.scopeResourceId || !uuid.test(spec.scopeResourceId) ||
+          !['SUBJECT_GROUP_LEAD', 'ADDITIONAL_DUTY_ASSIGNMENT_MANAGE', 'PPCT_MANAGE',
+            'TEACHING_OPERATION_MANAGE', 'TEACHING_EXECUTION_MANAGE', 'REPORTING_READ',
+            'REPORTING_STATEMENT_READ'].includes(spec.capabilityKey) ||
+          (spec.scopeType === 'SUBJECT_GROUP' && spec.scopeResourceId !== groupId) ||
+          (spec.scopeType === 'SUBJECT' && !subjectIds.includes(spec.scopeResourceId))) {
+        error('SUBJECT_LEADER_POLICY_DRIFT');
+      }
+      return { capabilityKey: spec.capabilityKey, scopeType: spec.scopeType, scopeResourceId: spec.scopeResourceId };
+    }));
+    const expected = [
+      ...['SUBJECT_GROUP_LEAD', 'ADDITIONAL_DUTY_ASSIGNMENT_MANAGE'].map((capabilityKey) =>
+        specKey({ capabilityKey, scopeType: 'SUBJECT_GROUP', scopeResourceId: groupId })),
+      ...subjectIds.flatMap((subjectId) => ['PPCT_MANAGE', 'TEACHING_OPERATION_MANAGE',
+        'TEACHING_EXECUTION_MANAGE', 'REPORTING_READ', 'REPORTING_STATEMENT_READ'].map((capabilityKey) =>
+          specKey({ capabilityKey, scopeType: 'SUBJECT', scopeResourceId: subjectId }))),
+    ].sort();
+    const actual = specs.map(specKey).sort();
+    if (actual.length !== expected.length || actual.some((key, i) => key !== expected[i])) error('SUBJECT_LEADER_POLICY_DRIFT');
+    return specs;
+  }
+
+  private subjectLeaderSnapshot(value: Prisma.JsonValue, seatKey: string): ScopedRoleSpec[] {
+    const snapshot = value as { subjectGroupId?: string; subjectIds?: string[]; specs?: ScopedRoleSpec[] } | null;
+    if (!snapshot || !snapshot.subjectGroupId || !Array.isArray(snapshot.subjectIds) ||
+        seatKey !== groupSeatKey(snapshot.subjectGroupId) || !Array.isArray(snapshot.specs)) {
+      error('SUBJECT_LEADER_SOURCE_RECONCILIATION_REQUIRED');
+    }
+    const expected = this.subjectLeaderSpecs(snapshot.subjectGroupId, snapshot.subjectIds);
+    if (expected.length !== snapshot.specs.length ||
+        expected.some((spec, i) => !snapshot.specs![i] || specKey(spec) !== specKey(snapshot.specs![i]))) {
+      error('SUBJECT_LEADER_SOURCE_POLICY_DRIFT');
+    }
+    return expected;
+  }
+
+  private validSubjectLeaderSource(appointment: {
+    templateSnapshot: Prisma.JsonValue; templateVersion: string; seat: { key: string } | null;
+  }, key: string, scope: CoordinateScope): boolean {
+    if (appointment.templateVersion !== 'WS1-B1-SUBJECT-LEADER-v1' || !appointment.seat ||
+        scope.scopeType === 'SCHOOL_WIDE') return false;
+    return this.subjectLeaderSnapshot(appointment.templateSnapshot, appointment.seat.key)
+      .some((spec) => specKey(spec) === specKey({ capabilityKey: key, ...scope }));
+  }
+
+  /** Historical proof is deliberately based on the actual PHT role source,
+   * not current job title or an unlinked legacy capability. */
+  private async wasVicePrincipalIssuer(tx: Tx, userId: string, at: Date): Promise<boolean> {
+    const appointments = await tx.roleAppointment.findMany({
+      where: { userId, templateKey: 'VICE_PRINCIPAL_ACADEMIC', cancelledAt: null,
+        validFrom: { lte: at }, OR: [{ validUntil: null }, { validUntil: { gt: at } }] },
+      include: { seat: true, command: true }, take: 2,
+    });
+    if (appointments.length !== 1) return false;
+    const appointment = appointments[0];
+    if (appointment.seat?.key !== 'VICE_PRINCIPAL_ACADEMIC' ||
+        appointment.templateVersion !== 'WS1-B1-v2' ||
+        appointment.command.targetUserId !== userId ||
+        !['B1_APPOINT_ROLE', 'B1_TRANSFER_ROLE'].includes(appointment.command.commandType) ||
+        !await this.wasTechnicalIssuer(tx, appointment.command.actorUserId, appointment.command.effectiveAt)) return false;
+    const sources = await tx.grantSource.findMany({
+      where: { appointmentId: appointment.id, userId, kind: 'ROLE_TEMPLATE',
+        coordinate: { capabilityKey: 'APPROVAL_VICE_PRINCIPAL', scopeType: 'SCHOOL_WIDE', scopeResourceId: null } },
+      include: { revisions: { orderBy: { revision: 'asc' }, take: 1 } }, take: 2,
+    });
+    if (sources.length !== 1 || sources[0].createdCommandId !== appointment.createdCommandId ||
+        sources[0].legacyGrantId !== null || sources[0].revisions[0]?.disposition !== 'ACCEPTED' ||
+        sources[0].revisions[0].commandId !== appointment.createdCommandId ||
+        !current(sources[0].revisions[0].validFrom, sources[0].revisions[0].validUntil, at)) return false;
+    const grants = await tx.capabilityGrant.findMany({
+      where: { userId, capabilityKey: 'APPROVAL_VICE_PRINCIPAL', scopeType: 'SCHOOL_WIDE', scopeResourceId: null,
+        coordinateId: sources[0].coordinateId, validFrom: { lte: at },
+        AND: [{ OR: [{ validUntil: null }, { validUntil: { gt: at } }] },
+          { OR: [{ revokedAt: null }, { revokedAt: { gt: at } }] }] },
+      take: 2,
+    });
+    return grants.length === 1;
+  }
+
   /**
    * Calculate and freeze the command receipt before its append-only INSERT.
    * Serialisable locks + actual summary check prevent a false persisted receipt.
@@ -450,16 +748,16 @@ export class B1RoleCommandWriter {
   }
 
   /** Only current, linked, fully B1-supported grants may be changed. */
-  private async coordinate(tx: Tx, userId: string, key: string, at: Date): Promise<{
+  private async coordinate(tx: Tx, userId: string, key: string, at: Date, scope: CoordinateScope = schoolScope): Promise<{
     coordinateId: string; version: bigint; grantId: string | null; active: SourceRev[];
   }> {
     const coordinates = await tx.accessCoordinate.findMany({
-      where: { userId, capabilityKey: key, scopeType: 'SCHOOL_WIDE', scopeResourceId: null }, take: 3,
+      where: { userId, capabilityKey: key, ...scope }, take: 3,
     });
     if (coordinates.length > 1) error('DUPLICATE_COORDINATES_NEEDS_RECONCILIATION');
     const grants = await tx.capabilityGrant.findMany({
       where: {
-        userId, capabilityKey: key, scopeType: 'SCHOOL_WIDE', scopeResourceId: null,
+        userId, capabilityKey: key, ...scope,
         revokedAt: null, OR: [{ validUntil: null }, { validUntil: { gt: at } }],
       },
       take: 4,
@@ -472,7 +770,7 @@ export class B1RoleCommandWriter {
     }
     if (!coordinate) {
       coordinate = await tx.accessCoordinate.create({ data: {
-        userId, capabilityKey: key, scopeType: 'SCHOOL_WIDE', scopeResourceId: null,
+        userId, capabilityKey: key, ...scope,
       } });
     }
     const sources = await tx.grantSource.findMany({
@@ -492,9 +790,11 @@ export class B1RoleCommandWriter {
         error('SOURCE_LINEAGE_NEEDS_RECONCILIATION');
       }
       if (s.kind === 'ROLE_TEMPLATE') {
+        const scoped = s.appointment?.templateKey === 'SUBJECT_LEADER';
         if (!s.appointment || !s.appointment.seat ||
-            s.appointment.templateKey !== s.appointment.seat.key ||
-            !this.seatMaySource(key, s.appointment.templateKey) ||
+            (scoped ? (s.command.commandType !== 'B1_APPOINT_SUBJECT_LEADER' || !this.validSubjectLeaderSource(s.appointment, key, scope)) :
+              (scope.scopeType !== 'SCHOOL_WIDE' || s.appointment.templateKey !== s.appointment.seat.key ||
+                !this.seatMaySource(key, s.appointment.templateKey))) ||
             s.createdCommandId !== s.appointment.createdCommandId ||
             s.command.id !== s.appointment.command.id ||
             s.appointment.userId !== userId ||
@@ -502,12 +802,13 @@ export class B1RoleCommandWriter {
             s.appointment.command.actorUserId === userId) {
           error('ROLE_SOURCE_ISSUER_OR_SEAT_MISMATCH');
         }
-        if (s.appointment.templateKey !== 'TECHNICAL_ACCOUNT_ADMIN' &&
-            !await this.wasTechnicalIssuer(tx, s.command.actorUserId, s.command.effectiveAt)) {
+        if (scoped ? !await this.wasVicePrincipalIssuer(tx, s.command.actorUserId, s.command.effectiveAt)
+          : (s.appointment.templateKey !== 'TECHNICAL_ACCOUNT_ADMIN' &&
+            !await this.wasTechnicalIssuer(tx, s.command.actorUserId, s.command.effectiveAt))) {
           error('ROLE_SOURCE_ISSUER_NOT_PROVEN');
         }
       } else if (s.kind === 'TECHNICAL_DIRECT') {
-        if (!['AUDIT_VIEW', 'ADDITIONAL_DUTY_CATALOG_MANAGE'].includes(key) ||
+        if (scope.scopeType !== 'SCHOOL_WIDE' || !['AUDIT_VIEW', 'ADDITIONAL_DUTY_CATALOG_MANAGE'].includes(key) ||
             s.appointment !== null ||
             s.command.commandType !== 'B1_TECHNICAL_DIRECT_GRANT' ||
             !await this.wasTechnicalIssuer(tx, s.command.actorUserId, s.command.effectiveAt)) {
@@ -586,8 +887,8 @@ export class B1RoleCommandWriter {
   }
 
   private async openSource(tx: Tx, userId: string, key: string, appointmentId: string,
-    at: Date, commandId: string, summary: Summary): Promise<void> {
-    const context = await this.coordinate(tx, userId, key, at);
+    at: Date, commandId: string, summary: Summary, scope: CoordinateScope = schoolScope): Promise<void> {
+    const context = await this.coordinate(tx, userId, key, at, scope);
     const source = await tx.grantSource.create({ data: {
       coordinateId: context.coordinateId, userId, kind: 'ROLE_TEMPLATE',
       appointmentId, createdCommandId: commandId,
@@ -600,7 +901,7 @@ export class B1RoleCommandWriter {
     let grantId = context.grantId;
     if (!grantId) {
       const grant = await tx.capabilityGrant.create({ data: {
-        userId, capabilityKey: key, scopeType: 'SCHOOL_WIDE', scopeResourceId: null,
+        userId, capabilityKey: key, ...scope,
         validFrom: at, validUntil: null, grantedByUserId: (await tx.accessCommand.findUniqueOrThrow({ where: { id: commandId } })).actorUserId,
         coordinateId: context.coordinateId,
       } });
@@ -613,8 +914,9 @@ export class B1RoleCommandWriter {
     summary.sourcesOpened++;
   }
 
-  private async closeAppointment(tx: Tx, appointmentId: string, userId: string, role: B1Role,
-    at: Date, commandId: string, summary: Summary): Promise<void> {
+  private async closeAppointment(tx: Tx, appointmentId: string, userId: string, role: B1Role | 'SUBJECT_LEADER',
+    at: Date, commandId: string, summary: Summary, scopedSpecs?: ScopedRoleSpec[]): Promise<void> {
+    const specs = scopedSpecs ?? this.roleKeys(role as B1Role).map((capabilityKey) => ({ capabilityKey, ...schoolScope }));
     const appointment = await tx.roleAppointment.findUnique({ where: { id: appointmentId } });
     if (!appointment || appointment.userId !== userId || appointment.templateKey !== role ||
         appointment.cancelledAt !== null || !current(appointment.validFrom, appointment.validUntil, at) ||
@@ -622,21 +924,21 @@ export class B1RoleCommandWriter {
       error('INVALID_APPOINTMENT_TO_CLOSE');
     }
     const sources = await tx.grantSource.findMany({ where: { appointmentId }, orderBy: { id: 'asc' } });
-    if (sources.length !== this.roleKeys(role).length ||
+    if (sources.length !== specs.length ||
         sources.some((source) => source.userId !== userId ||
           source.kind !== 'ROLE_TEMPLATE' || source.legacyGrantId !== null)) {
       error('INCOMPLETE_ROLE_SOURCES_NEEDS_RECONCILIATION');
     }
     // Prevalidate all coordinates before changing any source.
     const details = [];
-    for (const key of this.roleKeys(role)) {
+    for (const { capabilityKey: key, ...scope } of specs) {
       const coords = await tx.accessCoordinate.findMany({ where: {
-        userId, capabilityKey: key, scopeType: 'SCHOOL_WIDE', scopeResourceId: null,
+        userId, capabilityKey: key, ...scope,
       }, take: 3 });
       if (coords.length !== 1) error('MISSING_ROLE_COORDINATE');
       const source = sources.find((s) => s.coordinateId === coords[0].id);
       if (!source) error('ROLE_SOURCE_COORDINATE_MISMATCH');
-      const before = await this.coordinate(tx, userId, key, at);
+      const before = await this.coordinate(tx, userId, key, at, scope);
       if (!before.active.some((s) => s.sourceId === source.id)) {
         error('ROLE_SOURCE_NOT_CURRENT');
       }

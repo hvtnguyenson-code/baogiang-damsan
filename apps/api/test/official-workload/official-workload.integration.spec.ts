@@ -1063,6 +1063,21 @@ integration('P4-061: Official Workload & Workload Adjustment PostgreSQL Integrat
       asOfInstant: asOf,
     });
     expect(resA.curricularWorkload.totalCredit).toBe(0);
+
+    // School statistics must credit the teacher who actually taught, not the scheduled teacher.
+    await harness.seedCapabilities([{ key: 'REPORTING_STATEMENT_READ', scopes: ['PERSONAL', 'SCHOOL_WIDE'] }]);
+    const reader = await harness.actor({ grants: [{ capabilityKey: 'REPORTING_STATEMENT_READ' }] });
+    const teacher = await harness.actor({ grants: [{ capabilityKey: 'REPORTING_STATEMENT_READ', scopeType: 'PERSONAL' }] });
+    const filter = { academicYearId: f.year.id, fromCivilDate: '2026-09-01', toCivilDate: '2026-09-30' };
+    const result = await reader.agent.get('/api/reporting-statements/teaching-statistics').query(filter);
+    expect(result.status).toBe(200);
+    expect(result.body.items.find((row: { userId: string }) => row.userId === f.teacherA.id)).toMatchObject({ recordedPeriods: 0, earnedCredit: resA.earnedCredit });
+    expect(result.body.items.find((row: { userId: string }) => row.userId === f.teacherB.id)).toMatchObject({ recordedPeriods: 1, earnedCredit: resB.earnedCredit });
+    expect(result.body.totals.recordedPeriods).toBe(1);
+    expect((await teacher.agent.get('/api/reporting-statements/teaching-statistics').query(filter)).status).toBe(403);
+    const later = await reader.agent.get('/api/reporting-statements/teaching-statistics').query({ ...filter, fromCivilDate: '2026-09-08' });
+    expect(later.status).toBe(200);
+    expect(later.body.totals.recordedPeriods).toBe(0);
   });
 
   // 6. MAKEUP execution-date ownership

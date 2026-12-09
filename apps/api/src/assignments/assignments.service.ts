@@ -74,6 +74,20 @@ export function toStaffSubjectRecord(row: StaffSubject): StaffSubjectRecord {
 export class AssignmentsService {
   constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
 
+  /** Only the identity labels needed by a PHT to assign staff.
+   * Do not return login names, contact details or account-management data. */
+  async personnelOptions() {
+    const users = await this.prisma.user.findMany({
+      where: { profile: { isNot: null } },
+      select: { id: true, status: true, profile: { select: { displayName: true, isTeachingStaff: true } } },
+      orderBy: [{ profile: { displayName: 'asc' } }, { id: 'asc' }], take: 501,
+    });
+    return { items: users.slice(0, 500).map((user) => ({
+      id: user.id, displayName: user.profile!.displayName,
+      selectable: user.status === 'ACTIVE' && user.profile!.isTeachingStaff,
+    })), truncated: users.length > 500 };
+  }
+
   async listMemberships(query: ListMembershipDto): Promise<SubjectGroupMembershipListResponse> {
     const where: Prisma.SubjectGroupMembershipWhereInput = {
       ...(query.userId ? { userId: query.userId } : {}),

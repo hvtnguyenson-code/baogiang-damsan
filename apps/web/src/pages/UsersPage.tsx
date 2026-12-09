@@ -72,6 +72,13 @@ const emptyDraft: UserDraft = {
   isTeachingStaff: true,
 };
 
+const PROFILE_TITLES = [
+  'Hiệu trưởng', 'Phó Hiệu trưởng', 'Tổ trưởng', 'Tổ phó', 'Giáo viên',
+  'Điều phối Giáo dục địa phương (GDĐP)',
+  'Điều phối Hoạt động trải nghiệm, hướng nghiệp (HĐTN-HN)',
+  'Quản trị tài khoản & kỹ thuật', 'Nhân viên',
+];
+
 const TEMPLATE_NAMES: Record<ResponsibilityTemplateKey, string> = {
   TEACHER: 'Giáo viên',
   SUBJECT_LEADER: 'Tổ trưởng chuyên môn',
@@ -193,7 +200,8 @@ export function UsersPage() {
 
   // Success & error feedback
   const [success, setSuccess] = useState('');
-  const [confirm, setConfirm] = useState<{ id: string; action: 'activate' | 'disable' | 'unlock' }>();
+  const [createdUser, setCreatedUser] = useState<UserManagementRecord | null>(null);
+  const [confirm, setConfirm] = useState<{ id: string; action: 'activate' | 'activate-teacher' | 'disable' | 'unlock' }>();
 
   // Password reset state (per row / user)
   const [resetDraft, setResetDraft] = useState<PasswordResetDraft | null>(null);
@@ -261,11 +269,16 @@ export function UsersPage() {
     queryFn: () => usersApi.list({ page, pageSize: 20 }),
   });
 
-  // Selected user record
-  const selectedUser = useMemo(() => {
-    if (!selectedUserId || !query.data?.items) return null;
-    return query.data.items.find((u) => u.id === selectedUserId) ?? null;
-  }, [selectedUserId, query.data?.items]);
+  // A newly created account need not be on the current directory page.
+  const listedUser = query.data?.items.find((u) => u.id === selectedUserId);
+  const selectedDetail = useQuery({
+    queryKey: ['users', 'detail', selectedUserId],
+    queryFn: () => usersApi.get(selectedUserId!),
+    enabled: Boolean(canManageUsers && selectedUserId && !listedUser),
+    retry: false,
+  });
+  const selectedUser = listedUser ??
+    (selectedDetail.data?.id === selectedUserId ? selectedDetail.data : null) ?? null;
 
   // Catalogs for Subject Leader
   const subjectGroupsQuery = useQuery<CatalogListResponse>({
@@ -559,10 +572,12 @@ export function UsersPage() {
       id ? usersApi.update(id, input) : usersApi.create(input),
     onMutate: () => {
       setSuccess('');
+      setCreatedUser(null);
       actionMutation.reset();
     },
-    onSuccess: async (_data, variables) => {
+    onSuccess: async (data, variables) => {
       setDraft(null);
+      if (!variables.id) setCreatedUser(data);
       setSuccess(
         variables.id
           ? 'Đã cập nhật thông tin người dùng.'
@@ -574,19 +589,27 @@ export function UsersPage() {
 
   // Account Lifecycle Mutation (Activate / Disable / Unlock)
   const actionMutation = useMutation({
-    mutationFn: ({ id, action }: { id: string; action: 'activate' | 'disable' | 'unlock' }) =>
+    mutationFn: ({ id, action }: { id: string; action: 'activate' | 'activate-teacher' | 'disable' | 'unlock' }) =>
       usersApi.action(id, action),
     onMutate: () => {
       setSuccess('');
       save.reset();
     },
-    onSuccess: async () => {
+    onSuccess: async (data, variables) => {
       setConfirm(undefined);
-      setSuccess('Đã cập nhật trạng thái tài khoản.');
+      setCreatedUser((previous) => previous?.id === data.id ? data : previous);
+      setSuccess(variables.action === 'activate-teacher' ? 'Đã kích hoạt tài khoản và giao quyền giáo viên cá nhân.' : 'Đã cập nhật trạng thái tài khoản.');
       await queryClient.invalidateQueries({ queryKey: ['users'] });
       if (selectedUserId) {
         await queryClient.invalidateQueries({ queryKey: ['delete-preflight', selectedUserId] });
       }
+    },
+    onError: async (_error, variables) => {
+      // Refresh authoritative state before a new explicit confirmation. Never
+      // replay a state change automatically after a conflict/unknown outcome.
+      setConfirm(undefined);
+      await queryClient.invalidateQueries({ queryKey: ['users'] });
+      await queryClient.invalidateQueries({ queryKey: ['delete-preflight', variables.id] });
     },
   });
 
@@ -844,6 +867,7 @@ export function UsersPage() {
       setSubjectIds([]);
     }
     setSuccess('');
+    setConfirm(undefined);
     setDraft(null);
     setSelectedUserId(user.id);
     setAcademicYearId('');
@@ -908,7 +932,7 @@ export function UsersPage() {
 
   function submitDraft(event: FormEvent) {
     event.preventDefault();
-    if (!draft || !draft.username.trim() || (!draft.id && !draft.password) || !draft.displayName.trim()) return;
+    if (!draft || !draft.username.trim() || (!draft.id && (!draft.password || !draft.positionTitle)) || !draft.displayName.trim()) return;
     const input: UserInput = {
       username: draft.username,
       ...(!draft.id ? { password: draft.password } : {}),
@@ -971,6 +995,8 @@ export function UsersPage() {
               onClick={() => {
                 setSuccess('');
                 setSelectedUserId(null);
+                setConfirm(undefined);
+                setCreatedUser(null);
                 setDraft({ ...emptyDraft });
                 invalidatePreview();
                 clearApplyResult();
@@ -995,6 +1021,31 @@ export function UsersPage() {
         }
         success={success}
       />
+
+      {createdUser && !draft && (
+        <section className="form-card mb-4" aria-labelledby="created-user-next-heading">
+          <div className="form-card-header form-card-header--blue">
+            <h2 id="created-user-next-heading" className="text-base font-bold m-0 text-white">Bước tiếp theo cho {createdUser.username}</h2>
+          </div>
+          <div className="form-card-body space-y-3">
+            <p>Đã tạo hồ sơ. Chức danh chỉ là thông tin hồ sơ; chưa xác nhận được bổ nhiệm hay cấp quyền từ thao tác tạo này.</p>
+            <ol className="list-decimal pl-6 space-y-2">
+              <li>Mở <strong>Hồ sơ &amp; Trạng thái</strong> để kích hoạt đăng nhập. Người dùng cần đổi mật khẩu ở lần đăng nhập đầu.</li>
+              <li>{canGrant
+                ? 'Với tài khoản giảng dạy mới, xác nhận kích hoạt sẽ giao luôn bốn quyền giáo viên cá nhân. Không cần áp dụng lại mẫu Giáo viên.'
+                : 'Nhờ Admin có thẩm quyền kiểm tra quyền cơ sở giáo viên. Bạn chưa có quyền áp dụng mẫu phân quyền.'}</li>
+              <li>{canGrant
+                ? 'Với HT/PHT: mở Chức trách lãnh đạo, chọn chức trách và kiểm tra điều kiện trước khi xác nhận. Nếu luồng chưa được kích hoạt hoặc thiếu thẩm quyền, chức trách chưa được ghi nhận; cần xử lý điều kiện theo quy trình riêng.'
+                : 'Với HT/PHT: bàn giao Admin có thẩm quyền ghi nhận chức trách lãnh đạo theo quyết định nhân sự.'}
+                {' '}TTCM do PHT bổ nhiệm; Tổ phó và các chức danh hỗ trợ cần phân công đúng phạm vi. Không áp dụng mẫu khác để thay cho bổ nhiệm còn bị chặn.</li>
+            </ol>
+            <p className="text-sm text-slate-700">Còn vướng: trang này chưa có luồng PHT xác nhận bổ nhiệm TTCM. Cần triển khai riêng luồng bổ nhiệm có kiểm tra thẩm quyền và nguồn quyền; không coi việc lưu chức danh là đã cấp quyền.</p>
+            <Button type="button" variant="secondary" onClick={() => { handleSelectUser(createdUser); setActiveTab('profile'); }}>
+              Mở hồ sơ tài khoản vừa tạo
+            </Button>
+          </div>
+        </section>
+      )}
 
       {/* TOP KPI METRICS RIBBON */}
       <div className="kpi-ribbon">
@@ -1338,6 +1389,7 @@ export function UsersPage() {
                                     <div className="user-directory-confirm-inline">
                                       <span className="text-[11px] font-semibold text-rose-800">
                                         Xác nhận {actionLabel(confirm.action).toLowerCase()}?
+                                        {confirm.action === 'activate-teacher' && ' Quyền cá nhân: xem lịch dạy, ghi nhận tiết dạy, nộp và xem báo cáo; không giao quyền lãnh đạo.'}
                                       </span>
                                       <Button
                                         type="button"
@@ -1359,7 +1411,7 @@ export function UsersPage() {
                                       className="btn--compact"
                                       onClick={() => {
                                         setSuccess('');
-                                        setConfirm({ id: user.id, action: 'activate' });
+                                        setConfirm({ id: user.id, action: canGrant && user.status === 'PENDING' && user.profile?.isTeachingStaff && user.id !== auth?.user.id ? 'activate-teacher' : 'activate' });
                                       }}
                                     >
                                       Kích hoạt
@@ -1551,6 +1603,16 @@ export function UsersPage() {
               <h2>{draft.id ? `Chỉnh sửa người dùng: ${draft.username}` : 'Tạo người dùng mới'}</h2>
               <FormSection title="Tài khoản">
                 <div className="form-grid">
+                  {!draft.id && (
+                    <FormField
+                      label="Họ và tên"
+                      name="display-name"
+                      autoComplete="name"
+                      value={draft.displayName}
+                      onChange={(e) => setDraft({ ...draft, displayName: e.target.value })}
+                      required
+                    />
+                  )}
                   <FormField
                     label="Tên đăng nhập"
                     name="username"
@@ -1560,12 +1622,32 @@ export function UsersPage() {
                     required
                   />
                   {!draft.id && (
+                    <div className="form-field">
+                      <label className="form-field__label" htmlFor="position-title">Vai trò / chức danh trong hồ sơ</label>
+                      <p className="form-field__hint" id="position-title-hint">
+                        Chỉ ghi chức danh trong hồ sơ, không tự cấp quyền. Chức trách thực tế cần được người có thẩm quyền xác nhận riêng.
+                      </p>
+                      <select id="position-title" name="position-title" className="form-field__input"
+                        aria-describedby="position-title-hint" required value={draft.positionTitle}
+                        onChange={(e) => {
+                          const title = e.target.value;
+                          setDraft({ ...draft, positionTitle: title,
+                            isTeachingStaff: !['Nhân viên', 'Quản trị tài khoản & kỹ thuật'].includes(title) });
+                        }}>
+                        <option value="">Chọn chức danh</option>
+                        {PROFILE_TITLES.map((title) => <option key={title} value={title}>{title}</option>)}
+                      </select>
+                    </div>
+                  )}
+                  {!draft.id && (
                     <FormField
                       label="Mật khẩu khởi tạo"
                       name="initial-password"
                       type="password"
                       autoComplete="new-password"
-                      hint="Có thể dán mật khẩu. Mật khẩu không được lưu trên giao diện sau khi tạo."
+                      hint="Từ 12 đến 1024 ký tự theo chính sách hiện hành. Có thể dán mật khẩu riêng cho từng người; không hiển thị lại sau khi tạo."
+                      minLength={12}
+                      maxLength={1024}
                       value={draft.password}
                       onChange={(e) => setDraft({ ...draft, password: e.target.value })}
                       required
@@ -1573,14 +1655,8 @@ export function UsersPage() {
                   )}
                 </div>
               </FormSection>
-              <FormSection title="Hồ sơ nhân sự">
+              {draft.id && <FormSection title="Hồ sơ nhân sự">
                 <div className="form-grid">
-                  <FormField
-                    label="Mã nhân sự"
-                    name="staff-code"
-                    value={draft.staffCode}
-                    onChange={(e) => setDraft({ ...draft, staffCode: e.target.value })}
-                  />
                   <FormField
                     label="Tên hiển thị"
                     name="display-name"
@@ -1589,34 +1665,53 @@ export function UsersPage() {
                     required
                   />
                   <FormField
-                    label="Email"
-                    name="email"
-                    type="email"
-                    value={draft.email}
-                    onChange={(e) => setDraft({ ...draft, email: e.target.value })}
-                  />
-                  <FormField
-                    label="Số điện thoại"
-                    name="phone"
-                    value={draft.phone}
-                    onChange={(e) => setDraft({ ...draft, phone: e.target.value })}
-                  />
-                  <FormField
                     label="Chức danh"
                     name="position-title"
+                    hint="Chức danh hồ sơ không thay đổi quyền được cấp."
                     value={draft.positionTitle}
                     onChange={(e) => setDraft({ ...draft, positionTitle: e.target.value })}
                   />
                 </div>
-                <label className="check-field mt-3">
-                  <input
-                    type="checkbox"
-                    checked={draft.isTeachingStaff}
-                    onChange={(e) => setDraft({ ...draft, isTeachingStaff: e.target.checked })}
-                  />
-                  Là nhân sự giảng dạy
-                </label>
-              </FormSection>
+              </FormSection>}
+              <details key={draft.id ?? 'create'} open={Boolean(draft.id)}>
+                <summary className="button button--quiet cursor-pointer">Thông tin bổ sung (không bắt buộc)</summary>
+                <FormSection title="Thông tin bổ sung">
+                  <div className="form-grid">
+                    <FormField
+                      label="Mã nhân sự"
+                      name="staff-code"
+                      hint="Có thể bổ sung để đối chiếu mã khi nhập dữ liệu."
+                      value={draft.staffCode}
+                      onChange={(e) => setDraft({ ...draft, staffCode: e.target.value })}
+                    />
+                    <FormField
+                      label="Email"
+                      name="email"
+                      type="email"
+                      value={draft.email}
+                      onChange={(e) => setDraft({ ...draft, email: e.target.value })}
+                    />
+                    <FormField
+                      label="Số điện thoại"
+                      name="phone"
+                      value={draft.phone}
+                      onChange={(e) => setDraft({ ...draft, phone: e.target.value })}
+                    />
+                  </div>
+                </FormSection>
+              </details>
+              <label className="check-field mt-3">
+                <input
+                  type="checkbox"
+                  checked={draft.isTeachingStaff}
+                  onChange={(e) => setDraft({ ...draft, isTeachingStaff: e.target.checked })}
+                />
+                Là nhân sự giảng dạy
+              </label>
+              {!draft.id && <p className="text-sm text-slate-700">
+                Sau khi tạo: mở Hồ sơ &amp; Trạng thái để kích hoạt. Nếu đủ thẩm quyền, có thể xác nhận kích hoạt cùng quyền giáo viên cá nhân.
+                Admin ghi nhận chức trách HT/PHT; PHT phụ trách bổ nhiệm TTCM. Không dùng chức danh hồ sơ để thay cho bổ nhiệm.
+              </p>}
               <div className="form-actions mt-4">
                 <Button type="submit" loading={save.isPending}>
                   {draft.id ? 'Lưu thay đổi' : 'Tạo người dùng'}
@@ -2375,11 +2470,21 @@ export function UsersPage() {
                           variant="secondary"
                           onClick={() => {
                             setSuccess('');
-                            setConfirm({ id: selectedUser.id, action: 'activate' });
+                            setConfirm({ id: selectedUser.id, action: canGrant && selectedUser.status === 'PENDING' && selectedUser.profile?.isTeachingStaff && selectedUser.id !== auth?.user.id ? 'activate-teacher' : 'activate' });
                           }}
                         >
                           Kích hoạt tài khoản
                         </Button>
+                      )}
+                      {confirm?.id === selectedUser.id && (
+                        <div className="w-full flex flex-wrap items-center gap-2" role="group" aria-label="Xác nhận thay đổi trạng thái tài khoản">
+                          <span>Xác nhận {actionLabel(confirm.action).toLowerCase()} {selectedUser.username}?</span>
+                          {confirm.action === 'activate-teacher' && <p className="w-full text-sm">Quyền cá nhân: xem lịch dạy, ghi nhận tiết dạy, nộp và xem báo cáo; không giao quyền lãnh đạo.</p>}
+                          <Button type="button" loading={actionMutation.isPending}
+                            onClick={() => actionMutation.mutate(confirm)}>Xác nhận thay đổi</Button>
+                          <Button type="button" variant="quiet" disabled={actionMutation.isPending}
+                            onClick={() => setConfirm(undefined)}>Hủy xác nhận</Button>
+                        </div>
                       )}
                       {canResetPasswords && selectedUser.status === 'ACTIVE' && selectedUser.id !== auth?.user.id && (
                         <Button type="button" variant="secondary" onClick={() => startReset(selectedUser)}>
@@ -2534,6 +2639,14 @@ export function UsersPage() {
                 )}
               </div>
             </div>
+          ) : selectedUserId && selectedDetail.isPending ? (
+            <PageLoading />
+          ) : selectedUserId && (selectedDetail.isError || selectedDetail.data) ? (
+            <div className="form-card form-card-body">
+              <p>Không thể tải hồ sơ tài khoản đã chọn.</p>
+              <Button type="button" variant="secondary" onClick={() => void selectedDetail.refetch()}>Tải lại hồ sơ</Button>
+              <Button type="button" variant="quiet" onClick={() => { setSelectedUserId(null); setConfirm(undefined); }}>Quay lại danh sách</Button>
+            </div>
           ) : (
             /* EMPTY RIGHT PANEL: GOOGLE ADMIN-STYLE GUIDED OVERVIEW */
             <div className="empty-workspace-guide">
@@ -2597,9 +2710,10 @@ function statusLabel(status: UserManagementRecord['status']) {
   }[status];
 }
 
-function actionLabel(action: 'activate' | 'disable' | 'unlock') {
+function actionLabel(action: 'activate' | 'activate-teacher' | 'disable' | 'unlock') {
   return {
     activate: 'Kích hoạt',
+    'activate-teacher': 'Kích hoạt và giao quyền giáo viên',
     disable: 'Vô hiệu hóa',
     unlock: 'Mở khóa',
   }[action];

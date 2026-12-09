@@ -74,7 +74,7 @@ export function LeadershipAppointmentsPanel({ user, actorId }: {
         ['MISSING', 'ACTIVE_LINKED_UNVERIFIED'].includes(cap.state));
   const canSubmit = Boolean(context && preview && user.id !== actorId &&
     context.commandSubmissionReady === true && context.verifiedTechnicalSeat === true &&
-    context.seatEnabled === true && context.activationBlockers.length === 0 &&
+    (context.seatEnabled === true || (operation === 'APPOINT' && context.canInitializeSeat === true)) && context.activationBlockers.length === 0 &&
     context.inventoryTruncated === false && preview.inventoryTruncated === false &&
     holders.length < 32 && /^[1-9][0-9]{0,17}$/.test(context.expectedSeatVersion ?? '') &&
     /^(0|[1-9][0-9]{0,18})$/.test(context.expectedAuthorizationEpoch) &&
@@ -138,7 +138,7 @@ export function LeadershipAppointmentsPanel({ user, actorId }: {
             <p className="text-sm">Quyền cần đối chiếu: {preview.requiredCount}. Hệ thống kiểm tra lại nguồn quyền khi xác nhận.</p>
           </div>
           {!context.commandSubmissionReady || !context.verifiedTechnicalSeat || context.activationBlockers.length > 0 ||
-            !context.seatEnabled ? (
+            (!context.seatEnabled && !context.canInitializeSeat) ? (
             <InlineAlert tone="warning" title="Chưa thể ghi nhận chức trách">
               <p>Luồng ghi nhận mới chưa được kích hoạt hoặc tài khoản quản trị chưa đủ chứng cứ thẩm quyền. Chỉ có thể xem thông tin hiện tại.</p>
             </InlineAlert>

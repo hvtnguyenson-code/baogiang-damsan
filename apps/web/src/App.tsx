@@ -22,6 +22,7 @@ import { SchoolClassesPage } from './pages/SchoolClassesPage';
 import { TeachingAssignmentsPage } from './pages/TeachingAssignmentsPage';
 import { HomeroomAssignmentsPage } from './pages/HomeroomAssignmentsPage';
 import { AccessibleReportingStatementsPage } from './pages/AccessibleReportingStatementsPage';
+import { TeachingStatisticsPage } from './pages/TeachingStatisticsPage';
 import { PendingReportingStatementsPage } from './pages/PendingReportingStatementsPage';
 import { ReportingStatementDetailPage } from './pages/ReportingStatementDetailPage';
 import { ReportingStatementsPage } from './pages/ReportingStatementsPage';
@@ -71,6 +72,7 @@ export default function App({ businessPolicyAdapters }: { businessPolicyAdapters
           <Route element={<CapabilityRoute allow={(c) => hasCapability(c, 'TEACHER_BASE', 'PERSONAL')} />}><Route path="/lich-day" element={<EffectiveSchedulePage />} /></Route>
           <Route element={<CapabilityRoute allow={(c) => canSubmitPersonalReporting(c) || canReadPersonalReporting(c)} />}><Route path="/bao-cao-ke-khai" element={<ReportingStatementsPage />} /></Route>
           <Route element={<CapabilityRoute allow={canReadAccessibleReporting} />}><Route path="/bao-cao-ke-khai/duoc-xem" element={<AccessibleReportingStatementsPage />} /></Route>
+          <Route element={<CapabilityRoute allow={(c) => hasSchoolCapability(c, 'REPORTING_STATEMENT_READ')} />}><Route path="/thong-ke-tiet-day" element={<TeachingStatisticsPage />} /></Route>
           <Route element={<CapabilityRoute allow={canOpenReportingDetail} />}><Route path="/bao-cao-ke-khai/:revisionId" element={<ReportingStatementDetailPage />} /></Route>
           <Route element={<CapabilityRoute allow={canReviewReportingStatements} />}><Route path="/phe-duyet-bao-cao" element={<PendingReportingStatementsPage />} /></Route>
           <Route element={<CapabilityRoute allow={(c) => hasSchoolCapability(c, 'USER_MANAGE')} />}><Route path="/quan-tri/nguoi-dung" element={<UsersPage />} /></Route>

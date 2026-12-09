@@ -7,6 +7,7 @@ import type {
   ReportingStatementPreviewResponse,
   ReportingStatementSubmitRequest,
   ReportingStatementWorkspaceContextResponse,
+  TeachingStatisticsResponse,
 } from '@baogiang/contracts';
 import { apiFetch } from './api-client';
 
@@ -40,6 +41,8 @@ export function createReportingStatementRequestKey(): string {
 }
 
 export const reportingStatementsApi = {
+  teachingStatistics: (query: { academicYearId: string; fromCivilDate: string; toCivilDate: string }) =>
+    apiFetch<TeachingStatisticsResponse>('/reporting-statements/teaching-statistics' + queryString(query), { notifyUnauthorized: true }),
   workspaceContext: (academicYearId?: string): Promise<ReportingStatementWorkspaceContextResponse> =>
     apiFetch<ReportingStatementWorkspaceContextResponse>(
       `/reporting-statements/workspace-context${queryString({ academicYearId })}`,

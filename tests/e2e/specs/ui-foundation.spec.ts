@@ -362,12 +362,12 @@ test('real Phase 01 management flow preserves history and capability boundaries'
   await assertNoSeriousAxeViolations(page);
 
   await page.getByRole('button', { name: 'Tạo người dùng' }).click();
+  await page.getByLabel('Họ và tên', { exact: true }).fill('Giáo viên E2E Phase 01');
   await page.getByLabel('Tên đăng nhập').fill(targetUsername);
+  await page.getByLabel('Vai trò / chức danh trong hồ sơ', { exact: true }).selectOption('Giáo viên');
   await page.getByLabel('Mật khẩu khởi tạo').fill(targetInitialPassword);
-  await page.getByLabel('Mã nhân sự').fill('E2E-GV-01');
-  await page.getByLabel('Tên hiển thị').fill('Giáo viên E2E Phase 01');
-  await page.getByLabel('Email').fill('e2e-phase01@example.invalid');
-  await page.getByLabel('Chức danh').fill('Giáo viên');
+  await expect(page.getByLabel('Mã nhân sự')).not.toBeVisible();
+  await expect(page.getByLabel('Email', { exact: true })).not.toBeVisible();
   await page.locator('form.long-form').getByRole('button', { name: 'Tạo người dùng' }).click();
   const targetRow = page.locator('tbody tr', { hasText: targetUsername });
   await expect(targetRow).toBeVisible();
@@ -525,6 +525,7 @@ test('real Phase 01 management flow preserves history and capability boundaries'
   const changeResponse = await changeResponsePromise;
   expect(changeResponse.status()).toBe(200);
   await expect(page).toHaveURL(/\/$/, { timeout: 10_000 });
+  await expect(page.getByTestId('queue-item-reporting')).toBeVisible();
   await page.goto('/quan-tri/nguoi-dung');
   await expect(page).toHaveURL(/\/khong-co-quyen$/);
   await expect(page.getByRole('heading', { name: /không có quyền thực hiện thao tác này/i })).toBeVisible();

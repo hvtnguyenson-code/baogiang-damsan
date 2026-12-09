@@ -5,6 +5,7 @@ import { SessionAuthGuard } from '../auth/session-auth.guard';
 import { AuthenticatedRequest } from '../auth/auth.types';
 import { requestMeta } from '../auth/auth-http';
 import { CapabilityGuard } from '../authorization/capability.guard';
+import { CapabilityAuthorizationService } from '../authorization/capability-authorization.service';
 import { RequireCapability, RequireCapabilities } from '../authorization/require-capability.decorator';
 import { CreateUserDto } from './dto/create-user.dto';
 import { ListUsersDto } from './dto/list-users.dto';
@@ -17,7 +18,8 @@ import { DeleteUserDto } from './dto/delete-user.dto';
 @Controller('users')
 @RequireCapability('USER_MANAGE', { scope: 'SCHOOL_WIDE' })
 export class UsersController {
-  constructor(private readonly users: UsersService, private readonly userDelete: UserDeleteService) {}
+  constructor(private readonly users: UsersService, private readonly userDelete: UserDeleteService,
+    private readonly authorization: CapabilityAuthorizationService) {}
 
   @Get(':id/delete-preflight')
   @UseGuards(SessionAuthGuard, CapabilityGuard)
@@ -60,6 +62,17 @@ export class UsersController {
   @UseGuards(SessionAuthGuard, CsrfOriginGuard, CapabilityGuard)
   activate(@Param('id', new ParseUUIDPipe()) id: string, @Req() request: AuthenticatedRequest): Promise<UserManagementRecord> {
     return this.users.activate(id, request.auth!.user.id, requestMeta(request));
+  }
+
+  @Post(':id/activate-teacher')
+  @HttpCode(200)
+  @RequireCapabilities(
+    { capabilityKey: 'USER_MANAGE', scope: 'SCHOOL_WIDE' },
+    { capabilityKey: 'CAPABILITY_GRANT', scope: 'SCHOOL_WIDE' },
+  )
+  @UseGuards(SessionAuthGuard, CsrfOriginGuard, CapabilityGuard)
+  activateTeacher(@Param('id', ParseUUIDPipe) id: string, @Req() request: AuthenticatedRequest): Promise<UserManagementRecord> {
+    return this.users.activateTeacher(id, request.auth!.user.id, requestMeta(request), this.authorization);
   }
 
   @Post(':id/disable')

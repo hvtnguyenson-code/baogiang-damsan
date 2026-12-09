@@ -9,6 +9,51 @@ const auth = (...capabilities: Array<{ key: string; scope: string; resourceId?: 
 describe('Phase 01 management pages', () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
+  it('allows PHT to select personnel and appoint a subject leader without account administration', async () => {
+    let holder: { appointmentId: string; userId: string; displayName: string } | null = null;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/auth/me')) return jsonResponse(auth({ key: 'APPROVAL_VICE_PRINCIPAL', scope: 'SCHOOL_WIDE' },
+        { key: 'SUBJECT_GROUP_MANAGE', scope: 'SCHOOL_WIDE' }));
+      if (url.includes('/personnel-options')) return jsonResponse({ items: [
+        { id: 'u1', displayName: 'Giáo viên thử', selectable: true },
+        { id: 'u2', displayName: 'Nhân sự cũ', selectable: false }], truncated: false });
+      if (url.includes('/subject-leader-context')) return jsonResponse({ group: { id: 'g1', name: 'Tổ Toán', status: 'ACTIVE' },
+        members: [{ id: 'u1', displayName: 'Giáo viên thử' }], subjects: [{ id: 's1', name: 'Toán', code: 'TOAN' }],
+        holder, ready: true, truncated: false, cutoverReady: true, issuerReady: true });
+      if (url.includes('/subject-leader-commands')) {
+        const body = JSON.parse(String(init?.body));
+        holder = body.operation === 'APPOINT' ? { appointmentId: 'a1', userId: 'u1', displayName: 'Giáo viên thử' } : null;
+        return jsonResponse({ state: 'APPLIED', role: 'SUBJECT_LEADER', ...body });
+      }
+      if (url.includes('/subject-group-memberships')) return jsonResponse(page());
+      if (url.includes('/subject-groups')) return jsonResponse(page([{ id: 'g1', name: 'Tổ Toán', code: 'T', status: 'ACTIVE' }]));
+      return jsonResponse({});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    renderApp('/quan-tri/phan-cong-to');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Tạo phân công' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'Tạo phân công' }));
+    expect(within(screen.getByLabelText('Người được phân công')).getByRole('option', { name: 'Giáo viên thử' })).toBeInTheDocument();
+    expect(within(screen.getByLabelText('Người được phân công')).queryByRole('option', { name: 'Nhân sự cũ' })).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Tổ cần giao chức trách'), 'g1');
+    await user.selectOptions(await screen.findByLabelText('Chọn tổ trưởng'), 'u1');
+    await user.click(screen.getByLabelText('Toán', { selector: 'input[type="checkbox"]' }));
+    expect(screen.getByRole('button', { name: 'Xác nhận bổ nhiệm tổ trưởng' })).toBeDisabled();
+    await user.click(screen.getByLabelText(/Xác nhận bổ nhiệm theo quyết định/));
+    await user.click(screen.getByRole('button', { name: 'Xác nhận bổ nhiệm tổ trưởng' }));
+    expect(await screen.findByText('Tổ trưởng hiện tại:')).toBeInTheDocument();
+    await user.click(screen.getByLabelText(/Xác nhận miễn nhiệm theo quyết định/));
+    await user.click(screen.getByRole('button', { name: 'Xác nhận miễn nhiệm tổ trưởng' }));
+    await waitFor(() => expect(screen.getByLabelText('Chọn tổ trưởng')).toBeInTheDocument());
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/api/users'))).toBe(false);
+    const writes = fetchMock.mock.calls.filter(([url, init]) => String(url).includes('/subject-leader-commands') && init?.method === 'POST');
+    expect(writes).toHaveLength(2);
+    expect(JSON.parse(String(writes[0]![1]?.body))).toMatchObject({ operation: 'APPOINT', targetUserId: 'u1', subjectGroupId: 'g1', subjectIds: ['s1'] });
+    expect(JSON.parse(String(writes[1]![1]?.body))).toMatchObject({ operation: 'DISMISS', targetUserId: 'u1', expectedAppointmentId: 'a1' });
+  });
+
   it('creates a user from the long staff-register form and preserves the actual DTO shape', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -19,7 +64,10 @@ describe('Phase 01 management pages', () => {
     });
     vi.stubGlobal('fetch', fetchMock); const user = userEvent.setup(); renderApp('/quan-tri/nguoi-dung');
     await user.click(await screen.findByRole('button', { name: /tạo người dùng/i }));
-    await user.type(screen.getByLabelText('Tên đăng nhập'), 'gv01'); await user.type(screen.getByLabelText('Mật khẩu khởi tạo'), 'Secure-Paste-123'); await user.type(screen.getByLabelText('Mã nhân sự'), 'GV01'); await user.type(screen.getByLabelText('Tên hiển thị'), 'Nguyễn Văn Bình');
+    await user.type(screen.getByLabelText('Tên đăng nhập'), 'gv01'); await user.type(screen.getByLabelText('Mật khẩu khởi tạo'), 'Secure-Paste-123');
+    await user.selectOptions(screen.getByLabelText('Vai trò / chức danh trong hồ sơ'), 'Giáo viên');
+    await user.click(screen.getByText('Thông tin bổ sung (không bắt buộc)'));
+    await user.type(screen.getByLabelText('Mã nhân sự'), 'GV01'); await user.type(screen.getByLabelText('Họ và tên'), 'Nguyễn Văn Bình');
     const createButtons = screen.getAllByRole('button', { name: 'Tạo người dùng' });
     await user.click(createButtons[createButtons.length - 1]!);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/users', expect.objectContaining({ method: 'POST', body: expect.stringContaining('"displayName":"Nguyễn Văn Bình"') })));

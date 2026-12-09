@@ -91,7 +91,7 @@ export class CapabilitiesService {
   }
 
   async create(userId: string, dto: CreateGrantDto, actor: string, meta: RequestMeta): Promise<CapabilityGrantRecord> {
-    assertGenericGrantSourceSafe(dto.capabilityKey);
+    assertGenericGrantSourceSafe(dto.capabilityKey, null, dto.scopeType);
     // WS1/D2: a generic grant endpoint must never promote the authenticated actor.
     // This check belongs in the writer, not only the HTTP guard or UI.
     if (userId === actor) throw new ForbiddenException('Không được tự cấp quyền cho chính mình.');
@@ -146,7 +146,7 @@ export class CapabilitiesService {
     return this.prisma.$transaction(async (tx) => {
       const old = await tx.capabilityGrant.findUnique({ where: { id } });
       if (!old) throw new NotFoundException('Không tìm thấy grant.');
-      assertGenericGrantSourceSafe(old.capabilityKey, old.coordinateId);
+      assertGenericGrantSourceSafe(old.capabilityKey, old.coordinateId, old.scopeType);
       // Check before idempotent return: even a prior revocation cannot be used
       // as a generic self-role administration path.
       if (old.userId === actor) throw new ForbiddenException('Không được tự thu hồi quyền qua chức năng quản trị.');

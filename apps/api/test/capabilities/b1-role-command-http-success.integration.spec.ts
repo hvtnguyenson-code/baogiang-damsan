@@ -118,12 +118,7 @@ integration('P5-057 B1 — authenticated HTTP successful appointment and replay'
     const technical = await db.authoritySeat.create({ data: {
       key: 'TECHNICAL_ACCOUNT_ADMIN', enabled: true, policyVersion: 1n,
     } });
-    const principal = await db.authoritySeat.create({ data: {
-      key: 'PRINCIPAL', enabled: true, policyVersion: 1n,
-    } });
-    const academic = await db.authoritySeat.create({ data: {
-      key: 'VICE_PRINCIPAL_ACADEMIC', enabled: true, policyVersion: 1n,
-    } });
+    // HT/PHT seats are initialized by the first legitimate appointment; no fixture-only seed.
     const before = new Date(Date.now() - 3_600_000);
     for (const candidate of [target, successor, vice]) {
       for (const key of personalKeys) {
@@ -155,7 +150,7 @@ integration('P5-057 B1 — authenticated HTTP successful appointment and replay'
     expect(login.status).toBe(200);
     const input = {
       operation: 'APPOINT', role: 'PRINCIPAL', targetUserId: target.id,
-      expectedSeatVersion: principal.policyVersion.toString(),
+      expectedSeatVersion: '1',
       expectedAuthorizationEpoch: '0', requestKey: `b1-http-${randomUUID()}`,
     };
     const endpoint = '/api/role-appointments/commands';
@@ -173,10 +168,12 @@ integration('P5-057 B1 — authenticated HTTP successful appointment and replay'
     expect(beforeContext.body).toMatchObject({
       role: 'PRINCIPAL', mode: 'READ_ONLY', canConfirm: false,
       commandSubmissionReady: true, verifiedTechnicalSeat: true, activeAppointments: [],
+      seatEnabled: false, canInitializeSeat: true,
       expectedSeatVersion: '1', expectedAuthorizationEpoch: '0',
     });
     const applied = await agent.post(endpoint).set('Origin', testOrigin).send(input);
     expect(applied.status).toBe(200);
+    const principal = await db.authoritySeat.findUniqueOrThrow({ where: { key: 'PRINCIPAL' } });
     expect(applied.body).toMatchObject({
       state: 'APPLIED', role: 'PRINCIPAL', operation: 'APPOINT',
       targetUserId: target.id, sourcesOpened: principalKeys.size, grantsCreated: principalKeys.size,
@@ -256,10 +253,11 @@ integration('P5-057 B1 — authenticated HTTP successful appointment and replay'
     // Separate PO-gated Vice-Principal route (synthetic policies only).
     const vpAppointment = await agent.post(endpoint).set('Origin', testOrigin).send({
       operation: 'APPOINT', role: 'VICE_PRINCIPAL_ACADEMIC', targetUserId: vice.id,
-      expectedSeatVersion: academic.policyVersion.toString(),
+      expectedSeatVersion: '1',
       expectedAuthorizationEpoch: '3', requestKey: `b1-http-vp-${randomUUID()}`,
     });
     expect(vpAppointment.status).toBe(200);
+    const academic = await db.authoritySeat.findUniqueOrThrow({ where: { key: 'VICE_PRINCIPAL_ACADEMIC' } });
     expect(vpAppointment.body).toMatchObject({
       state: 'APPLIED', role: 'VICE_PRINCIPAL_ACADEMIC', sourcesOpened: vpKeys.size,
     });
@@ -607,6 +605,90 @@ integration('P5-057 B1 — authenticated HTTP successful appointment and replay'
         app, db, schema, admin, issuer, principal: target, pht: vice, person,
       });
     }
+
+    // Full PHT -> group membership -> scoped appointment -> source-aware dismissal.
+    const currentEpoch = async () => (await db!.authorizationState.findUniqueOrThrow({ where: { id: 'B1_GLOBAL' } })).epoch.toString();
+    const setupVp = await agent.post(endpoint).set('Origin', testOrigin).send({
+      operation: 'APPOINT', role: 'VICE_PRINCIPAL_ACADEMIC', targetUserId: vice.id,
+      expectedSeatVersion: '1', expectedAuthorizationEpoch: await currentEpoch(), requestKey: 'ttcm-vp-' + randomUUID(),
+    });
+    expect(setupVp.status).toBe(200);
+    const phtAgent = request.agent(app.getHttpServer());
+    expect((await phtAgent.post('/api/auth/login').send({ username: vice.username, password: testPassword })).status).toBe(200);
+    for (const spec of [
+      { key: 'SUBJECT_GROUP_LEAD', scope: 'SUBJECT_GROUP' },
+      { key: 'ADDITIONAL_DUTY_ASSIGNMENT_MANAGE', scope: 'SUBJECT_GROUP' },
+      ...['PPCT_MANAGE', 'TEACHING_OPERATION_MANAGE', 'TEACHING_EXECUTION_MANAGE', 'REPORTING_READ',
+        'REPORTING_STATEMENT_READ'].map((key) => ({ key, scope: 'SUBJECT' })),
+    ]) {
+      const definition = await db.capabilityDefinition.findUnique({ where: { key: spec.key } });
+      await db.capabilityDefinition.upsert({ where: { key: spec.key },
+        create: { key: spec.key, description: 'Scoped fixture', allowedScopeTypes: [spec.scope] },
+        update: { allowedScopeTypes: [...new Set([...(definition?.allowedScopeTypes ?? []), spec.scope])] },
+      });
+    }
+    const group = await db.subjectGroup.create({ data: { code: 'TTCM1', name: 'Fixture group 1' } });
+    const group2 = await db.subjectGroup.create({ data: { code: 'TTCM2', name: 'Fixture group 2' } });
+    const subject = await db.subject.create({ data: { code: 'TTCM-M', name: 'Fixture subject' } });
+    const options = await phtAgent.get('/api/subject-group-memberships/personnel-options');
+    expect(options.status).toBe(200);
+    expect(options.body.items.some((item: { id: string; selectable: boolean }) => item.id === target.id && item.selectable)).toBe(true);
+    expect((await phtAgent.get('/api/users')).status).toBe(403);
+    for (const g of [group, group2]) {
+      expect((await phtAgent.post('/api/subject-group-memberships').set('Origin', testOrigin)
+        .send({ userId: target.id, subjectGroupId: g.id })).status).toBe(201);
+    }
+    const scopedPath = '/api/role-appointments/subject-leader-commands';
+    const contextPath = '/api/role-appointments/subject-leader-context';
+    const scopedCommand = { operation: 'APPOINT', targetUserId: target.id,
+      subjectGroupId: group.id, subjectIds: [subject.id], requestKey: 'ttcm-' + randomUUID() };
+    expect((await agent.post(scopedPath).set('Origin', testOrigin).send(scopedCommand)).status).toBe(403);
+    expect((await agent.post('/api/users/' + target.id + '/responsibility-templates/apply').set('Origin', testOrigin)
+      .send({ templateKey: 'SUBJECT_LEADER', subjectGroupId: group.id })).status).toBe(403);
+    expect((await agent.post('/api/users/' + target.id + '/capability-grants').set('Origin', testOrigin)
+      .send({ capabilityKey: 'SUBJECT_GROUP_LEAD', scopeType: 'SUBJECT_GROUP', scopeResourceId: group.id })).status).toBe(403);
+    expect((await phtAgent.post(scopedPath).set('Origin', testOrigin)
+      .send({ ...scopedCommand, targetUserId: vice.id, requestKey: 'self-' + randomUUID() })).status).toBe(403);
+    const context = await phtAgent.get(contextPath).query({ subjectGroupId: group.id });
+    expect(context.status).toBe(200);
+    expect(context.body).toMatchObject({ ready: true, issuerReady: true, holder: null });
+    const scoped = await phtAgent.post(scopedPath).set('Origin', testOrigin).send(scopedCommand);
+    expect(scoped.status).toBe(200);
+    expect(scoped.body).toMatchObject({ state: 'APPLIED', role: 'SUBJECT_LEADER', sourcesOpened: 7, grantsCreated: 7 });
+    expect((await phtAgent.post(scopedPath).set('Origin', testOrigin).send(scopedCommand)).body).toEqual(scoped.body);
+    const contextAfter = await phtAgent.get(contextPath).query({ subjectGroupId: group.id });
+    expect(contextAfter.body.holder).toMatchObject({ appointmentId: scoped.body.appointmentId, userId: target.id });
+    const second = await phtAgent.post(scopedPath).set('Origin', testOrigin)
+      .send({ ...scopedCommand, subjectGroupId: group2.id, requestKey: 'ttcm2-' + randomUUID() });
+    expect(second.status).toBe(200);
+    expect(second.body).toMatchObject({ sourcesOpened: 7, grantsCreated: 2 });
+    await new Promise((done) => setTimeout(done, 30));
+    const dismissedFirst = await phtAgent.post(scopedPath).set('Origin', testOrigin).send({
+      operation: 'DISMISS', targetUserId: target.id, subjectGroupId: group.id,
+      expectedAppointmentId: scoped.body.appointmentId, requestKey: 'ttcm-end-' + randomUUID(),
+    });
+    expect(dismissedFirst.status).toBe(200);
+    expect(dismissedFirst.body).toMatchObject({ sourcesClosed: 7, grantsRevoked: 2 });
+    expect(await db.capabilityGrant.count({ where: { userId: target.id, scopeType: 'SUBJECT', revokedAt: null } })).toBe(5);
+    expect(await db.capabilityGrant.count({ where: { userId: target.id, scopeType: 'PERSONAL', revokedAt: null } })).toBe(personalKeys.length);
+    await new Promise((done) => setTimeout(done, 30));
+    const newVp = await agent.post(endpoint).set('Origin', testOrigin).send({
+      operation: 'TRANSFER', role: 'VICE_PRINCIPAL_ACADEMIC', targetUserId: successor.id,
+      previousUserId: vice.id, expectedAppointmentId: setupVp.body.appointmentId,
+      expectedSeatVersion: '1', expectedAuthorizationEpoch: await currentEpoch(), requestKey: 'ttcm-handover-' + randomUUID(),
+    });
+    expect(newVp.status).toBe(200);
+    const lastDismiss = { operation: 'DISMISS', targetUserId: target.id, subjectGroupId: group2.id,
+      expectedAppointmentId: second.body.appointmentId, requestKey: 'ttcm-last-' + randomUUID() };
+    expect((await phtAgent.post(scopedPath).set('Origin', testOrigin).send(lastDismiss)).status).toBe(403);
+    const nextPht = request.agent(app.getHttpServer());
+    expect((await nextPht.post('/api/auth/login').send({ username: successor.username, password: testPassword })).status).toBe(200);
+    const dismissedLast = await nextPht.post(scopedPath).set('Origin', testOrigin).send(lastDismiss);
+    expect(dismissedLast.status).toBe(200);
+    expect(dismissedLast.body).toMatchObject({ sourcesClosed: 7, grantsRevoked: 7 });
+    expect(await db.capabilityGrant.count({ where: { userId: target.id, scopeType: { in: ['SUBJECT_GROUP', 'SUBJECT'] }, revokedAt: null } })).toBe(0);
+    expect(await db.capabilityGrant.count({ where: { userId: target.id, scopeType: 'PERSONAL', revokedAt: null } })).toBe(personalKeys.length);
+    expect((await db.capabilityGrant.findUniqueOrThrow({ where: { id: directG4.grantId } })).revokedAt).toBeNull();
 
   }, 300_000);
 });

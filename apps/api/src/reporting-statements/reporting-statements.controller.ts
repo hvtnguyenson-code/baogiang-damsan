@@ -31,6 +31,12 @@ export class ReportingStatementsController {
     return this.service.workspaceContext(query, req);
   }
 
+  @Get('teaching-statistics')
+  @UseGuards(SessionAuthGuard)
+  teachingStatistics(@Query() dto: PreviewReportingStatementDto, @Req() req: AuthenticatedRequest) {
+    return this.service.teachingStatistics(dto, req);
+  }
+
   @Get('mine')
   @UseGuards(SessionAuthGuard)
   mine(@Query() query: ListReportingStatementsQueryDto, @Req() req: AuthenticatedRequest) {

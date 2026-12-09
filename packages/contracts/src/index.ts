@@ -2315,6 +2315,32 @@ export interface OfficialTeacherWorkloadSnapshotContract {
   evaluatedAt: string;
 }
 
+export interface TeachingStatisticsResponse {
+  academicYearId: string;
+  fromCivilDate: string;
+  toCivilDate: string;
+  asOfInstant: string;
+  items: Array<{
+    userId: string;
+    displayName: string;
+    recordedPeriods: number;
+    specialProgrammeCredit: number | null;
+    earnedCredit: number | null;
+    requiredCredit: number | null;
+    varianceCredit: number | null;
+    status: 'PASS' | 'BLOCKED';
+    notes: string[];
+  }>;
+  totals: {
+    recordedPeriods: number;
+    specialProgrammeCredit: number | null;
+    earnedCredit: number | null;
+    requiredCredit: number | null;
+    varianceCredit: number | null;
+    blockedTeachers: number;
+  };
+}
+
 export interface ReportingStatementPreviewResponse {
   previewAsOfInstant: string;
   status: 'PASS' | 'BLOCKED';
