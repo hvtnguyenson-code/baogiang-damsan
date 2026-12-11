@@ -22,8 +22,8 @@ async function viewport(page: Page, label: string, width: number) {
   await page.screenshot({ path: path.join(screenshots, label + '-' + width + '.png') });
 }
 
-test(fixtures + ': gated Admin role confirmation at laptop and mobile widths', async ({ page }) => {
-  let enabled = false;
+test(fixtures + ': direct Admin role assignment at laptop and mobile widths', async ({ page }) => {
+  let current = { ...selected, schoolRole: undefined as string | undefined };
   const writes: unknown[] = [];
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
@@ -33,61 +33,37 @@ test(fixtures + ': gated Admin role confirmation at laptop and mobile widths', a
       capabilities: admin,
     } });
     if (url.pathname.endsWith('/users')) return route.fulfill({ json: {
-      items: [selected], page: 1, pageSize: 20, total: 1,
+      items: [current], page: 1, pageSize: 20, total: 1,
     } });
+    if (url.pathname.endsWith('/school-role') && route.request().method() === 'POST') {
+      const body = route.request().postDataJSON();
+      writes.push(body);
+      current = { ...current, schoolRole: body.schoolRole, profile: { ...current.profile, isTeachingStaff: body.isTeachingStaff } };
+      return route.fulfill({ json: current });
+    }
+    if (url.pathname.endsWith('/users/' + selected.id)) return route.fulfill({ json: current });
     if (url.pathname.endsWith('/responsibility-templates')) return route.fulfill({ json: { items: [
       { key: 'TEACHER', name: 'Giáo viên', version: 'v1', description: 'Cơ sở giáo viên',
         requiresTeachingStaff: true, requiredResourceKind: 'NONE', notes: [] },
     ] } });
-    if (url.pathname.endsWith('/command-context')) return route.fulfill({ json: {
-      role: url.searchParams.get('role'), mode: 'READ_ONLY', canConfirm: false,
-      commandSubmissionReady: enabled, verifiedTechnicalSeat: enabled, seatEnabled: enabled,
-      activationBlockers: enabled ? [] : ['B1_ROLE_COMMANDS_ENABLED'], expectedSeatVersion: enabled ? '1' : null,
-      expectedAuthorizationEpoch: '8', inventoryTruncated: false, activeAppointments: [],
-    } });
-    if (url.pathname.endsWith('/operability-preview')) return route.fulfill({ json: {
-      role: url.searchParams.get('role'), targetUserId: selected.id, mode: 'READ_ONLY', canConfirm: false,
-      provenanceVerified: false, eligibleTeachingStaff: true, inventoryTruncated: false,
-      requiredCount: 2, capabilities: [
-        { capabilityKey: 'TEACHER_BASE', scopeType: 'PERSONAL',
-          sourceManagedByFullRoleWriter: false, state: 'ACTIVE_LEGACY_UNLINKED' },
-        { capabilityKey: 'ADDITIONAL_DUTY_CATALOG_MANAGE', scopeType: 'SCHOOL_WIDE',
-          sourceManagedByFullRoleWriter: true, state: 'MISSING' },
-      ],
-    } });
-    if (url.pathname.endsWith('/role-appointments/commands') && route.request().method() === 'POST') {
-      const body = route.request().postDataJSON();
-      writes.push(body);
-      return route.fulfill({ json: { state: 'APPLIED', role: body.role, operation: body.operation,
-        targetUserId: body.targetUserId, sourcesOpened: 2, sourcesClosed: 0 } });
-    }
     return route.fulfill({ json: { items: [], page: 1, pageSize: 20, total: 0 } });
   });
   await page.goto('/');
   await page.locator('main a[href="/quan-tri/nguoi-dung"]').first().click();
   await page.getByRole('button', { name: 'Chọn fixture-staff', exact: true }).click();
-  await page.getByRole('button', { name: 'Chức trách lãnh đạo', exact: true }).click();
-  await page.getByLabel('Chức trách', { exact: true }).selectOption('VICE_PRINCIPAL_ACADEMIC');
-  await page.getByRole('button', { name: 'Kiểm tra chức trách', exact: true }).click();
-  await expect(page.getByText('Chưa thể ghi nhận chức trách')).toBeVisible();
-  await expect(page.getByRole('button', { name: /Xác nhận ghi nhận/ })).toBeDisabled();
-  expect(writes).toHaveLength(0);
-  await viewport(page, 'blocked', 375);
-  enabled = true;
-  await page.getByRole('button', { name: 'Kiểm tra chức trách', exact: true }).click();
-  await expect(page.getByRole('checkbox', { name: /Tôi xác nhận/ })).toBeEnabled();
-  for (const width of [320, 375, 414, 1366]) await viewport(page, 'pht-inspection', width);
-  const confirmation = page.getByRole('checkbox', { name: /Tôi xác nhận/ });
-  await confirmation.focus();
-  await expect(confirmation).toBeFocused();
+  await page.getByRole('button', { name: 'Gán vai trò', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Lưu vai trò', exact: true })).toBeDisabled();
+  await page.getByLabel('Vai trò', { exact: true }).selectOption('VICE_PRINCIPAL_ACADEMIC');
+  for (const width of [320, 375, 414, 1366]) await viewport(page, 'pht-role', width);
+  const teaching = page.getByRole('checkbox', { name: 'Có tham gia giảng dạy' });
+  await teaching.focus();
+  await expect(teaching).toBeFocused();
   await page.keyboard.press('Space');
-  await expect(confirmation).toBeChecked();
-  await page.getByRole('button', { name: /Xác nhận ghi nhận bổ nhiệm/ }).click();
-  await expect(page.getByText('Ghi nhận bổ nhiệm Phó Hiệu trưởng phụ trách chuyên môn thành công.')).toBeVisible();
-  expect(writes).toEqual([{
-    role: 'VICE_PRINCIPAL_ACADEMIC', operation: 'APPOINT', targetUserId: selected.id,
-    expectedSeatVersion: '1', expectedAuthorizationEpoch: '8', requestKey: expect.stringMatching(/^b1-ui-/),
-  }]);
+  await expect(teaching).not.toBeChecked();
+  await page.getByRole('button', { name: 'Lưu vai trò', exact: true }).click();
+  await expect(page.getByText('Đã lưu vai trò và cập nhật quyền.')).toBeVisible();
+  await expect(page.getByText('Vai trò đã gán:')).toBeVisible();
+  expect(writes).toEqual([{ schoolRole: 'VICE_PRINCIPAL_ACADEMIC', isTeachingStaff: false }]);
 });
 
 const personas: { label: string; capabilities: Capability[]; routes: string[]; admin?: boolean }[] = [

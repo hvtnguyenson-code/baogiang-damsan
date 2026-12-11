@@ -13,6 +13,7 @@ import {
   ListBusinessPolicyAcademicYearOptionsDto,
   ListWorkloadAdjustmentAdditionalDutyOptionsDto,
   SupersedeScheduledAuthorityDto,
+  SaveWorkloadConfigurationDto,
 } from './dto';
 
 @Controller('business-configuration')
@@ -21,6 +22,8 @@ export class BusinessConfigurationController {
   constructor(private readonly service: BusinessConfigurationService) {}
   @Get('academic-year-options') @UseGuards(SessionAuthGuard, CapabilityGuard) academicYearOptions(@Query() query: ListBusinessPolicyAcademicYearOptionsDto) { return this.service.academicYearOptions(query); }
   @Get('workload-adjustment-options/additional-duties') @UseGuards(SessionAuthGuard, CapabilityGuard) workloadAdjustmentAdditionalDutyOptions(@Query() query: ListWorkloadAdjustmentAdditionalDutyOptionsDto) { return this.service.workloadAdjustmentAdditionalDutyOptions(query); }
+  @Get('workload-configuration') @UseGuards(SessionAuthGuard, CapabilityGuard) workloadConfiguration(@Query('academicYearId', ParseUUIDPipe) id: string) { return this.service.getWorkloadConfiguration(id); }
+  @Post('workload-configuration') @HttpCode(200) @UseGuards(SessionAuthGuard, CsrfOriginGuard, CapabilityGuard) saveWorkloadConfiguration(@Body() dto: SaveWorkloadConfigurationDto, @Req() request: AuthenticatedRequest) { return this.service.saveWorkloadConfiguration(dto, request.auth!.user.id, requestMeta(request)); }
   @Get('families') @UseGuards(SessionAuthGuard, CapabilityGuard) families() { return this.service.familiesList(); }
   @Get('policies') @UseGuards(SessionAuthGuard, CapabilityGuard) list(@Query('page') page?: string, @Query('pageSize') pageSize?: string) { return this.service.list(Math.max(1, Number(page) || 1), Math.min(100, Math.max(1, Number(pageSize) || 25))); }
   @Get('policies/:streamId') @UseGuards(SessionAuthGuard, CapabilityGuard) get(@Param('streamId', ParseUUIDPipe) streamId: string) { return this.service.get(streamId); }

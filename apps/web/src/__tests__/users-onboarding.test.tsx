@@ -20,7 +20,7 @@ function setup(canGrant = false, offPage = false, failures = { detail: 0, activa
     });
     if (url === '/api/users' && init?.method === 'POST') {
       const body = JSON.parse(String(init.body));
-      const created = { id: 'new', username: body.username, status: 'PENDING', profile: body.profile };
+      const created = { id: 'new', username: body.username, status: body.schoolRole ? 'ACTIVE' : 'PENDING', schoolRole: body.schoolRole, profile: body.profile };
       items = [...items, created];
       return jsonResponse(created);
     }
@@ -48,7 +48,7 @@ async function openCreate(title = 'Giáo viên') {
   await user.click(await screen.findByRole('button', { name: 'Tạo người dùng' }));
   await user.type(screen.getByLabelText('Họ và tên'), 'Nhân sự mới');
   await user.type(screen.getByLabelText('Tên đăng nhập'), 'fixture.new');
-  await user.selectOptions(screen.getByLabelText('Vai trò / chức danh trong hồ sơ'), title);
+  await user.selectOptions(screen.getByLabelText(/^Vai trò(?: \/ chức danh trong hồ sơ)?$/), title);
   return user;
 }
 
@@ -85,8 +85,8 @@ describe('P5-057 practical account onboarding', () => {
     expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
   });
 
-  it.each(['Hiệu trưởng', 'Phó Hiệu trưởng', 'Tổ trưởng', 'Tổ phó', 'Giáo viên'])(
-    'stores %s only as positionTitle, without an automatic activation, template or appointment request', async (title) => {
+  it.each([['Hiệu trưởng','PRINCIPAL'], ['Phó Hiệu trưởng phụ trách chuyên môn','VICE_PRINCIPAL_ACADEMIC'], ['Phó Hiệu trưởng khác','VICE_PRINCIPAL_OTHER'], ['Giáo viên','TEACHER'], ['Nhân viên','STAFF']])(
+    'creates %s with its actual role and no second activation request', async (title, role) => {
       const fetchMock = setup(true);
       const user = await openCreate(title);
       await user.type(screen.getByLabelText('Mật khẩu khởi tạo'), 'Fixture-Unique-123');
@@ -95,10 +95,8 @@ describe('P5-057 practical account onboarding', () => {
       const writes = fetchMock.mock.calls.filter(([, init]) => init?.method && init.method !== 'GET');
       expect(writes).toHaveLength(1);
       expect(writes[0]![0]).toBe('/api/users');
-      expect(JSON.parse(String(writes[0]![1]!.body))).toMatchObject({ profile: { positionTitle: title } });
-      expect(screen.getByText(/chưa xác nhận được bổ nhiệm hay cấp quyền/)).toBeInTheDocument();
-      expect(screen.getByText(/TTCM do PHT bổ nhiệm/)).toBeInTheDocument();
-      expect(screen.getByText(/chưa có luồng PHT xác nhận bổ nhiệm TTCM/)).toBeInTheDocument();
+      expect(JSON.parse(String(writes[0]![1]!.body))).toMatchObject({ schoolRole: role, profile: { positionTitle: title } });
+      expect(screen.getByText(/Đã cấp vai trò/)).toBeInTheDocument();
     },
   );
 
@@ -108,13 +106,8 @@ describe('P5-057 practical account onboarding', () => {
     await user.type(screen.getByLabelText('Mật khẩu khởi tạo'), 'Fixture-Unique-123');
     await user.click(screen.getAllByRole('button', { name: 'Tạo người dùng' }).at(-1)!);
     await user.click(await screen.findByRole('button', { name: 'Mở hồ sơ tài khoản vừa tạo' }));
-    await user.click(await screen.findByRole('button', { name: 'Kích hoạt tài khoản' }));
-    expect(fetchMock.mock.calls.some(([url, init]) => url === '/api/users/new/activate-teacher' && init?.method === 'POST')).toBe(false);
-    expect(screen.getByText(/Quyền cá nhân: xem lịch dạy, ghi nhận tiết dạy, nộp và xem báo cáo/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Xác nhận thay đổi' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Vô hiệu hóa tài khoản' })).toBeInTheDocument());
-    expect(fetchMock.mock.calls.filter(([url, init]) => url === '/api/users/new/activate-teacher' && init?.method === 'POST')).toHaveLength(1);
-    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(2);
+    expect(await screen.findByRole('button', { name: 'Vô hiệu hóa tài khoản' })).toBeInTheDocument();
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
   });
 
   it.each(['Nhân viên', 'Quản trị tài khoản & kỹ thuật'])('defaults %s to non-teaching personnel without granting the selected title', async (title) => {
@@ -129,7 +122,7 @@ describe('P5-057 practical account onboarding', () => {
     expect(JSON.parse(String(writes[0]![1]!.body)).profile).toMatchObject({ positionTitle: title, isTeachingStaff: false });
   });
 
-  it.each([false, true])('uses ordinary activation for a user manager without grant authority or a non-teaching account (%s)', async (canGrant) => {
+  it.each([false])('uses ordinary activation for a user manager without grant authority (%s)', async (canGrant) => {
     const fetchMock = setup(canGrant, true);
     const user = await openCreate(canGrant ? 'Nhân viên' : 'Giáo viên');
     await user.type(screen.getByLabelText('Mật khẩu khởi tạo'), 'Fixture-Unique-123');
@@ -144,7 +137,7 @@ describe('P5-057 practical account onboarding', () => {
   });
 
   it('can retry a failed off-page detail read without posting another create or activation', async () => {
-    const fetchMock = setup(true, true, { detail: 1, activation: 0 });
+    const fetchMock = setup(false, true, { detail: 1, activation: 0 });
     const user = await openCreate();
     await user.type(screen.getByLabelText('Mật khẩu khởi tạo'), 'Fixture-Unique-123');
     await user.click(screen.getAllByRole('button', { name: 'Tạo người dùng' }).at(-1)!);
@@ -156,7 +149,7 @@ describe('P5-057 practical account onboarding', () => {
   });
 
   it('refreshes after activation conflict and requires an explicit new confirmation', async () => {
-    const fetchMock = setup(true, true, { detail: 0, activation: 1 });
+    const fetchMock = setup(false, true, { detail: 0, activation: 1 });
     const user = await openCreate();
     await user.type(screen.getByLabelText('Mật khẩu khởi tạo'), 'Fixture-Unique-123');
     await user.click(screen.getAllByRole('button', { name: 'Tạo người dùng' }).at(-1)!);
@@ -167,11 +160,11 @@ describe('P5-057 practical account onboarding', () => {
       expect(screen.queryByRole('button', { name: 'Xác nhận thay đổi' })).not.toBeInTheDocument();
       expect(fetchMock.mock.calls.filter(([url]) => url === '/api/users/new').length).toBeGreaterThanOrEqual(2);
     });
-    expect(fetchMock.mock.calls.filter(([url, init]) => url === '/api/users/new/activate-teacher' && init?.method === 'POST')).toHaveLength(1);
+    expect(fetchMock.mock.calls.filter(([url, init]) => url === '/api/users/new/activate' && init?.method === 'POST')).toHaveLength(1);
     await user.click(screen.getByRole('button', { name: 'Kích hoạt tài khoản' }));
     await user.click(screen.getByRole('button', { name: 'Xác nhận thay đổi' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Vô hiệu hóa tài khoản' })).toBeInTheDocument());
-    expect(fetchMock.mock.calls.filter(([url, init]) => url === '/api/users/new/activate-teacher' && init?.method === 'POST')).toHaveLength(2);
+    expect(fetchMock.mock.calls.filter(([url, init]) => url === '/api/users/new/activate' && init?.method === 'POST')).toHaveLength(2);
   });
 
   it('requires a profile title selection before creating an account', async () => {
@@ -201,6 +194,23 @@ describe('P5-057 practical account onboarding', () => {
     })));
     const body = JSON.parse(String(fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')![1]!.body));
     expect(body.profile).toMatchObject({ email: 'fixture.new@example.test', phone: '0000000000', isTeachingStaff: false });
+  });
+
+  it('edits a managed account profile without sending role or teaching changes', async () => {
+    const fetchMock = setup(true);
+    const user = await openCreate('Phó Hiệu trưởng phụ trách chuyên môn');
+    await user.type(screen.getByLabelText('Mật khẩu khởi tạo'), 'Fixture-Unique-123');
+    await user.click(screen.getAllByRole('button', { name: 'Tạo người dùng' }).at(-1)!);
+    await user.click(await screen.findByRole('button', { name: 'Mở hồ sơ tài khoản vừa tạo' }));
+    await user.click(screen.getByRole('button', { name: /Chỉnh sửa hồ sơ/ }));
+    expect(screen.getByLabelText('Chức danh')).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'Là nhân sự giảng dạy' })).toBeDisabled();
+    const form = screen.getByLabelText('Tên hiển thị').closest('form')!;
+    await user.click(within(form).getByRole('button', { name: 'Lưu thay đổi' }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => url === '/api/users/new' && init?.method === 'PATCH')).toBe(true));
+    const body = JSON.parse(String(fetchMock.mock.calls.find(([url, init]) => url === '/api/users/new' && init?.method === 'PATCH')![1]!.body));
+    expect(body.profile).not.toHaveProperty('positionTitle');
+    expect(body.profile).not.toHaveProperty('isTeachingStaff');
   });
 
   it('preserves custom existing titles and all profile data when editing with supplementary fields collapsed', async () => {

@@ -6,6 +6,7 @@ import type {
   BusinessPolicyMutationResult,
   BusinessPolicyResolution,
   BusinessPolicyStreamRecord,
+  BusinessPolicyVersionRecord,
   CivilDateString,
   OperationalStartPolicyPayloadV1,
   WorkloadAdjustmentAdditionalDutyOptionListResponse,
@@ -182,6 +183,9 @@ export interface SupersedeScheduledAuthorityInput {
 }
 
 export const businessConfigurationApi = {
+  getWorkloadConfiguration: (academicYearId: string) => apiFetch<{ businessDate: string; version: BusinessPolicyVersionRecord | null }>(`/business-configuration/workload-configuration${queryString({ academicYearId })}`, { notifyUnauthorized: true }),
+  saveWorkloadConfiguration: (input: { academicYearId: string; effectiveFrom: string; expectedVersionId: string | null; payload: Record<string, unknown> }) => apiFetch<BusinessPolicyMutationResult>('/business-configuration/workload-configuration', jsonPost({ ...input, commandId: nextCommandId() })),
+
   getFamilies: () =>
     apiFetch<BusinessPolicyFamilyMetadata[]>('/business-configuration/families', { notifyUnauthorized: true }),
 

@@ -14,6 +14,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CreateGrantDto, ListCapabilitiesDto, ListGrantsDto, RevokeGrantDto } from './dto';
 import { assertGenericCoordinatesUnmanaged, assertGenericGrantSourceSafe, isGenericB1CutoverEnabled } from './sensitive-generic-writer-gate';
 
+import { assertSchoolRoleGrantRevocable } from '../users/school-account-role';
+
 const CAPABILITY_GRANT_CONSTRAINT = 'capability_grants_no_active_overlap';
 
 function isGrantConflict(error: unknown): boolean {
@@ -105,6 +107,9 @@ export class CapabilitiesService {
       throw new ConflictException('Capability không khả dụng cho scope này.');
     }
     const scopeResourceId = await this.normalizeResource(dto);
+    if (['APPROVAL_PRINCIPAL', 'APPROVAL_VICE_PRINCIPAL', 'SUBJECT_GROUP_LEAD'].includes(dto.capabilityKey)) {
+      throw new ForbiddenException('Giao chức trách tại chức năng Gán vai trò hoặc bổ nhiệm tổ trưởng của PHT.');
+    }
     try {
       return await this.prisma.$transaction(async (tx) => {
         if (isGenericB1CutoverEnabled()) {
@@ -144,6 +149,9 @@ export class CapabilitiesService {
 
   async revoke(id: string, dto: RevokeGrantDto, actor: string, meta: RequestMeta): Promise<CapabilityGrantRecord> {
     return this.prisma.$transaction(async (tx) => {
+      const target = await tx.capabilityGrant.findUnique({ where: { id }, select: { userId: true } });
+      if (!target) throw new NotFoundException('Không tìm thấy grant.');
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${target.userId}::uuid FOR UPDATE`;
       const old = await tx.capabilityGrant.findUnique({ where: { id } });
       if (!old) throw new NotFoundException('Không tìm thấy grant.');
       assertGenericGrantSourceSafe(old.capabilityKey, old.coordinateId, old.scopeType);
@@ -151,6 +159,7 @@ export class CapabilitiesService {
       // as a generic self-role administration path.
       if (old.userId === actor) throw new ForbiddenException('Không được tự thu hồi quyền qua chức năng quản trị.');
       if (old.revokedAt) return toCapabilityGrantRecord(old);
+      await assertSchoolRoleGrantRevocable(tx, old);
       const row = await tx.capabilityGrant.update({
         where: { id },
         data: { revokedAt: new Date(), revokedByUserId: actor, ...(dto.revokeReason !== undefined ? { revokeReason: dto.revokeReason } : {}) },

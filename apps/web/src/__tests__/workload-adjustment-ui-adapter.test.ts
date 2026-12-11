@@ -7,7 +7,19 @@ import {
   PRODUCTION_BUSINESS_POLICY_UI_ADAPTERS,
   validateWorkloadAdjustmentPayload,
   WORKLOAD_ADJUSTMENT_UI_ADAPTER,
+  validateWorkloadAdjustmentPayloadV2,
+  WORKLOAD_ADJUSTMENT_UI_ADAPTER_V2,
 } from '../lib/business-policy-ui-registry';
+
+describe('School role norms', () => {
+  it('accepts configured leadership norms while retaining historical v1', () => {
+    const configured = { baseWeeklyNorm: 18, rules: [], roleWeeklyNorms: { PRINCIPAL: 2, VICE_PRINCIPAL_ACADEMIC: 4 } };
+    expect(findUiAdapter(PRODUCTION_BUSINESS_POLICY_UI_ADAPTERS, 'WORKLOAD_ADJUSTMENT', 'v2', 'ACADEMIC_YEAR')).toBe(WORKLOAD_ADJUSTMENT_UI_ADAPTER_V2);
+    expect(validateWorkloadAdjustmentPayloadV2(configured)).toEqual({ valid: true, payload: configured });
+    expect(validateWorkloadAdjustmentPayload(configured).valid).toBe(false);
+    expect(validateWorkloadAdjustmentPayloadV2({ ...configured, roleWeeklyNorms: { PRINCIPAL: -1 } }).valid).toBe(false);
+  });
+});
 
 describe('WorkloadAdjustment UI Adapter (apps/web)', () => {
   it('registers WORKLOAD_ADJUSTMENT in PRODUCTION_BUSINESS_POLICY_UI_ADAPTERS', () => {

@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { AuditResult, Prisma, UserStatus } from '@prisma/client';
-import { UserManagementListResponse, UserManagementRecord } from '@baogiang/contracts';
+import { UserManagementListResponse, UserManagementRecord, type SchoolAccountRole } from '@baogiang/contracts';
+import { assignSchoolRole, readSchoolRole, SCHOOL_ROLE_RECORD, SCHOOL_ROLE_VERSION } from './school-account-role';
 import { AuditService } from '../audit/audit.service';
 import { RequestMeta } from '../auth/auth.types';
 import { PasswordService } from '../auth/password.service';
@@ -25,9 +26,10 @@ export function normalizeStaffCode(value: string): string {
   return value.trim().toUpperCase();
 }
 
-export function toUserManagementRecord(user: UserWithProfile): UserManagementRecord {
+export function toUserManagementRecord(user: UserWithProfile & { roleAppointments?: { templateSnapshot: Prisma.JsonValue }[] }): UserManagementRecord {
   return {
     id: user.id,
+    ...(user.roleAppointments?.length === 1 ? { schoolRole: readSchoolRole(user.roleAppointments[0].templateSnapshot) } : {}),
     username: user.username,
     status: user.status,
     mustChangePassword: user.mustChangePassword,
@@ -59,7 +61,8 @@ export class UsersService {
     private readonly accessBaseline: AccessBaselineService,
   ) {}
 
-  async create(dto: CreateUserDto, actorUserId: string, meta: RequestMeta): Promise<UserManagementRecord> {
+  async create(dto: CreateUserDto, actorUserId: string, meta: RequestMeta, authorization?: CapabilityAuthorizationService): Promise<UserManagementRecord> {
+    if (dto.schoolRole && (!dto.profile?.displayName || !authorization)) throw new BadRequestException('Cần hồ sơ và vai trò hợp lệ.');
     if ((dto as { profile?: unknown }).profile === null) throw new BadRequestException('Hồ sơ nhân sự không hợp lệ.');
     const username = normalizeUsername(dto.username);
     if (!username) throw new BadRequestException('Tên đăng nhập không được để trống.');
@@ -85,6 +88,11 @@ export class UsersService {
           include: { profile: true },
         });
         await this.writeAudit('USER_CREATED', user.id, actorUserId, meta, undefined, tx);
+        if (dto.schoolRole && authorization) {
+          await assignSchoolRole(tx, user.id, actorUserId, dto.schoolRole, dto.profile?.isTeachingStaff ?? dto.schoolRole === 'TEACHER', authorization);
+          await this.writeAudit('SCHOOL_ROLE_ASSIGNED', user.id, actorUserId, meta, { role: dto.schoolRole }, tx);
+          return this.getWithSchoolRole(tx, user.id);
+        }
         return toUserManagementRecord(user);
       });
     } catch (error) {
@@ -98,7 +106,7 @@ export class UsersService {
         skip: (query.page - 1) * query.pageSize,
         take: query.pageSize,
         orderBy: [{ username: 'asc' }, { id: 'asc' }],
-        include: { profile: true },
+        include: { profile: true, roleAppointments: { where: { templateKey: SCHOOL_ROLE_RECORD, templateVersion: SCHOOL_ROLE_VERSION, validUntil: null, cancelledAt: null }, select: { templateSnapshot: true }, take: 2 } },
       }),
       this.prisma.user.count(),
     ]);
@@ -106,9 +114,25 @@ export class UsersService {
   }
 
   async get(id: string): Promise<UserManagementRecord> {
-    const user = await this.prisma.user.findUnique({ where: { id }, include: { profile: true } });
+    return this.getWithSchoolRole(this.prisma, id);
+  }
+
+  private async getWithSchoolRole(tx: Prisma.TransactionClient, id: string): Promise<UserManagementRecord> {
+    const user = await tx.user.findUnique({ where: { id }, include: {
+      profile: true, roleAppointments: { where: { templateKey: SCHOOL_ROLE_RECORD, templateVersion: SCHOOL_ROLE_VERSION,
+        validUntil: null, cancelledAt: null }, select: { templateSnapshot: true }, take: 2 },
+    } });
     if (!user) throw new NotFoundException('Không tìm thấy người dùng.');
     return toUserManagementRecord(user);
+  }
+
+  async setSchoolRole(id: string, role: SchoolAccountRole, teaches: boolean, actorUserId: string,
+    meta: RequestMeta, authorization: CapabilityAuthorizationService): Promise<UserManagementRecord> {
+    return this.prisma.$transaction(async tx => {
+      await assignSchoolRole(tx, id, actorUserId, role, teaches, authorization);
+      await this.writeAudit('SCHOOL_ROLE_ASSIGNED', id, actorUserId, meta, { role, teaches }, tx);
+      return this.getWithSchoolRole(tx, id);
+    });
   }
 
   async update(id: string, dto: UpdateUserDto, actorUserId: string, meta: RequestMeta): Promise<UserManagementRecord> {
@@ -123,8 +147,19 @@ export class UsersService {
     if (username === '') throw new BadRequestException('Tên đăng nhập không được để trống.');
     try {
       return await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM users WHERE id = ${id}::uuid FOR UPDATE`;
         const existing = await tx.user.findUnique({ where: { id }, include: { profile: true } });
         if (!existing) throw new NotFoundException('Không tìm thấy người dùng.');
+        const changesTeaching = dto.profile?.isTeachingStaff !== undefined &&
+          dto.profile.isTeachingStaff !== (existing.profile?.isTeachingStaff ?? false);
+        const changesTitle = dto.profile?.positionTitle !== undefined &&
+          dto.profile.positionTitle !== (existing.profile?.positionTitle ?? null);
+        if ((changesTeaching || changesTitle) && await tx.roleAppointment.count({ where: {
+          userId: id, templateVersion: SCHOOL_ROLE_VERSION, validUntil: null, cancelledAt: null,
+          OR: [{ templateKey: SCHOOL_ROLE_RECORD }, { templateKey: { startsWith: 'SCHOOL_SUBJECT_LEADER:' } }],
+        } })) {
+          throw new ConflictException('Thay đổi chức danh hoặc trạng thái giảng dạy tại chức năng Gán vai trò.');
+        }
         const profileData = dto.profile ? this.profileUpdateData(dto.profile) : undefined;
         const profileCreated = !!dto.profile && !existing.profile;
         if (profileCreated && !dto.profile?.displayName) {
@@ -154,7 +189,7 @@ export class UsersService {
         if (user.status === UserStatus.ACTIVE && !wasTeachingStaff && willBeTeachingStaff) {
           await this.accessBaseline.ensureProfessionalBaseline(id, actorUserId, meta, tx, 'PROFILE_UPDATE');
         }
-        return toUserManagementRecord(user);
+        return this.getWithSchoolRole(tx, user.id);
       });
     } catch (error) {
       this.rethrowKnownConflict(error);

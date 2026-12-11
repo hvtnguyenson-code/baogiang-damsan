@@ -26,7 +26,7 @@ import { TeachingStatisticsPage } from './pages/TeachingStatisticsPage';
 import { PendingReportingStatementsPage } from './pages/PendingReportingStatementsPage';
 import { ReportingStatementDetailPage } from './pages/ReportingStatementDetailPage';
 import { ReportingStatementsPage } from './pages/ReportingStatementsPage';
-import { BusinessConfigurationPage } from './pages/BusinessConfigurationPage';
+import { ProfessionalConfigurationPage } from './pages/BusinessConfigurationPage';
 import { PpctImportPage } from './pages/PpctImportPage';
 import { PpctSpecializedStudyPage } from './pages/PpctSpecializedStudyPage';
 import { SpecialProgrammeWorkspacePage } from './pages/SpecialProgrammeWorkspacePage';
@@ -103,7 +103,7 @@ export default function App({ businessPolicyAdapters }: { businessPolicyAdapters
             <Route path="/quan-tri/thoi-khoa-bieu" element={<TimetableAdminPage />} />
           </Route>
           <Route element={<CapabilityRoute allow={(c) => hasSchoolCapability(c, 'BUSINESS_CONFIGURATION_MANAGE')} />}>
-            <Route path="/quan-tri/chinh-sach-nghiep-vu" element={<BusinessConfigurationPage adapters={businessPolicyAdapters} />} />
+            <Route path="/quan-tri/chinh-sach-nghiep-vu" element={<ProfessionalConfigurationPage adapters={businessPolicyAdapters} />} />
           </Route>
           <Route element={<CapabilityRoute allow={canManagePpct} />}>
             <Route path="/quan-tri/ppct/nhap" element={<PpctImportPage />} />

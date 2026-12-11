@@ -222,10 +222,10 @@ describe('P1-022 Business Configuration administration workspace', () => {
   });
 
   // 1. Navigation link visible with exact capability
-  it('shows navigation link "Chính sách nghiệp vụ" when user has BUSINESS_CONFIGURATION_MANAGE / SCHOOL_WIDE', async () => {
+  it('shows navigation link "Thiết lập chuyên môn" when user has BUSINESS_CONFIGURATION_MANAGE / SCHOOL_WIDE', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(authWith('BUSINESS_CONFIGURATION_MANAGE'))));
     renderApp('/');
-    expect((await screen.findAllByRole('link', { name: 'Chính sách nghiệp vụ' })).length).toBeGreaterThanOrEqual(1);
+    expect((await screen.findAllByRole('link', { name: 'Thiết lập chuyên môn' })).length).toBeGreaterThanOrEqual(1);
   });
 
   // 2. Navigation link hidden without capability
@@ -267,6 +267,39 @@ describe('P1-022 Business Configuration administration workspace', () => {
     expect(
       screen.getByText('Chưa có nhóm chính sách nghiệp vụ nào được phê duyệt và kích hoạt.'),
     ).toBeInTheDocument();
+  });
+
+  it('uses one normal workload configuration form and reloads a conflicting version', async () => {
+    let current = makeMockVersion({ id: 'workload-v1', validatorVersion: 'v2', payload: { baseWeeklyNorm: 18, rules: [], roleWeeklyNorms: {} } });
+    const writes: CapturedCommandBody[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/business-configuration/families')) return jsonResponse([{ key: 'WORKLOAD_ADJUSTMENT', resourceKind: 'ACADEMIC_YEAR', currentValidatorVersion: 'v2', publicationEnabled: true, downstreamAuthority: 'OFFICIAL_WORKLOAD' }]);
+      if (url.includes('/business-configuration/academic-year-options')) return jsonResponse({ items: [{ id: EXACT_TEST_ACADEMIC_YEAR_ID, code: '2026', name: 'Năm học kiểm thử' }], total: 1, page: 1, pageSize: 100 });
+      if (url.includes('/business-configuration/workload-configuration')) {
+        if (init?.method === 'POST') {
+          writes.push(JSON.parse(String(init.body)));
+          current = makeMockVersion({ id: 'workload-v2', validatorVersion: 'v2', payload: { baseWeeklyNorm: 19, rules: [], roleWeeklyNorms: {} } });
+          return jsonResponse({ message: 'POLICY_CONFLICT' }, 409);
+        }
+        return jsonResponse({ businessDate: '2026-12-11', version: current });
+      }
+      return jsonResponse({ items: [], page: 1, pageSize: 20, total: 0 });
+    }));
+    renderWithQuery(<BusinessConfigurationPage setupCapabilities={[]} />);
+    await screen.findByRole('heading', { name: 'Cấu hình định mức và kiêm nhiệm' });
+    expect(screen.getByText('Lịch sử cấu hình và các thiết lập khác').closest('details')).not.toHaveAttribute('open');
+    expect(screen.queryByRole('button', { name: 'Tạo bản nháp' })).not.toBeInTheDocument();
+    fireEvent.change(await screen.findByLabelText('Năm học áp dụng'), { target: { value: EXACT_TEST_ACADEMIC_YEAR_ID } });
+    const date = await screen.findByLabelText('Ngày áp dụng cấu hình');
+    fireEvent.change(date, { target: { value: '2026-12-12' } });
+    expect(screen.getByLabelText('Định mức cơ bản (tiết/tuần)')).toHaveValue(18);
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu cấu hình định mức' }));
+    const reload = await screen.findByRole('button', { name: 'Tải lại cấu hình' });
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.expectedVersionId).toBe('workload-v1');
+    fireEvent.click(reload);
+    await waitFor(() => expect(screen.getByLabelText('Định mức cơ bản (tiết/tuần)')).toHaveValue(19));
   });
 
   // 6. Empty registry provides no create button or form

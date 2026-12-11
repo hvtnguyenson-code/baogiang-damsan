@@ -4,6 +4,7 @@
  * The real Nest server and Vite proxy are bound to the standard test loopback ports.
  */
 import { mkdirSync } from 'node:fs';
+import { SCHOOL_ROLE_RECORD } from '../../src/users/school-account-role';
 import { resolve } from 'node:path';
 import type { INestApplication } from '@nestjs/common';
 import type { PrismaClient, User } from '@prisma/client';
@@ -95,6 +96,12 @@ export async function runB1LocalBrowserAcceptance(fixture: Fixture) {
   const group = await db.subjectGroup.create({ data: { code: 'B1-UAT-TO', name: 'Tổ kiểm thử' } });
   const subject = await db.subject.create({ data: { code: 'B1-UAT-MON', name: 'Môn kiểm thử' } });
   const year = await db.academicYear.create({ data: { code: 'B1-UAT', name: 'Năm học kiểm thử' } });
+  const appointmentGroup = await db.subjectGroup.create({ data: { code: 'B1-UAT-NEW-TO', name: 'Tổ thực hành kiểm thử' } });
+  await db.academicCalendarVersion.create({ data: {
+    academicYearId: year.id, versionNumber: 1, startDate: new Date('2026-08-01Z'), endDate: new Date('2027-05-31Z'),
+    officialWeekCount: 35, reserveWeekCount: 1, teachingWeekdays: ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY'],
+    isActive: true, activatedAt: new Date('2026-08-01Z'),
+  } });
   const gddpMaster = await db.programmeMaster.create({ data: {
     academicYearId: year.id, kind: 'GDDP', gradeLevel: 10, createdByUserId: admin.id,
   } });
@@ -129,6 +136,7 @@ export async function runB1LocalBrowserAcceptance(fixture: Fixture) {
   await app.listen(3100, '127.0.0.1');
   const browser = await chromium.launch({ headless: true });
   try {
+    let createdTeacher: Person | undefined;
     const adminSession = await login(browser, admin);
     try {
       const page = adminSession.page;
@@ -138,27 +146,45 @@ export async function runB1LocalBrowserAcceptance(fixture: Fixture) {
         [pht, 'VICE_PRINCIPAL_ACADEMIC', 'pht'], [principal, 'PRINCIPAL', 'principal'],
       ] as const) {
         await page.getByRole('button', { name: 'Chọn ' + user.username, exact: true }).click();
-        await page.getByRole('button', { name: 'Chức trách lãnh đạo', exact: true }).click();
-        await page.getByLabel('Chức trách', { exact: true }).selectOption(role);
-        await page.getByRole('button', { name: 'Kiểm tra chức trách', exact: true }).click();
-        await browserExpect(page.getByRole('checkbox', { name: /Tôi xác nhận/ })).toBeEnabled();
+        await page.getByRole('button', { name: 'Gán vai trò', exact: true }).click();
+        await page.getByLabel('Vai trò', { exact: true }).selectOption(role);
         await capture(page, folder, label + '-appointment');
-        await page.getByRole('checkbox', { name: /Tôi xác nhận/ }).check();
-        const result = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/role-appointments/commands'
+        const result = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/users/' + user.id + '/school-role'
           && r.request().method() === 'POST');
-        await page.getByRole('button', { name: /Xác nhận ghi nhận bổ nhiệm/i }).click();
+        await page.getByRole('button', { name: 'Lưu vai trò', exact: true }).click();
         browserExpect((await result).status()).toBe(200);
-        await browserExpect(page.getByText(/Ghi nhận bổ nhiệm .* thành công\./)).toBeVisible();
+        await browserExpect(page.getByText('Đã lưu vai trò và cập nhật quyền.')).toBeVisible();
       }
       browserExpect(await db.roleAppointment.count({ where: {
-        templateKey: { in: ['PRINCIPAL', 'VICE_PRINCIPAL_ACADEMIC'] },
+        templateKey: SCHOOL_ROLE_RECORD, userId: { in: [pht.id, principal.id] },
         validUntil: null, cancelledAt: null,
       } })).toBe(2);
       browserExpect(await db.capabilityGrant.count({ where: {
         userId: pht.id, capabilityKey: 'ADDITIONAL_DUTY_CATALOG_MANAGE', revokedAt: null,
       } })).toBe(1);
       console.info('B1_LIVE_BROWSER_ADMIN_APPOINTMENTS_PASS');
+      await page.getByRole('button', { name: 'Tạo người dùng', exact: true }).first().click();
+      const form = page.locator('form.long-form');
+      await form.getByLabel('Họ và tên', { exact: true }).fill('Giáo viên tạo trực tiếp');
+      await form.getByLabel('Tên đăng nhập', { exact: true }).fill('browser-created-teacher');
+      await form.getByLabel('Vai trò', { exact: true }).selectOption({ label: 'Giáo viên' });
+      await form.getByLabel('Mật khẩu khởi tạo', { exact: true }).fill(testPassword);
+      const createResponse = page.waitForResponse(r => new URL(r.url()).pathname === '/api/users' && r.request().method() === 'POST');
+      await form.getByRole('button', { name: 'Tạo người dùng', exact: true }).click();
+      const response = await createResponse;
+      browserExpect(response.status()).toBe(201);
+      const created = await response.json();
+      browserExpect(created).toMatchObject({ status: 'ACTIVE', schoolRole: 'TEACHER', mustChangePassword: true });
+      createdTeacher = { id: created.id, username: created.username };
+      console.info('LIVE_BROWSER_DIRECT_ACCOUNT_CREATION_PASS');
     } finally { await adminSession.context.close(); }
+
+    if (!createdTeacher) throw new Error('BROWSER_ACCOUNT_CREATION_MISSING');
+    const newTeacherSession = await login(browser, createdTeacher, true);
+    await newTeacherSession.context.close();
+    await db.subjectGroupMembership.create({ data: { userId: createdTeacher.id, subjectGroupId: appointmentGroup.id,
+      validFrom: new Date(Date.now() - 60_000) } });
+    console.info('LIVE_BROWSER_DIRECT_ACCOUNT_FIRST_LOGIN_PASS');
 
     const personas: Array<{ label: string; user: Person; first?: boolean; routes: string[] }> = [
       { label: 'teacher', user: teacher, routes: ['/lich-day', '/bao-cao-ke-khai'] },
@@ -166,7 +192,7 @@ export async function runB1LocalBrowserAcceptance(fixture: Fixture) {
         '/quan-tri/kiem-nhiem/phan-cong', '/bao-cao-ke-khai/duoc-xem'] },
       { label: 'pht', user: pht, first: true, routes: ['/lich-day', '/quan-tri/thoi-khoa-bieu',
         '/quan-tri/ppct/nhap', '/quan-tri/san-sang-du-lieu', '/quan-tri/dieu-hanh-chuyen-mon',
-        '/phe-duyet-bao-cao', '/quan-tri/chuong-trinh-dac-thu', '/quan-tri/kiem-nhiem/danh-muc'] },
+        '/phe-duyet-bao-cao', '/quan-tri/chuong-trinh-dac-thu', '/quan-tri/kiem-nhiem/danh-muc', '/quan-tri/chinh-sach-nghiep-vu'] },
       { label: 'principal', user: principal, routes: ['/phe-duyet-bao-cao', '/quan-tri/nhat-ky'] },
       { label: 'gddp', user: gddp, routes: ['/quan-tri/chuong-trinh-dac-thu'] },
       { label: 'hdtn', user: hdtn, routes: ['/quan-tri/chuong-trinh-dac-thu'] },
@@ -191,9 +217,42 @@ export async function runB1LocalBrowserAcceptance(fixture: Fixture) {
           await page.goBack();
           await browserExpect(page).toHaveURL(testOrigin + '/');
         }
+        if (persona.label === 'pht') {
+          await page.goto(testOrigin + '/quan-tri/chinh-sach-nghiep-vu');
+          const config = page.locator('section[aria-labelledby="school-workload-config-heading"]');
+          await config.getByLabel('Năm học áp dụng', { exact: true }).selectOption(year.id);
+          await config.getByLabel('Ngày áp dụng cấu hình', { exact: true }).fill('2026-09-01');
+          await config.getByLabel('Định mức cơ bản (tiết/tuần)', { exact: true }).fill('18');
+          const saved = page.waitForResponse(r => new URL(r.url()).pathname === '/api/business-configuration/workload-configuration' && r.request().method() === 'POST');
+          await config.getByRole('button', { name: 'Lưu cấu hình định mức', exact: true }).click();
+          const saveResponse = await saved;
+          browserExpect(saveResponse.status()).toBe(200);
+          const receipt = await saveResponse.json();
+          const version = await db.businessPolicyVersion.findUniqueOrThrow({ where: { id: receipt.versionId } });
+          browserExpect(version).toMatchObject({ status: 'PUBLISHED', payload: { baseWeeklyNorm: 18, rules: [] } });
+          await capture(page, folder, 'pht-workload-saved');
+          console.info('LIVE_BROWSER_PHT_WORKLOAD_SAVE_PASS');
+          await page.goto(testOrigin + '/quan-tri/phan-cong-to');
+          const panel = page.locator('section[aria-labelledby="subject-leader-heading"]');
+          await panel.getByLabel('Tổ cần giao chức trách', { exact: true }).selectOption(appointmentGroup.id);
+          await panel.getByLabel('Chọn tổ trưởng', { exact: true }).selectOption(createdTeacher.id);
+          await panel.getByRole('checkbox', { name: subject.name, exact: true }).check();
+          await panel.getByLabel(/Xác nhận bổ nhiệm theo quyết định/).check();
+          const appoint = page.waitForResponse(r => new URL(r.url()).pathname === '/api/role-appointments/subject-leader-commands' && r.request().method() === 'POST');
+          await panel.getByRole('button', { name: 'Xác nhận bổ nhiệm tổ trưởng', exact: true }).click();
+          browserExpect((await appoint).status()).toBe(200);
+          await browserExpect(panel.getByText('Tổ trưởng hiện tại:')).toBeVisible({ timeout: 15_000 });
+          await capture(page, folder, 'pht-subject-leader');
+          await panel.getByLabel(/Xác nhận miễn nhiệm theo quyết định/).check();
+          const dismiss = page.waitForResponse(r => new URL(r.url()).pathname === '/api/role-appointments/subject-leader-commands' && r.request().method() === 'POST');
+          await panel.getByRole('button', { name: 'Xác nhận miễn nhiệm tổ trưởng', exact: true }).click();
+          browserExpect((await dismiss).status()).toBe(200);
+          browserExpect(await db.capabilityGrant.count({ where: { userId: createdTeacher.id, capabilityKey: 'SUBJECT_GROUP_LEAD', scopeResourceId: appointmentGroup.id, revokedAt: null } })).toBe(0);
+          console.info('LIVE_BROWSER_PHT_APPOINT_DISMISS_TTCM_PASS');
+        }
         console.info('B1_LIVE_BROWSER_PERSONA_PASS ' + persona.label + ' ' + persona.routes.length + ' routes');
       } finally { await session.context.close(); }
     }
-    console.info('B1_LIVE_BROWSER_7_PERSONAS_PASS (synthetic users; actual HTTP and database; navigation and B1 appointment only)');
+    console.info('B1_LIVE_BROWSER_7_PERSONAS_PASS (synthetic users; actual HTTP and database; navigation and school-role assignment)');
   } finally { await browser.close(); }
 }

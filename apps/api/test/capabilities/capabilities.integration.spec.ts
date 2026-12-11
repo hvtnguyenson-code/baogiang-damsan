@@ -63,7 +63,7 @@ integration('Capability management API (isolated PostgreSQL integration)', () =>
     expect((await manager.agent.get(`/api/users/${userId}/capability-grants?revoked=zero`)).status).toBe(400);
   });
 
-  it('creates all scope shapes, validates resources and maps only public fields', async () => {
+  it('creates independent grants, reserves TTCM assignment, validates resources and maps only public fields', async () => {
     const manager = await h.actor({ grants: [{ capabilityKey: 'CAPABILITY_GRANT' }] });
     const userId = await target();
     const group = await h.prisma.subjectGroup.create({ data: { code: 'CAP_GROUP', name: 'Group' } });
@@ -82,6 +82,11 @@ integration('Capability management API (isolated PostgreSQL integration)', () =>
     await h.prisma.capabilityDefinition.update({ where: { key: 'GDDP_COORDINATOR' }, data: { isActive: true } });
     for (const payload of payloads) {
       const response = await manager.agent.post(`/api/users/${userId}/capability-grants`).set('Origin', testOrigin).send(payload);
+      if (payload.capabilityKey === 'SUBJECT_GROUP_LEAD') {
+        expect(response.status).toBe(403);
+        expect(await h.prisma.capabilityGrant.count({ where: { userId, capabilityKey: 'SUBJECT_GROUP_LEAD' } })).toBe(0);
+        continue;
+      }
       expect(response.status).toBe(201);
       expect(response.body).not.toHaveProperty('createdAt');
       expect(response.body).not.toHaveProperty('updatedAt');

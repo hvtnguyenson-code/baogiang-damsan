@@ -1,4 +1,17 @@
-import { WORKLOAD_ADJUSTMENT_VALIDATOR_V1 } from '../../src/business-configuration/business-policy-registry';
+import { WORKLOAD_ADJUSTMENT_VALIDATOR_V1, WORKLOAD_ADJUSTMENT_VALIDATOR_V2 } from '../../src/business-configuration/business-policy-registry';
+
+describe('Workload configuration for school roles', () => {
+  it('preserves v1 and validates only supported role norms', () => {
+    const base = { baseWeeklyNorm: 18, rules: [] };
+    const configured = { ...base, roleWeeklyNorms: { PRINCIPAL: 2, VICE_PRINCIPAL_ACADEMIC: 4.5, STAFF: 0 } };
+    expect(WORKLOAD_ADJUSTMENT_VALIDATOR_V2.validate(configured)).toEqual(configured);
+    expect(WORKLOAD_ADJUSTMENT_VALIDATOR_V2.validate(base)).toEqual(base);
+    expect(() => WORKLOAD_ADJUSTMENT_VALIDATOR_V1.validate(configured)).toThrow();
+    for (const roleWeeklyNorms of [{ PRINCIPAL: -1 }, { PRINCIPAL: 1.12345 }, { UNKNOWN: 1 }, { TEACHER: 17 }, { STAFF: '4' }]) {
+      expect(() => WORKLOAD_ADJUSTMENT_VALIDATOR_V2.validate({ ...base, roleWeeklyNorms })).toThrow();
+    }
+  });
+});
 
 describe('WORKLOAD_ADJUSTMENT_VALIDATOR_V1 (Section 37)', () => {
   const validDutyId = '11111111-1111-4111-8111-111111111111';

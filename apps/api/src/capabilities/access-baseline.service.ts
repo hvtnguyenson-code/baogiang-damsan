@@ -291,7 +291,8 @@ export class AccessBaselineService {
 
     // The generic apply endpoint fails closed on sensitive templates after B1 cutover.
     // Reflect that same rule in the preview without enabling the new writer.
-    if (grantSpecs.some((spec) => isGenericGrantSourceBlocked(spec.capabilityKey, spec.scopeType))) {
+    if (['PRINCIPAL', 'VICE_PRINCIPAL_ACADEMIC', 'SUBJECT_LEADER'].includes(dto.templateKey) ||
+        grantSpecs.some((spec) => isGenericGrantSourceBlocked(spec.capabilityKey, spec.scopeType))) {
       isEligible = false;
       ineligibilityReason = 'Mẫu này không còn được áp dụng trực tiếp. Hãy sử dụng khu vực chức trách lãnh đạo hoặc đề nghị quản trị kiểm tra nguồn quyền.';
     }
@@ -480,6 +481,9 @@ export class AccessBaselineService {
         programmeMasterId: resolved.programmeMasterId,
       });
 
+      if (['PRINCIPAL', 'VICE_PRINCIPAL_ACADEMIC', 'SUBJECT_LEADER'].includes(dto.templateKey)) {
+        throw new ForbiddenException('Giao chức trách tại chức năng Gán vai trò hoặc bổ nhiệm tổ trưởng của PHT.');
+      }
       assertGenericTemplateSourceSafe(grantSpecs);
       // We already hold the user row lock. Reject an entire template when
       // even one coordinate is B1-managed (including non-sensitive keys).

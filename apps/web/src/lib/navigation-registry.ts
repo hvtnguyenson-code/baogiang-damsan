@@ -220,7 +220,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
   },
   {
     to: '/quan-tri/chinh-sach-nghiep-vu',
-    label: 'Chính sách nghiệp vụ',
+    label: 'Thiết lập chuyên môn',
     familyId: 'administration',
     actionHint: 'Thiết lập tham số và chính sách vận hành của nhà trường',
     isVisible: (c) => hasSchoolCapability(c, 'BUSINESS_CONFIGURATION_MANAGE'),

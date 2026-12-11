@@ -26,6 +26,15 @@ Không cho nhập tên 'người quyết định' dưới dạng chữ tự do �
 - Dữ liệu quyền legacy không rõ nguồn không được tự động suy diễn và thu hồi.
 - Với can thiệp khẩn cấp Hiệu trưởng **D4**, quy tắc lý do, thời hạn và thông báo PHT vẫn áp dụng riêng; không nhầm với bổ nhiệm thông thường.
 
+## Bổ sung quyết định PO ngày 11/12/2026 — vận hành nội bộ, không thiết kế cấp doanh nghiệp
+
+- Tiêu chí nghiệm thu chính: giáo viên và cán bộ nhà trường sử dụng được ngay trong nghiệp vụ thực tế; thao tác quen thuộc, ít bước như Quản lí nội trú. Không dùng số lượng lớp kỹ thuật, gate hoặc tài liệu làm thước đo hoàn thành.
+- Admin nhập họ tên, tên đăng nhập, mật khẩu ban đầu và chọn vai trò; email, điện thoại, mã nhân sự không bắt buộc. Quyền có hiệu lực ngay sau khi lưu; giữ đổi mật khẩu lần đầu. Một HT, một PHT phụ trách chuyên môn; chỉ PHT đó bổ nhiệm/miễn nhiệm TTCM, mỗi tổ một tổ trưởng.
+- Một luồng giao chức trách thông thường, sử dụng kho quyền và kiểm tra thẩm quyền hiện hữu. Không bổ sung cơ chế phân quyền song song, bootstrap, xác nhận nhiều cấp, lịch bổ nhiệm hoặc bảng dữ liệu mới nếu không có nhu cầu nghiệp vụ cụ thể. Quyền legacy có sẵn không tự ý xóa; phát hiện xung đột thì xử lý dữ liệu theo đúng thẩm quyền, không tạo thêm quyền trùng. Giữ các đường tương thích cũ đã được bảo vệ, không mở rộng thành luồng vận hành mới.
+- PHT có một nơi lưu cấu hình định mức, kiêm nhiệm, kết nối danh mục tổ/môn/phân công. Giá trị định mức do trường thiết lập, không mặc định cứng trong nghiệp vụ; ngày hiệu lực của cấu hình cần giữ để bảo toàn thống kê lịch sử. Luồng lưu định mức thông thường không đi qua bản nháp/công bố riêng. Tra cứu lịch sử, sửa sai lịch sử và xử lý bản nháp còn lại là chức năng ngoại lệ, thu gọn khỏi màn hình chính.
+- Giữ lõi tính toán, dữ liệu, audit và an toàn phân quyền; không mở rộng sang các hệ thống khác. ChatGPT trực tiếp sửa và kiểm thử; Codex review độc lập read-only xhigh. Không coi kết quả test hoặc review tĩnh là nghiệm thu production.
+- Khi thiết kế cũ mâu thuẫn với nguyên tắc thực dụng trên, ưu tiên quyết định PO mới này cho phạm vi tạo tài khoản, giao chức trách thông thường và thiết lập định mức. Không tự mở rộng sang các nghiệp vụ chuyên môn khác. P5-057/T56 vẫn IN_PROGRESS cho đến khi hoàn tất kiểm thử và nghiệm thu thực tế.
+
 ## 4. Tác động tiến độ
 
 **G-D2b** (chứng cứ nhân sự) và **G-D3c** (ngày hiệu lực văn bản) được đóng bằng quyết định PO này. Các gate còn lại về policy từng capability nhạy cảm, phân quyền đúng actor/target/scope, nguồn quyền B1, race/idempotency, hồi quy API và UAT vẫn phải kiểm thử. WS1 chưa được kết luận hoàn thành; không có quyền backend mới tự động được cấp chỉ vì thay đổi tài liệu.

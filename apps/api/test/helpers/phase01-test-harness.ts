@@ -113,7 +113,13 @@ export class Phase01Harness {
     await this.prisma.academicYear.deleteMany();
     await this.prisma.staffAdditionalDutyAssignment.deleteMany();
     await this.prisma.additionalDutyDefinition.deleteMany();
-    await this.prisma.capabilityGrant.deleteMany();
+    // Test-only cleanup of retained role/source history before deleting fixture users.
+    // The harness is admitted only for a disposable test database.
+    await this.prisma.$executeRawUnsafe(`
+      TRUNCATE TABLE "grant_supports", "grant_projection_slices", "grant_projection_revisions",
+        "grant_source_revisions", "grant_sources", "role_appointments", "access_coordinates",
+        "access_commands", "authority_seats", "authorization_states", "capability_grants";
+    `);
     await this.prisma.subjectGroupMembership.deleteMany();
     await this.prisma.staffSubject.deleteMany();
     await this.prisma.subjectGroup.deleteMany();

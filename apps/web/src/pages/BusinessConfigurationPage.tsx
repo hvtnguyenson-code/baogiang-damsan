@@ -7,6 +7,11 @@ import type {
 } from '@baogiang/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
+import { useAuth } from '../auth/auth-context';
+import { NAVIGATION_REGISTRY } from '../lib/navigation-registry';
+import { SchoolWorkloadConfiguration } from '../components/SchoolWorkloadConfiguration';
+import type { ScopedCapability } from '@baogiang/contracts';
 import { Button } from '../components/ui/button';
 import { ErrorFeedback, InlineAlert } from '../components/ui/feedback';
 import { FormField } from '../components/ui/form-field';
@@ -120,12 +125,23 @@ type Workflow =
 
 export interface BusinessConfigurationPageProps {
   adapters?: readonly BusinessPolicyUiAdapter[];
+  setupCapabilities?: ScopedCapability[];
+}
+
+export function ProfessionalConfigurationPage(props: BusinessConfigurationPageProps) {
+  const { auth } = useAuth();
+  return <BusinessConfigurationPage {...props} setupCapabilities={auth?.capabilities ?? []} />;
 }
 
 export function BusinessConfigurationPage({
-  adapters = PRODUCTION_BUSINESS_POLICY_UI_ADAPTERS,
+  adapters = PRODUCTION_BUSINESS_POLICY_UI_ADAPTERS, setupCapabilities,
 }: BusinessConfigurationPageProps) {
   const queryClient = useQueryClient();
+  const setupLinks = NAVIGATION_REGISTRY.filter(route => [
+    '/quan-tri/cau-truc-nam-hoc', '/quan-tri/thoi-khoa-bieu', '/quan-tri/to-chuyen-mon', '/quan-tri/mon-hoc',
+    '/quan-tri/phan-cong-to', '/quan-tri/phan-cong-mon', '/quan-tri/phan-cong-giang-day', '/quan-tri/phan-cong-chu-nhiem',
+    '/quan-tri/kiem-nhiem/danh-muc', '/quan-tri/kiem-nhiem/phan-cong',
+  ].includes(route.to) && route.isVisible(setupCapabilities ?? []));
 
   const [page, setPage] = useState(1);
   const pageSize = 20;
@@ -162,6 +178,7 @@ export function BusinessConfigurationPage({
 
   const invalidateData = async () => {
     await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['school-workload-configuration'] }),
       queryClient.invalidateQueries({ queryKey: ['business-policy-families'] }),
       queryClient.invalidateQueries({ queryKey: ['business-policy-streams'] }),
       queryClient.invalidateQueries({ queryKey: ['business-policy-stream-detail', selectedStreamId] }),
@@ -723,6 +740,7 @@ export function BusinessConfigurationPage({
   }
 
   const families = familiesQuery.data ?? [];
+  const simpleWorkload = Boolean(setupCapabilities && families.some(f => f.key === 'WORKLOAD_ADJUSTMENT' && f.currentValidatorVersion === 'v2' && f.publicationEnabled));
   const streams = streamsQuery.data?.items ?? [];
   const streamsTotal = streamsQuery.data?.total ?? 0;
   const selectedStream = selectedStreamQuery.data ?? null;
@@ -730,8 +748,15 @@ export function BusinessConfigurationPage({
   return (
     <div className="management-page business-configuration-workspace">
       <PageHeader eyebrow="Quản trị cấu hình" title="Chính sách nghiệp vụ">
-        Quản lý và theo dõi các luồng chính sách nghiệp vụ đã được phê duyệt và công bố theo ngày nghiệp vụ.
+        Thiết lập chuyên môn: các cấu hình và danh mục áp dụng cho báo giảng, định mức và thống kê theo thời gian.
       </PageHeader>
+      {setupLinks.length > 0 && <section className="form-card form-card-body" aria-labelledby="professional-setup-heading">
+        <h2 id="professional-setup-heading">Thiết lập chuyên môn</h2>
+        <p>Định mức tiết dạy và quy tắc tính được lưu trong chính sách bên dưới. Chọn các mục để cập nhật dữ liệu dùng chung của nhà trường.</p>
+        <div className="form-grid">{setupLinks.map(route => <div key={route.to}><Link to={route.to}>{route.label}</Link><p className="muted-copy">{route.actionHint}</p></div>)}</div>
+      </section>}
+
+      {simpleWorkload && <SchoolWorkloadConfiguration />}
 
       {successMessage && (
         <InlineAlert title="Thành công" tone="success">
@@ -743,6 +768,8 @@ export function BusinessConfigurationPage({
         <InlineAlert title="Thông báo lỗi" tone="error">{formError}</InlineAlert>
       )}
 
+      <details className="form-card form-card-body" open={!simpleWorkload}>
+        <summary>Lịch sử cấu hình và các thiết lập khác</summary>
       {/* SECTION A: APPROVED POLICY FAMILIES */}
       <section className="family-section" aria-labelledby="families-heading" style={{ marginBottom: '32px' }}>
         <h2 id="families-heading" style={{ fontSize: '1.25rem', marginBottom: '16px' }}>
@@ -793,7 +820,9 @@ export function BusinessConfigurationPage({
                     )}
                   </td>
                   <td className="row-actions">
-                    {mutationMatch.isEligibleForMutation ? (
+                    {simpleWorkload && family.key === 'WORKLOAD_ADJUSTMENT' ? (
+                      <span className="muted-copy">Lưu trực tiếp ở phần cấu hình định mức.</span>
+                    ) : mutationMatch.isEligibleForMutation ? (
                       <Button
                         type="button"
                         variant="secondary"
@@ -1532,7 +1561,7 @@ export function BusinessConfigurationPage({
                                       </Button>
                                     )}
 
-                                    {(ver.allowedActions ?? []).includes('REPLACE') && (
+                                    {!(simpleWorkload && family.key === 'WORKLOAD_ADJUSTMENT') && (ver.allowedActions ?? []).includes('REPLACE') && (
                                       <Button
                                         type="button"
                                         variant="secondary"
@@ -1921,6 +1950,7 @@ export function BusinessConfigurationPage({
           </div>
         )}
       </section>
+      </details>
     </div>
   );
 }
