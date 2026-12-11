@@ -20,7 +20,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useAuth } from '../auth/auth-context';
 import { Button } from '../components/ui/button';
-import { SchoolRolePanel, SCHOOL_ROLE_LABELS, roleFromTitle } from '../components/SchoolRolePanel';
+import { SchoolRolePanel } from '../components/SchoolRolePanel';
 import { FormField } from '../components/ui/form-field';
 import {
   FormSection,
@@ -35,6 +35,8 @@ import {
   baselineReconciliationApi,
   catalogApi,
   responsibilityTemplatesApi,
+  roleFromTitle,
+  SCHOOL_ROLE_LABELS,
   usersApi,
   type UserInput,
 } from '../lib/management-api';

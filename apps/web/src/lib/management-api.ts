@@ -23,6 +23,18 @@ export function queryString(query: Record<string, QueryValue>): string {
 
 const json = (method: string, body?: unknown) => ({ method, ...(body === undefined ? {} : { body: JSON.stringify(body) }), notifyUnauthorized: true });
 
+export const SCHOOL_ROLE_LABELS: Record<SchoolAccountRole, string> = {
+  TECHNICAL_ACCOUNT_ADMIN: 'Quản trị tài khoản & kỹ thuật',
+  PRINCIPAL: 'Hiệu trưởng',
+  VICE_PRINCIPAL_ACADEMIC: 'Phó Hiệu trưởng phụ trách chuyên môn',
+  VICE_PRINCIPAL_OTHER: 'Phó Hiệu trưởng khác',
+  TEACHER: 'Giáo viên',
+  STAFF: 'Nhân viên',
+};
+export function roleFromTitle(title: string): SchoolAccountRole | undefined {
+  return (Object.keys(SCHOOL_ROLE_LABELS) as SchoolAccountRole[]).find(role => SCHOOL_ROLE_LABELS[role] === title);
+}
+
 export type UserInput = { username: string; password?: string; schoolRole?: SchoolAccountRole; profile?: { staffCode?: string | null; displayName?: string; email?: string | null; phone?: string | null; positionTitle?: string | null; isTeachingStaff?: boolean } };
 export const usersApi = {
   get: (id: string) => apiFetch<UserManagementRecord>('/users/' + id, { notifyUnauthorized: true }),

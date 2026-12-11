@@ -1,21 +1,9 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { SchoolAccountRole, UserManagementRecord } from '@baogiang/contracts';
-import { usersApi } from '../lib/management-api';
+import { SCHOOL_ROLE_LABELS, usersApi } from '../lib/management-api';
 import { Button } from './ui/button';
 import { MutationNotice, SelectField } from './ui/management';
-
-export const SCHOOL_ROLE_LABELS: Record<SchoolAccountRole, string> = {
-  TECHNICAL_ACCOUNT_ADMIN: 'Quản trị tài khoản & kỹ thuật',
-  PRINCIPAL: 'Hiệu trưởng',
-  VICE_PRINCIPAL_ACADEMIC: 'Phó Hiệu trưởng phụ trách chuyên môn',
-  VICE_PRINCIPAL_OTHER: 'Phó Hiệu trưởng khác',
-  TEACHER: 'Giáo viên',
-  STAFF: 'Nhân viên',
-};
-export function roleFromTitle(title: string): SchoolAccountRole | undefined {
-  return (Object.keys(SCHOOL_ROLE_LABELS) as SchoolAccountRole[]).find(role => SCHOOL_ROLE_LABELS[role] === title);
-}
 
 export function SchoolRolePanel({ user, actorId }: { user: UserManagementRecord; actorId: string }) {
   const client = useQueryClient();
