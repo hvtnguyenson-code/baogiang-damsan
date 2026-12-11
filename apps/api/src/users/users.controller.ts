@@ -8,6 +8,7 @@ import { CapabilityGuard } from '../authorization/capability.guard';
 import { CapabilityAuthorizationService } from '../authorization/capability-authorization.service';
 import { RequireCapability, RequireCapabilities } from '../authorization/require-capability.decorator';
 import { CreateUserDto } from './dto/create-user.dto';
+import { SetSchoolRoleDto } from './dto/set-school-role.dto';
 import { ListUsersDto } from './dto/list-users.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { ResetUserPasswordDto } from './dto/reset-user-password.dto';
@@ -44,7 +45,7 @@ export class UsersController {
   @Post()
   @UseGuards(SessionAuthGuard, CsrfOriginGuard, CapabilityGuard)
   create(@Body() dto: CreateUserDto, @Req() request: AuthenticatedRequest): Promise<UserManagementRecord> {
-    return this.users.create(dto, request.auth!.user.id, requestMeta(request));
+    return this.users.create(dto, request.auth!.user.id, requestMeta(request), this.authorization);
   }
 
   @Get(':id')
@@ -55,6 +56,17 @@ export class UsersController {
   @UseGuards(SessionAuthGuard, CsrfOriginGuard, CapabilityGuard)
   update(@Param('id', new ParseUUIDPipe()) id: string, @Body() dto: UpdateUserDto, @Req() request: AuthenticatedRequest): Promise<UserManagementRecord> {
     return this.users.update(id, dto, request.auth!.user.id, requestMeta(request));
+  }
+
+  @Post(':id/school-role')
+  @HttpCode(200)
+  @RequireCapabilities(
+    { capabilityKey: 'USER_MANAGE', scope: 'SCHOOL_WIDE' },
+    { capabilityKey: 'CAPABILITY_GRANT', scope: 'SCHOOL_WIDE' },
+  )
+  @UseGuards(SessionAuthGuard, CsrfOriginGuard, CapabilityGuard)
+  setSchoolRole(@Param('id', ParseUUIDPipe) id: string, @Body() dto: SetSchoolRoleDto, @Req() request: AuthenticatedRequest): Promise<UserManagementRecord> {
+    return this.users.setSchoolRole(id, dto.schoolRole, dto.isTeachingStaff, request.auth!.user.id, requestMeta(request), this.authorization);
   }
 
   @Post(':id/activate')

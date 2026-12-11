@@ -20,7 +20,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useAuth } from '../auth/auth-context';
 import { Button } from '../components/ui/button';
-import { LeadershipAppointmentsPanel } from '../components/LeadershipAppointmentsPanel';
+import { SchoolRolePanel } from '../components/SchoolRolePanel';
 import { FormField } from '../components/ui/form-field';
 import {
   FormSection,
@@ -35,6 +35,8 @@ import {
   baselineReconciliationApi,
   catalogApi,
   responsibilityTemplatesApi,
+  roleFromTitle,
+  SCHOOL_ROLE_LABELS,
   usersApi,
   type UserInput,
 } from '../lib/management-api';
@@ -44,6 +46,7 @@ import { ApiError } from '../lib/api-client';
 
 type UserDraft = {
   id?: string;
+  roleManaged?: boolean;
   username: string;
   password: string;
   staffCode: string;
@@ -195,7 +198,7 @@ export function UsersPage() {
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [draft, setDraft] = useState<UserDraft | null>(null);
-  const [activeTab, setActiveTab] = useState<'templates' | 'leadership' | 'profile' | 'safe-delete'>('templates');
+  const [activeTab, setActiveTab] = useState<'templates' | 'leadership' | 'profile' | 'safe-delete'>('profile');
   const [showReconciliation, setShowReconciliation] = useState(false);
 
   // Success & error feedback
@@ -581,7 +584,7 @@ export function UsersPage() {
       setSuccess(
         variables.id
           ? 'Đã cập nhật thông tin người dùng.'
-          : 'Đã tạo người dùng ở trạng thái Chờ kích hoạt; mật khẩu khởi tạo không được hiển thị lại.',
+          : data.status === 'ACTIVE' ? 'Đã tạo tài khoản và cấp vai trò. Có thể đăng nhập ngay và đổi mật khẩu lần đầu.' : 'Đã tạo người dùng ở trạng thái Chờ kích hoạt; mật khẩu khởi tạo không được hiển thị lại.',
       );
       await queryClient.invalidateQueries({ queryKey: ['users'] });
     },
@@ -861,7 +864,7 @@ export function UsersPage() {
     // Never carry a previous staff member's role/template/resource choices into another account.
     // Clicking the already-selected staff member should not discard an in-progress choice.
     if (selectedUserId !== user.id) {
-      setActiveTab('templates');
+      setActiveTab(canGrant && canManageUsers ? 'leadership' : 'profile');
       setSelectedTemplateKey('TEACHER');
       setSubjectGroupId('');
       setSubjectIds([]);
@@ -919,6 +922,7 @@ export function UsersPage() {
     setSelectedUserId(user.id);
     setDraft({
       id: user.id,
+      roleManaged: Boolean(user.schoolRole),
       username: user.username,
       password: '',
       staffCode: user.profile?.staffCode ?? '',
@@ -935,14 +939,13 @@ export function UsersPage() {
     if (!draft || !draft.username.trim() || (!draft.id && (!draft.password || !draft.positionTitle)) || !draft.displayName.trim()) return;
     const input: UserInput = {
       username: draft.username,
-      ...(!draft.id ? { password: draft.password } : {}),
+      ...(!draft.id ? { password: draft.password, ...(canGrant ? { schoolRole: roleFromTitle(draft.positionTitle) } : {}) } : {}),
       profile: {
         staffCode: draft.staffCode || null,
         displayName: draft.displayName,
         email: draft.email || null,
         phone: draft.phone || null,
-        positionTitle: draft.positionTitle || null,
-        isTeachingStaff: draft.isTeachingStaff,
+        ...(!draft.roleManaged ? { positionTitle: draft.positionTitle || null, isTeachingStaff: draft.isTeachingStaff } : {}),
       },
     };
     save.mutate({ id: draft.id, input });
@@ -1028,18 +1031,19 @@ export function UsersPage() {
             <h2 id="created-user-next-heading" className="text-base font-bold m-0 text-white">Bước tiếp theo cho {createdUser.username}</h2>
           </div>
           <div className="form-card-body space-y-3">
-            <p>Đã tạo hồ sơ. Chức danh chỉ là thông tin hồ sơ; chưa xác nhận được bổ nhiệm hay cấp quyền từ thao tác tạo này.</p>
+            {createdUser.status === 'ACTIVE' && createdUser.schoolRole ? <p>Đã cấp vai trò <strong>{SCHOOL_ROLE_LABELS[createdUser.schoolRole]}</strong>. Người dùng đăng nhập và đổi mật khẩu lần đầu; PHT thực hiện các phân công chuyên môn tiếp theo.</p> : <>
+            <p>Đã tạo hồ sơ. Tài khoản chưa được cấp vai trò trực tiếp; nhờ Admin có thẩm quyền hoàn tất.</p>
             <ol className="list-decimal pl-6 space-y-2">
               <li>Mở <strong>Hồ sơ &amp; Trạng thái</strong> để kích hoạt đăng nhập. Người dùng cần đổi mật khẩu ở lần đăng nhập đầu.</li>
               <li>{canGrant
                 ? 'Với tài khoản giảng dạy mới, xác nhận kích hoạt sẽ giao luôn bốn quyền giáo viên cá nhân. Không cần áp dụng lại mẫu Giáo viên.'
                 : 'Nhờ Admin có thẩm quyền kiểm tra quyền cơ sở giáo viên. Bạn chưa có quyền áp dụng mẫu phân quyền.'}</li>
               <li>{canGrant
-                ? 'Với HT/PHT: mở Chức trách lãnh đạo, chọn chức trách và kiểm tra điều kiện trước khi xác nhận. Nếu luồng chưa được kích hoạt hoặc thiếu thẩm quyền, chức trách chưa được ghi nhận; cần xử lý điều kiện theo quy trình riêng.'
+                ? 'Với HT/PHT: mở Gán vai trò, chọn vai trò và lưu.'
                 : 'Với HT/PHT: bàn giao Admin có thẩm quyền ghi nhận chức trách lãnh đạo theo quyết định nhân sự.'}
                 {' '}TTCM do PHT bổ nhiệm; Tổ phó và các chức danh hỗ trợ cần phân công đúng phạm vi. Không áp dụng mẫu khác để thay cho bổ nhiệm còn bị chặn.</li>
             </ol>
-            <p className="text-sm text-slate-700">Còn vướng: trang này chưa có luồng PHT xác nhận bổ nhiệm TTCM. Cần triển khai riêng luồng bổ nhiệm có kiểm tra thẩm quyền và nguồn quyền; không coi việc lưu chức danh là đã cấp quyền.</p>
+            </>}
             <Button type="button" variant="secondary" onClick={() => { handleSelectUser(createdUser); setActiveTab('profile'); }}>
               Mở hồ sơ tài khoản vừa tạo
             </Button>
@@ -1623,9 +1627,9 @@ export function UsersPage() {
                   />
                   {!draft.id && (
                     <div className="form-field">
-                      <label className="form-field__label" htmlFor="position-title">Vai trò / chức danh trong hồ sơ</label>
+                      <label className="form-field__label" htmlFor="position-title">{canGrant ? 'Vai trò' : 'Vai trò / chức danh trong hồ sơ'}</label>
                       <p className="form-field__hint" id="position-title-hint">
-                        Chỉ ghi chức danh trong hồ sơ, không tự cấp quyền. Chức trách thực tế cần được người có thẩm quyền xác nhận riêng.
+                        {canGrant ? 'Tài khoản nhận quyền theo vai trò ngay khi lưu. Tổ, môn và nhiệm vụ kiêm nhiệm do PHT phân công.' : 'Chỉ ghi chức danh trong hồ sơ; Admin có quyền gán vai trò sẽ hoàn tất.'}
                       </p>
                       <select id="position-title" name="position-title" className="form-field__input"
                         aria-describedby="position-title-hint" required value={draft.positionTitle}
@@ -1635,7 +1639,7 @@ export function UsersPage() {
                             isTeachingStaff: !['Nhân viên', 'Quản trị tài khoản & kỹ thuật'].includes(title) });
                         }}>
                         <option value="">Chọn chức danh</option>
-                        {PROFILE_TITLES.map((title) => <option key={title} value={title}>{title}</option>)}
+                        {(canGrant ? Object.values(SCHOOL_ROLE_LABELS) : PROFILE_TITLES).map((title) => <option key={title} value={title}>{title}</option>)}
                       </select>
                     </div>
                   )}
@@ -1667,7 +1671,8 @@ export function UsersPage() {
                   <FormField
                     label="Chức danh"
                     name="position-title"
-                    hint="Chức danh hồ sơ không thay đổi quyền được cấp."
+                    hint={draft.roleManaged ? 'Thay đổi tại chức năng Gán vai trò.' : 'Chức danh hồ sơ không thay đổi quyền được cấp.'}
+                    disabled={draft.roleManaged}
                     value={draft.positionTitle}
                     onChange={(e) => setDraft({ ...draft, positionTitle: e.target.value })}
                   />
@@ -1704,13 +1709,14 @@ export function UsersPage() {
                 <input
                   type="checkbox"
                   checked={draft.isTeachingStaff}
+                  disabled={draft.roleManaged || (!draft.id && canGrant && draft.positionTitle === 'Giáo viên')}
                   onChange={(e) => setDraft({ ...draft, isTeachingStaff: e.target.checked })}
                 />
                 Là nhân sự giảng dạy
               </label>
+              {draft.roleManaged && <p className="muted-copy">Thay đổi trạng thái giảng dạy tại chức năng Gán vai trò.</p>}
               {!draft.id && <p className="text-sm text-slate-700">
-                Sau khi tạo: mở Hồ sơ &amp; Trạng thái để kích hoạt. Nếu đủ thẩm quyền, có thể xác nhận kích hoạt cùng quyền giáo viên cá nhân.
-                Admin ghi nhận chức trách HT/PHT; PHT phụ trách bổ nhiệm TTCM. Không dùng chức danh hồ sơ để thay cho bổ nhiệm.
+                {canGrant ? 'Lưu là cấp vai trò và kích hoạt tài khoản. Người dùng đổi mật khẩu lần đầu. PHT phân công tổ, môn và kiêm nhiệm.' : 'Admin có quyền gán vai trò sẽ hoàn tất kích hoạt tài khoản.'}
               </p>}
               <div className="form-actions mt-4">
                 <Button type="submit" loading={save.isPending}>
@@ -1799,7 +1805,7 @@ export function UsersPage() {
                       className={'workspace-tab-btn' + (activeTab === 'leadership' ? ' workspace-tab-btn--active' : '')}
                       onClick={() => setActiveTab('leadership')}
                     >
-                      Chức trách lãnh đạo
+                      Gán vai trò
                     </button>
                   )}
                   {canManageUsers && (
@@ -1819,8 +1825,7 @@ export function UsersPage() {
                 </div>
 
                 {activeTab === 'leadership' && canManageUsers && canGrant && auth && (
-                  <LeadershipAppointmentsPanel key={auth.user.id + ':' + selectedUser.id}
-                    user={selectedUser} actorId={auth.user.id} />
+                  <SchoolRolePanel key={auth.user.id + ':' + selectedUser.id} user={selectedUser} actorId={auth.user.id} />
                 )}
 
                 {/* TAB 1: RESPONSIBILITY TEMPLATES */}
@@ -1875,7 +1880,7 @@ export function UsersPage() {
                                 clearApplyResult();
                               }}
                             >
-                              {templatesQuery.data.items.map((t) => (
+                              {templatesQuery.data.items.filter(t => !['PRINCIPAL', 'VICE_PRINCIPAL_ACADEMIC', 'SUBJECT_LEADER'].includes(t.key)).map((t) => (
                                 <option key={t.key} value={t.key}>
                                   {t.name}
                                 </option>

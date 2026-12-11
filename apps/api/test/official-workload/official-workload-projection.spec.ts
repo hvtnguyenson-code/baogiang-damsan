@@ -38,6 +38,7 @@ interface HarnessOptions {
   homeroomAssignments?: unknown[];
   dutyAssignments?: unknown[];
   dutyDefinitions?: unknown[];
+  roleHistory?: unknown[];
   policyResolver?: (family: string, resource: unknown, civilDate: string, tx: unknown) => Promise<unknown>;
   specialWorkloadResolver?: (input: unknown) => Promise<unknown>;
 }
@@ -119,6 +120,7 @@ describe('OfficialWorkloadProjectionService (ADR-057, Sections 39-42)', () => {
           return Promise.resolve(list);
         }),
       },
+      roleAppointment: { findMany: jest.fn().mockResolvedValue(opts.roleHistory ?? []) },
       academicCalendarVersion: {
         findMany: jest.fn().mockImplementation(() => Promise.resolve(opts.calendarVersions ?? [defaultCalendar])),
       },
@@ -197,6 +199,23 @@ describe('OfficialWorkloadProjectionService (ADR-057, Sections 39-42)', () => {
 
     return { service, mockPrisma, mockBusinessConfig, mockSpecialWorkload };
   }
+
+  it('uses configured role norms by effective date without changing earlier teacher periods', async () => {
+    const h = setupHarness({
+      roleHistory: [
+        { validFrom: new Date('2026-09-10T02:00:00Z'), validUntil: null, templateSnapshot: { role: 'VICE_PRINCIPAL_ACADEMIC' } },
+        { validFrom: new Date('2026-09-01T00:00:00Z'), validUntil: new Date('2026-09-10T02:00:00Z'), templateSnapshot: { role: 'TEACHER' } },
+      ],
+      policyResolver: async () => ({ outcome: 'RESOLVED', policyVersionId: 'norm-v2', validatorVersion: 'v2',
+        effectiveFrom: '2026-09-01', effectiveUntil: null,
+        payload: { baseWeeklyNorm: 18, roleWeeklyNorms: { VICE_PRINCIPAL_ACADEMIC: 6 }, rules: [] } }),
+    });
+    const result = await h.service.resolve({ academicYearId, targetUserId: targetTeacherId,
+      fromCivilDate: '2026-09-07', toCivilDate: '2026-09-12', asOfInstant });
+    expect(result.status).toBe('PASS');
+    expect(result.requiredCredit).toBe(12); // 3 days x 3 + 3 days x 1
+    expect(h.mockPrisma.roleAppointment.findMany).toHaveBeenCalledTimes(1);
+  });
 
   describe('Curricular Workload Ownership (Section 40)', () => {
     it('P5-054 bulk snapshot shares only calendar/policy reads; teacher credit/norm stay distinct and later calls read fresh authority', async () => {

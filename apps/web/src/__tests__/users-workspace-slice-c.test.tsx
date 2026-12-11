@@ -114,6 +114,33 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
     },
   ];
 
+  async function openRoleTest(conflict = false) {
+    const writes: Array<{ url: string; body: unknown }> = [];
+    const records = mockUsers.map(record => ({ ...record, schoolRole: undefined as string | undefined }));
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/auth/me')) return jsonResponse(auth({ key: 'USER_MANAGE', scope: 'SCHOOL_WIDE' }, { key: 'CAPABILITY_GRANT', scope: 'SCHOOL_WIDE' }));
+      if (url.includes('/api/capabilities/responsibility-templates')) return jsonResponse({ items: [
+        ...mockTemplates,
+        { ...mockTemplates[0], key: 'PRINCIPAL', name: 'Hiệu trưởng' },
+        { ...mockTemplates[0], key: 'VICE_PRINCIPAL_ACADEMIC', name: 'Phó Hiệu trưởng phụ trách chuyên môn' },
+      ] });
+      if (url.endsWith('/school-role') && init?.method === 'POST') {
+        writes.push({ url, body: JSON.parse(String(init.body)) });
+        if (conflict) return jsonResponse({ message: 'Đã có người giữ vai trò này.' }, 409);
+        records[0] = { ...records[0]!, schoolRole: 'VICE_PRINCIPAL_ACADEMIC' };
+        return jsonResponse(records[0]);
+      }
+      if (url.includes('/api/users')) return jsonResponse(page(records));
+      return jsonResponse({});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    renderApp('/quan-tri/nguoi-dung');
+    await user.click(await screen.findByRole('button', { name: 'Chọn gv_nguyenvanb' }));
+    return { user, writes, fetchMock };
+  }
+
   it('renders split workspace, truthful search label Tìm trong trang hiện tại, allows user selection and tab switching', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -163,53 +190,16 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
     expect(screen.getByText('binh@damsan.edu.vn')).toBeInTheDocument();
   });
 
-  it('WS3: switching staff resets template, subject scope and sensitive workspace context', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.endsWith('/auth/me')) {
-        return jsonResponse(auth(
-          { key: 'USER_MANAGE', scope: 'SCHOOL_WIDE' },
-          { key: 'CAPABILITY_GRANT', scope: 'SCHOOL_WIDE' },
-        ));
-      }
-      if (url.includes('/api/capabilities/responsibility-templates')) {
-        return jsonResponse({ items: mockTemplates });
-      }
-      if (url.includes('/api/subject-groups')) {
-        return jsonResponse(page([{ id: 'sg-math', code: 'TOAN', name: 'Tổ Toán', status: 'ACTIVE' }]));
-      }
-      if (url.includes('/api/subjects')) {
-        return jsonResponse(page([{ id: 's-math', code: 'TOAN', name: 'Môn Toán', status: 'ACTIVE' }]));
-      }
-      if (url.includes('/api/users')) return jsonResponse(page(mockUsers));
-      return jsonResponse({});
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    const user = userEvent.setup();
-
-    renderApp('/quan-tri/nguoi-dung');
-    await user.click(await screen.findByRole('button', { name: 'Chọn gv_nguyenvanb' }));
-    const templateSelect = await screen.findByLabelText(/Chọn Mẫu trách nhiệm/i);
-    await user.selectOptions(templateSelect, 'SUBJECT_LEADER');
-    const groupSelect = await screen.findByLabelText(/Tổ chuyên môn phụ trách/i);
-    await user.selectOptions(groupSelect, 'sg-math');
-    const math = await screen.findByRole('checkbox', { name: /Môn Toán/i });
-    await user.click(math);
-    expect(templateSelect).toHaveValue('SUBJECT_LEADER');
-    expect(groupSelect).toHaveValue('sg-math');
-    expect(math).toBeChecked();
-
+  it('WS3: switching staff resets the school-role draft', async () => {
+    const { user, writes } = await openRoleTest();
+    await user.selectOptions(await screen.findByLabelText('Vai trò', { exact: true }), 'PRINCIPAL');
+    expect(screen.getByLabelText('Vai trò', { exact: true })).toHaveValue('PRINCIPAL');
     await user.click(screen.getByRole('button', { name: 'Chọn gv_clean_slate' }));
-    expect(screen.getByLabelText(/Chọn Mẫu trách nhiệm/i)).toHaveValue('TEACHER');
-    expect(screen.queryByLabelText(/Tổ chuyên môn phụ trách/i)).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Áp dụng Mẫu trách nhiệm/i })).not.toBeInTheDocument();
-    expect(screen.getByText(/Áp dụng mẫu hiện chỉ bổ sung quyền còn thiếu/i)).toBeInTheDocument();
-
+    expect(await screen.findByLabelText('Vai trò', { exact: true })).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Lưu vai trò' })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: 'Chọn gv_nguyenvanb' }));
-    expect(screen.getByLabelText(/Chọn Mẫu trách nhiệm/i)).toHaveValue('TEACHER');
-    await user.selectOptions(screen.getByLabelText(/Chọn Mẫu trách nhiệm/i), 'SUBJECT_LEADER');
-    expect(await screen.findByLabelText(/Tổ chuyên môn phụ trách/i)).toHaveValue('');
-    expect(await screen.findByRole('checkbox', { name: /Môn Toán/i })).not.toBeChecked();
+    expect(await screen.findByLabelText('Vai trò', { exact: true })).toHaveValue('');
+    expect(writes).toHaveLength(0);
   });
 
   it('runs responsibility template preview and apply flow for TEACHER template with server-owned catalog', async () => {
@@ -279,6 +269,7 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
     renderApp('/quan-tri/nguoi-dung');
 
     await user.click(await screen.findByRole('button', { name: 'Chọn gv_nguyenvanb' }));
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
 
     // Wait for server-owned template catalog to load
     expect(await screen.findByLabelText(/Chọn Mẫu trách nhiệm/i)).toBeInTheDocument();
@@ -317,186 +308,35 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
     expect(screen.queryByRole('button', { name: /Áp dụng Mẫu trách nhiệm/i })).not.toBeInTheDocument();
   });
 
-  it('renders Subject Leader catalog selectors with required subjectGroupId and explicit subjectIds label', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.endsWith('/auth/me')) {
-        return jsonResponse(
-          auth(
-            { key: 'USER_MANAGE', scope: 'SCHOOL_WIDE' },
-            { key: 'CAPABILITY_GRANT', scope: 'SCHOOL_WIDE' },
-          ),
-        );
-      }
-      if (url.includes('/api/capabilities/responsibility-templates')) {
-        return jsonResponse({ items: mockTemplates });
-      }
-      if (url.includes('/api/subject-groups')) {
-        return jsonResponse(
-          page([
-            { id: 'sg-math', code: 'TOAN_TIN', name: 'Tổ Toán - Tin', status: 'ACTIVE' },
-          ]),
-        );
-      }
-      if (url.includes('/api/subjects')) {
-        return jsonResponse(
-          page([
-            { id: 's-math', code: 'TOAN', name: 'Môn Toán', status: 'ACTIVE' },
-            { id: 's-cs', code: 'TIN', name: 'Môn Tin học', status: 'ACTIVE' },
-          ]),
-        );
-      }
-      if (url.includes('/api/users')) return jsonResponse(page(mockUsers));
-      return jsonResponse({});
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    const user = userEvent.setup();
-
-    renderApp('/quan-tri/nguoi-dung');
-
-    await user.click(await screen.findByRole('button', { name: 'Chọn gv_nguyenvanb' }));
-
-    // Select SUBJECT_LEADER
-    const templateSelect = await screen.findByLabelText(/Chọn Mẫu trách nhiệm/i);
-    await user.selectOptions(templateSelect, 'SUBJECT_LEADER');
-
-    // Verify required subjectGroupId selector and exact label for subjectIds
-    expect(await screen.findByLabelText(/Tổ chuyên môn phụ trách/i)).toBeInTheDocument();
-    expect(
-      screen.getByText('Môn chuyên môn được giao cho tổ trưởng (Tùy chọn):'),
-    ).toBeInTheDocument();
-    expect(screen.getByText('Môn Toán (TOAN)')).toBeInTheDocument();
-    expect(screen.getByText('Môn Tin học (TIN)')).toBeInTheDocument();
+  it('blocks all legacy leadership templates while retaining ordinary task templates', async () => {
+    const { user } = await openRoleTest();
+    expect(await screen.findByLabelText('Vai trò', { exact: true })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
+    const select = await screen.findByLabelText(/Chọn Mẫu trách nhiệm/i) as HTMLSelectElement;
+    const values = Array.from(select.options, option => option.value);
+    expect(values).toContain('TEACHER');
+    expect(values).toContain('GDDP_COORDINATOR');
+    for (const role of ['PRINCIPAL', 'VICE_PRINCIPAL_ACADEMIC', 'SUBJECT_LEADER']) expect(values).not.toContain(role);
+    expect(screen.queryByLabelText(/Tổ chuyên môn phụ trách/i)).not.toBeInTheDocument();
   });
 
-  it('snapshot integrity: preview -> change subject -> Apply button is unavailable', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (url.endsWith('/auth/me')) {
-        return jsonResponse(
-          auth(
-            { key: 'USER_MANAGE', scope: 'SCHOOL_WIDE' },
-            { key: 'CAPABILITY_GRANT', scope: 'SCHOOL_WIDE' },
-          ),
-        );
-      }
-      if (url.includes('/api/capabilities/responsibility-templates')) {
-        return jsonResponse({ items: mockTemplates });
-      }
-      if (url.includes('/api/subject-groups')) {
-        return jsonResponse(page([{ id: 'sg-math', code: 'TOAN_TIN', name: 'Tổ Toán - Tin', status: 'ACTIVE' }]));
-      }
-      if (url.includes('/api/subjects')) {
-        return jsonResponse(page([
-          { id: 's-math', code: 'TOAN', name: 'Môn Toán', status: 'ACTIVE' },
-          { id: 's-cs', code: 'TIN', name: 'Môn Tin học', status: 'ACTIVE' },
-        ]));
-      }
-      if (url.includes('/api/users/u-teacher-1/responsibility-templates/preview') && init?.method === 'POST') {
-        return jsonResponse({
-          templateKey: 'SUBJECT_LEADER',
-          version: '1.0.0',
-          eligibility: { isEligible: true },
-          requiredResources: { kind: 'SUBJECT_GROUP', provided: true },
-          grantsToAdd: [{ capabilityKey: 'SUBJECT_GROUP_LEAD', scopeType: 'SUBJECT_GROUP', description: 'Tổ trưởng chuyên môn' }],
-          alreadyPresent: [],
-          conflicts: [],
-          forbiddenDefaults: [],
-          notes: [],
-        });
-      }
-      if (url.includes('/api/users')) return jsonResponse(page(mockUsers));
-      return jsonResponse({});
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    const user = userEvent.setup();
-
-    renderApp('/quan-tri/nguoi-dung');
-
-    await user.click(await screen.findByRole('button', { name: 'Chọn gv_nguyenvanb' }));
-
-    const templateSelect = await screen.findByLabelText(/Chọn Mẫu trách nhiệm/i);
-    await user.selectOptions(templateSelect, 'SUBJECT_LEADER');
-
-    // Select subject group
-    const groupSelect = await screen.findByLabelText(/Tổ chuyên môn phụ trách/i);
-    await user.selectOptions(groupSelect, 'sg-math');
-
-    // Preview
-    const previewBtn = screen.getByRole('button', { name: /Xem trước thay đổi quyền/i });
-    await user.click(previewBtn);
-
-    // Apply button appears
-    expect(await screen.findByRole('button', { name: /Áp dụng Mẫu trách nhiệm/i })).toBeInTheDocument();
-
-    // Now change subject selection: check 'Môn Toán'
-    const mathCheckbox = screen.getByRole('checkbox', { name: /Môn Toán/i });
-    await user.click(mathCheckbox);
-
-    // Apply button MUST disappear because selection diverged from preview snapshot
-    expect(screen.queryByRole('button', { name: /Áp dụng Mẫu trách nhiệm/i })).not.toBeInTheDocument();
+  it('saves a direct role for exactly the selected account without legacy preview or apply', async () => {
+    const { user, writes, fetchMock } = await openRoleTest();
+    await user.selectOptions(await screen.findByLabelText('Vai trò', { exact: true }), 'VICE_PRINCIPAL_ACADEMIC');
+    await user.click(screen.getByRole('button', { name: 'Lưu vai trò' }));
+    expect(await screen.findByText('Đã lưu vai trò và cập nhật quyền.')).toBeInTheDocument();
+    expect(writes).toEqual([{ url: expect.stringContaining('/api/users/u-teacher-1/school-role'), body: { schoolRole: 'VICE_PRINCIPAL_ACADEMIC', isTeachingStaff: true } }]);
+    expect(fetchMock.mock.calls.some(([input, init]) => /responsibility-templates\/(preview|apply)$/.test(String(input)) && init?.method === 'POST')).toBe(false);
   });
 
-  it('snapshot integrity: preview -> change subject group -> Apply button is unavailable', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (url.endsWith('/auth/me')) {
-        return jsonResponse(
-          auth(
-            { key: 'USER_MANAGE', scope: 'SCHOOL_WIDE' },
-            { key: 'CAPABILITY_GRANT', scope: 'SCHOOL_WIDE' },
-          ),
-        );
-      }
-      if (url.includes('/api/capabilities/responsibility-templates')) {
-        return jsonResponse({ items: mockTemplates });
-      }
-      if (url.includes('/api/subject-groups')) {
-        return jsonResponse(page([
-          { id: 'sg-math', code: 'TOAN_TIN', name: 'Tổ Toán - Tin', status: 'ACTIVE' },
-          { id: 'sg-lit', code: 'VAN', name: 'Tổ Ngữ Văn', status: 'ACTIVE' },
-        ]));
-      }
-      if (url.includes('/api/subjects')) return jsonResponse(page([]));
-      if (url.includes('/api/users/u-teacher-1/responsibility-templates/preview') && init?.method === 'POST') {
-        return jsonResponse({
-          templateKey: 'SUBJECT_LEADER',
-          version: '1.0.0',
-          eligibility: { isEligible: true },
-          requiredResources: { kind: 'SUBJECT_GROUP', provided: true },
-          grantsToAdd: [{ capabilityKey: 'SUBJECT_GROUP_LEAD', scopeType: 'SUBJECT_GROUP', description: 'Tổ trưởng' }],
-          alreadyPresent: [],
-          conflicts: [],
-          forbiddenDefaults: [],
-          notes: [],
-        });
-      }
-      if (url.includes('/api/users')) return jsonResponse(page(mockUsers));
-      return jsonResponse({});
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    const user = userEvent.setup();
-
-    renderApp('/quan-tri/nguoi-dung');
-
-    await user.click(await screen.findByRole('button', { name: 'Chọn gv_nguyenvanb' }));
-
-    const templateSelect = await screen.findByLabelText(/Chọn Mẫu trách nhiệm/i);
-    await user.selectOptions(templateSelect, 'SUBJECT_LEADER');
-
-    const groupSelect = await screen.findByLabelText(/Tổ chuyên môn phụ trách/i);
-    await user.selectOptions(groupSelect, 'sg-math');
-
-    const previewBtn = screen.getByRole('button', { name: /Xem trước thay đổi quyền/i });
-    await user.click(previewBtn);
-
-    expect(await screen.findByRole('button', { name: /Áp dụng Mẫu trách nhiệm/i })).toBeInTheDocument();
-
-    // Change subject group to another one
-    await user.selectOptions(groupSelect, 'sg-lit');
-
-    // Apply button MUST disappear
-    expect(screen.queryByRole('button', { name: /Áp dụng Mẫu trách nhiệm/i })).not.toBeInTheDocument();
+  it('does not retry or claim success when direct school-role assignment conflicts', async () => {
+    const { user, writes } = await openRoleTest(true);
+    await user.selectOptions(await screen.findByLabelText('Vai trò', { exact: true }), 'PRINCIPAL');
+    await user.click(screen.getByRole('button', { name: 'Lưu vai trò' }));
+    expect(await screen.findByText('Chưa thể lưu thay đổi')).toBeInTheDocument();
+    expect(screen.queryByText('Đã lưu vai trò và cập nhật quyền.')).not.toBeInTheDocument();
+    expect(writes).toHaveLength(1);
+    expect(screen.getByLabelText('Vai trò', { exact: true })).toHaveValue('PRINCIPAL');
   });
 
   it('snapshot integrity: preview -> switch user -> stale preview is cleared and ignored', async () => {
@@ -535,6 +375,7 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
     renderApp('/quan-tri/nguoi-dung');
 
     await user.click(await screen.findByRole('button', { name: 'Chọn gv_nguyenvanb' }));
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
     await screen.findByLabelText(/Chọn Mẫu trách nhiệm/i);
 
     const previewBtn = screen.getByRole('button', { name: /Xem trước thay đổi quyền/i });
@@ -544,6 +385,7 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
 
     // Switch to another user: Trần Thị Thu
     await user.click(screen.getByRole('button', { name: 'Chọn gv_clean_slate' }));
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
 
     // The old preview and Apply button MUST NOT be present for the newly selected user
     expect(screen.queryByRole('button', { name: /Áp dụng Mẫu trách nhiệm/i })).not.toBeInTheDocument();
@@ -605,6 +447,7 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
     renderApp('/quan-tri/nguoi-dung');
 
     await user.click(await screen.findByRole('button', { name: 'Chọn gv_nguyenvanb' }));
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
     await screen.findByLabelText(/Chọn Mẫu trách nhiệm/i);
 
     const previewBtn = screen.getByRole('button', { name: /Xem trước thay đổi quyền/i });
@@ -686,6 +529,7 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
     renderApp('/quan-tri/nguoi-dung');
 
     await user.click(await screen.findByRole('button', { name: 'Chọn gv_nguyenvanb' }));
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
     await screen.findByLabelText(/Chọn Mẫu trách nhiệm/i);
 
     const previewBtn = screen.getByRole('button', { name: /Xem trước thay đổi quyền/i });
@@ -702,6 +546,7 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
 
     // Switch to another user -> apply result is cleared and does not linger
     await user.click(screen.getByRole('button', { name: 'Chọn gv_clean_slate' }));
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
     expect(screen.queryByText(/Số quyền đã cấp mới:/i)).not.toBeInTheDocument();
     expect(screen.queryByText('HOÀN THÀNH')).not.toBeInTheDocument();
   });
@@ -736,6 +581,7 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
     renderApp('/quan-tri/nguoi-dung');
 
     await user.click(await screen.findByRole('button', { name: 'Chọn gv_nguyenvanb' }));
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
     await screen.findByLabelText(/Chọn Mẫu trách nhiệm/i);
 
     const previewBtn = screen.getByRole('button', { name: /Xem trước thay đổi quyền/i });
@@ -744,6 +590,7 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
 
     // While preview A is in-flight, switch user to gv_clean_slate
     await user.click(screen.getByRole('button', { name: 'Chọn gv_clean_slate' }));
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
 
     // Now resolve preview A
     await act(async () => {
@@ -805,14 +652,15 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
     renderApp('/quan-tri/nguoi-dung');
 
     await user.click(await screen.findByRole('button', { name: 'Chọn gv_nguyenvanb' }));
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
     const templateSelect = await screen.findByLabelText(/Chọn Mẫu trách nhiệm/i);
 
     const previewBtn = screen.getByRole('button', { name: /Xem trước thay đổi quyền/i });
     await user.click(previewBtn);
     await waitFor(() => expect(previewACalled).toBe(true));
 
-    // While preview A is in-flight, change template dropdown to SUBJECT_LEADER
-    await user.selectOptions(templateSelect, 'SUBJECT_LEADER');
+    // Switch to another permitted template while the old preview is in flight.
+    await user.selectOptions(templateSelect, 'GDDP_COORDINATOR');
 
     // Now resolve preview A (for TEACHER)
     await act(async () => {
@@ -868,6 +716,7 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
 
     // Step A: Select u-teacher-1 and start preview
     await user.click(await screen.findByRole('button', { name: 'Chọn gv_nguyenvanb' }));
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
     await screen.findByLabelText(/Chọn Mẫu trách nhiệm/i);
     const previewBtn = screen.getByRole('button', { name: /Xem trước thay đổi quyền/i });
     await user.click(previewBtn);
@@ -875,9 +724,11 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
 
     // Step B: Switch to u-clean-2
     await user.click(screen.getByRole('button', { name: 'Chọn gv_clean_slate' }));
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
 
     // Step A again: Switch back to u-teacher-1 BEFORE response A returns
     await user.click(screen.getByRole('button', { name: 'Chọn gv_nguyenvanb' }));
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
 
     // Now resolve the old deferred response A from the first interaction
     await act(async () => {
@@ -934,6 +785,7 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
     renderApp('/quan-tri/nguoi-dung');
 
     await user.click(await screen.findByRole('button', { name: 'Chọn gv_nguyenvanb' }));
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
     await screen.findByLabelText(/Chọn Mẫu trách nhiệm/i);
 
     const previewBtn = screen.getByRole('button', { name: /Xem trước thay đổi quyền/i });
@@ -944,6 +796,7 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
 
     // While Preview 1 is in-flight, user selects gv_clean_slate and triggers Preview 2
     await user.click(screen.getByRole('button', { name: 'Chọn gv_clean_slate' }));
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
     const previewBtn2 = screen.getByRole('button', { name: /Xem trước thay đổi quyền/i });
     await user.click(previewBtn2);
     await waitFor(() => expect(previewCalls).toBe(2));
@@ -1021,6 +874,7 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
     renderApp('/quan-tri/nguoi-dung');
 
     await user.click(await screen.findByRole('button', { name: 'Chọn gv_nguyenvanb' }));
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
     await screen.findByLabelText(/Chọn Mẫu trách nhiệm/i);
 
     const previewBtn = screen.getByRole('button', { name: /Xem trước thay đổi quyền/i });
@@ -1031,6 +885,7 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
 
     // While Preview 1 is in-flight, user selects gv_clean_slate and triggers Preview 2
     await user.click(screen.getByRole('button', { name: 'Chọn gv_clean_slate' }));
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
     const previewBtn2 = screen.getByRole('button', { name: /Xem trước thay đổi quyền/i });
     await user.click(previewBtn2);
     await waitFor(() => expect(previewCalls).toBe(2));
@@ -1093,6 +948,7 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
     renderApp('/quan-tri/nguoi-dung');
 
     await user.click(await screen.findByRole('button', { name: 'Chọn gv_nguyenvanb' }));
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
 
     // Select GDDP_COORDINATOR
     const templateSelect = await screen.findByLabelText(/Chọn Mẫu trách nhiệm/i);
@@ -1419,6 +1275,7 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
     renderApp('/quan-tri/nguoi-dung');
 
     await user.click(await screen.findByRole('button', { name: 'Chọn gv_nguyenvanb' }));
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
 
     const templateSelect = await screen.findByLabelText(/Chọn Mẫu trách nhiệm/i);
     await user.selectOptions(templateSelect, 'GDDP_COORDINATOR');
@@ -1500,6 +1357,7 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
     renderApp('/quan-tri/nguoi-dung');
 
     await user.click(await screen.findByRole('button', { name: 'Chọn gv_nguyenvanb' }));
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
 
     const templateSelect = await screen.findByLabelText(/Chọn Mẫu trách nhiệm/i);
     await user.selectOptions(templateSelect, 'GDDP_COORDINATOR');
@@ -1606,6 +1464,7 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
 
     renderApp('/quan-tri/nguoi-dung');
     await user.click(await screen.findByRole('button', { name: 'Chọn gv_nguyenvanb' }));
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
 
     const templateSelect = await screen.findByLabelText(/Chọn Mẫu trách nhiệm/i);
     await user.selectOptions(templateSelect, 'GDDP_COORDINATOR');
@@ -1683,6 +1542,7 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
 
     renderApp('/quan-tri/nguoi-dung');
     await user.click(await screen.findByRole('button', { name: 'Chọn gv_nguyenvanb' }));
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
 
     const templateSelect = await screen.findByLabelText(/Chọn Mẫu trách nhiệm/i);
     await user.selectOptions(templateSelect, 'GDDP_COORDINATOR');
@@ -1761,6 +1621,7 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
 
     renderApp('/quan-tri/nguoi-dung', queryClient);
     await user.click(await screen.findByRole('button', { name: 'Chọn gv_nguyenvanb' }));
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
 
     const templateSelect = await screen.findByLabelText(/Chọn Mẫu trách nhiệm/i);
     await user.selectOptions(templateSelect, 'GDDP_COORDINATOR');
@@ -1885,6 +1746,7 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
 
     renderApp('/quan-tri/nguoi-dung', queryClient);
     await user.click(await screen.findByRole('button', { name: 'Chọn gv_nguyenvanb' }));
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
 
     const templateSelect = await screen.findByLabelText(/Chọn Mẫu trách nhiệm/i);
     await user.selectOptions(templateSelect, 'GDDP_COORDINATOR');
@@ -1966,6 +1828,7 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
 
     renderApp('/quan-tri/nguoi-dung');
     await user.click(await screen.findByRole('button', { name: 'Chọn gv_nguyenvanb' }));
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
 
     const templateSelect = await screen.findByLabelText(/Chọn Mẫu trách nhiệm/i);
     await user.selectOptions(templateSelect, 'GDDP_COORDINATOR');
@@ -2071,6 +1934,7 @@ describe('P5-051 Slice C: Users Administration Workspace', () => {
 
     renderApp('/quan-tri/nguoi-dung');
     await user.click(await screen.findByRole('button', { name: 'Chọn gv_nguyenvanb' }));
+    await user.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
 
     const templateSelect = await screen.findByLabelText(/Chọn Mẫu trách nhiệm/i);
     await user.selectOptions(templateSelect, 'GDDP_COORDINATOR');

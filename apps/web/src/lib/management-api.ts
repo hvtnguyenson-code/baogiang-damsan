@@ -8,7 +8,7 @@ import type {
   ResponsibilityTemplatePreviewResponse, StaffAdditionalDutyAssignmentListResponse,
   StaffAdditionalDutyAssignmentRecord, StaffSubjectListResponse, StaffSubjectRecord,
   SubjectGroupMembershipListResponse, SubjectGroupMembershipRecord, UserDeletePreflightResponse,
-  UserDeleteResponse, UserManagementListResponse, UserManagementRecord,
+  UserDeleteResponse, UserManagementListResponse, UserManagementRecord, SchoolAccountRole,
 } from '@baogiang/contracts';
 import { BUSINESS_UTC_OFFSET } from '@baogiang/config';
 import { apiFetch } from './api-client';
@@ -23,13 +23,26 @@ export function queryString(query: Record<string, QueryValue>): string {
 
 const json = (method: string, body?: unknown) => ({ method, ...(body === undefined ? {} : { body: JSON.stringify(body) }), notifyUnauthorized: true });
 
-export type UserInput = { username: string; password?: string; profile?: { staffCode?: string | null; displayName?: string; email?: string | null; phone?: string | null; positionTitle?: string | null; isTeachingStaff?: boolean } };
+export const SCHOOL_ROLE_LABELS: Record<SchoolAccountRole, string> = {
+  TECHNICAL_ACCOUNT_ADMIN: 'Quản trị tài khoản & kỹ thuật',
+  PRINCIPAL: 'Hiệu trưởng',
+  VICE_PRINCIPAL_ACADEMIC: 'Phó Hiệu trưởng phụ trách chuyên môn',
+  VICE_PRINCIPAL_OTHER: 'Phó Hiệu trưởng khác',
+  TEACHER: 'Giáo viên',
+  STAFF: 'Nhân viên',
+};
+export function roleFromTitle(title: string): SchoolAccountRole | undefined {
+  return (Object.keys(SCHOOL_ROLE_LABELS) as SchoolAccountRole[]).find(role => SCHOOL_ROLE_LABELS[role] === title);
+}
+
+export type UserInput = { username: string; password?: string; schoolRole?: SchoolAccountRole; profile?: { staffCode?: string | null; displayName?: string; email?: string | null; phone?: string | null; positionTitle?: string | null; isTeachingStaff?: boolean } };
 export const usersApi = {
   get: (id: string) => apiFetch<UserManagementRecord>('/users/' + id, { notifyUnauthorized: true }),
   list: (q: { page: number; pageSize: number }) => apiFetch<UserManagementListResponse>(`/users${queryString(q)}`, { notifyUnauthorized: true }),
   create: (input: UserInput) => apiFetch<UserManagementRecord>('/users', json('POST', input)),
   update: (id: string, input: Omit<UserInput, 'password'>) => apiFetch<UserManagementRecord>(`/users/${id}`, json('PATCH', input)),
   action: (id: string, action: 'activate' | 'activate-teacher' | 'disable' | 'unlock') => apiFetch<UserManagementRecord>(`/users/${id}/${action}`, json('POST')),
+  setSchoolRole: (id: string, schoolRole: SchoolAccountRole, isTeachingStaff: boolean) => apiFetch<UserManagementRecord>(`/users/${id}/school-role`, json('POST', { schoolRole, isTeachingStaff })),
   resetPassword: (id: string, newPassword: string) => apiFetch<UserManagementRecord>(`/users/${id}/reset-password`, json('POST', { newPassword })),
   deletePreflight: (id: string) => apiFetch<UserDeletePreflightResponse>(`/users/${id}/delete-preflight`, { notifyUnauthorized: true }),
   delete: (id: string, input: { confirmUsername: string }) => apiFetch<UserDeleteResponse>(`/users/${id}`, json('DELETE', input)),

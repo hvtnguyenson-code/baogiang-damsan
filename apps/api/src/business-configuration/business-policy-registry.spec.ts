@@ -47,12 +47,11 @@ describe('Business policy registry boundary', () => {
     expect(wlAdjustment).toMatchObject({
       key: 'WORKLOAD_ADJUSTMENT',
       resourceKind: 'ACADEMIC_YEAR',
-      currentValidatorVersion: 'v1',
+      currentValidatorVersion: 'v2',
       publicationEnabled: true,
       downstreamAuthority: 'ADR-057',
     });
-    expect(wlAdjustment.validators).toHaveLength(1);
-    expect(wlAdjustment.validators[0]?.version).toBe('v1');
+    expect(wlAdjustment.validators.map(validator => validator.version)).toEqual(['v1', 'v2']);
   });
 
   it('rejects non-object payloads', () => {

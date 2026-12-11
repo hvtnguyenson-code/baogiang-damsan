@@ -61,7 +61,8 @@ describe('P5-057 WS1 generic ingress shadow/cutover guard', () => {
   it('does not let the legacy revoke writer mutate a B1-linked non-sensitive grant', async () => {
     process.env.B1_REJECT_GENERIC_SENSITIVE_WRITES = 'true';
     const update = jest.fn().mockRejectedValue(new Error('GENERIC_UPDATE_REACHED'));
-    const tx = { capabilityGrant: {
+    const lock = jest.fn().mockResolvedValue([{ id: '33333333-3333-4333-8333-333333333333' }]);
+    const tx = { $queryRaw: lock, capabilityGrant: {
       findUnique: jest.fn().mockResolvedValue({
         id: '22222222-2222-4222-8222-222222222222',
         userId: '33333333-3333-4333-8333-333333333333',
@@ -83,6 +84,10 @@ describe('P5-057 WS1 generic ingress shadow/cutover guard', () => {
       '44444444-4444-4444-8444-444444444444',
       { requestId: 'b1-linked-revoke' } as Parameters<CapabilitiesService['revoke']>[3],
     )).rejects.toThrow(ForbiddenException);
+    expect(lock).toHaveBeenCalledTimes(1);
+    expect(tx.capabilityGrant.findUnique).toHaveBeenCalledTimes(2);
+    expect(tx.capabilityGrant.findUnique.mock.invocationCallOrder[0]).toBeLessThan(lock.mock.invocationCallOrder[0]);
+    expect(lock.mock.invocationCallOrder[0]).toBeLessThan(tx.capabilityGrant.findUnique.mock.invocationCallOrder[1]);
     expect(update).not.toHaveBeenCalled();
     expect(audit.write).not.toHaveBeenCalled();
   });

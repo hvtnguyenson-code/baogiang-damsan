@@ -2,6 +2,7 @@ import { BadRequestException, InjectionToken } from '@nestjs/common';
 import {
   BusinessConfigurationResource,
   CivilDateString,
+  SCHOOL_ACCOUNT_ROLES,
 } from '@baogiang/contracts';
 import { isCivilDate } from '../common/validation/civil-date';
 
@@ -214,11 +215,36 @@ export const SPECIAL_PROGRAMME_WORKLOAD_FAMILY_DEFINITION: BusinessPolicyFamilyD
   downstreamAuthority: 'ADR-050',
 };
 
+// V1 stays unchanged: published historical policy payloads retain their meaning.
+// V2 adds optional configured base norms for school account roles.
+export const WORKLOAD_ADJUSTMENT_VALIDATOR_V2: BusinessPolicyPayloadValidator = {
+  version: 'v2',
+  validate(payload: unknown): Record<string, unknown> {
+    const root = strictObject(payload);
+    if (Object.keys(root).some(k => !['baseWeeklyNorm', 'rules', 'roleWeeklyNorms'].includes(k))) {
+      throw new BadRequestException('INVALID_WORKLOAD_ADJUSTMENT_POLICY_PAYLOAD');
+    }
+    const base = WORKLOAD_ADJUSTMENT_VALIDATOR_V1.validate({ baseWeeklyNorm: root.baseWeeklyNorm, rules: root.rules });
+    if (root.roleWeeklyNorms === undefined) return base;
+    const norms = strictObject(root.roleWeeklyNorms);
+    const result: Record<string, number> = {};
+    for (const [key, norm] of Object.entries(norms)) {
+      if (!SCHOOL_ACCOUNT_ROLES.some(role => role === key) || key === 'TEACHER') {
+        throw new BadRequestException('INVALID_WORKLOAD_ADJUSTMENT_POLICY_PAYLOAD');
+      }
+      // Reuse the same number/precision checks as the ordinary base norm.
+      const validated = WORKLOAD_ADJUSTMENT_VALIDATOR_V1.validate({ baseWeeklyNorm: norm, rules: [] });
+      result[key] = validated.baseWeeklyNorm as number;
+    }
+    return { ...base, roleWeeklyNorms: result };
+  },
+};
+
 export const WORKLOAD_ADJUSTMENT_FAMILY_DEFINITION: BusinessPolicyFamilyDefinition = {
   key: 'WORKLOAD_ADJUSTMENT',
   resourceKind: 'ACADEMIC_YEAR',
-  currentValidatorVersion: 'v1',
-  validators: [WORKLOAD_ADJUSTMENT_VALIDATOR_V1],
+  currentValidatorVersion: 'v2',
+  validators: [WORKLOAD_ADJUSTMENT_VALIDATOR_V1, WORKLOAD_ADJUSTMENT_VALIDATOR_V2],
   publicationEnabled: true,
   downstreamAuthority: 'ADR-057',
 };

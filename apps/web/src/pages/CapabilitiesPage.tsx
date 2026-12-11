@@ -247,7 +247,7 @@ export function CapabilitiesPage() {
   }, [users.data?.items, userId, knownUsers]);
 
   const definitionOptions = useMemo(() => {
-    const items = definitions.data?.items ?? [];
+    const items = (definitions.data?.items ?? []).filter(d => !['APPROVAL_PRINCIPAL', 'APPROVAL_VICE_PRINCIPAL', 'SUBJECT_GROUP_LEAD'].includes(d.key));
     if (!draft.capabilityKey) return items;
     if (items.some((d) => d.key === draft.capabilityKey)) return items;
     const retained = knownDefinitions.get(draft.capabilityKey);

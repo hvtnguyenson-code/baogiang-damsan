@@ -364,16 +364,15 @@ test('real Phase 01 management flow preserves history and capability boundaries'
   await page.getByRole('button', { name: 'Tạo người dùng' }).click();
   await page.getByLabel('Họ và tên', { exact: true }).fill('Giáo viên E2E Phase 01');
   await page.getByLabel('Tên đăng nhập').fill(targetUsername);
-  await page.getByLabel('Vai trò / chức danh trong hồ sơ', { exact: true }).selectOption('Giáo viên');
+  await page.getByLabel('Vai trò', { exact: true }).selectOption('Giáo viên');
   await page.getByLabel('Mật khẩu khởi tạo').fill(targetInitialPassword);
   await expect(page.getByLabel('Mã nhân sự')).not.toBeVisible();
   await expect(page.getByLabel('Email', { exact: true })).not.toBeVisible();
   await page.locator('form.long-form').getByRole('button', { name: 'Tạo người dùng' }).click();
   const targetRow = page.locator('tbody tr', { hasText: targetUsername });
   await expect(targetRow).toBeVisible();
-  await targetRow.getByRole('button', { name: 'Kích hoạt' }).click();
-  await targetRow.getByRole('button', { name: 'Xác nhận' }).click();
   await expect(targetRow.getByText('Đang hoạt động')).toBeVisible();
+  await expect(targetRow.getByRole('button', { name: 'Kích hoạt', exact: true })).toHaveCount(0);
   await prepareScreenshot(page);
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.screenshot({ path: `${screenshots}/management-users-1366x768.png` });

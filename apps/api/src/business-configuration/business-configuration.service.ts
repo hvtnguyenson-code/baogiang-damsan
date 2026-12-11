@@ -140,6 +140,65 @@ export class BusinessConfigurationService {
     };
   }
 
+  /** A school operator saves a complete configuration in one step. Published
+   * versions remain immutable except for closing their effective interval. */
+  async saveWorkloadConfiguration(dto: import('./dto').SaveWorkloadConfigurationDto, actor: string, meta: RequestMeta) {
+    return this.mutate(actor, dto.commandId, { action: 'SAVE_WORKLOAD_CONFIGURATION', ...dto }, async tx => {
+      const family = this.family('WORKLOAD_ADJUSTMENT');
+      if (!family.publicationEnabled) throw new BadRequestException('POLICY_FAMILY_PUBLICATION_DISABLED');
+      const resource = { kind: 'ACADEMIC_YEAR' as const, academicYearId: dto.academicYearId };
+      validateResource(family, resource);
+      const validator = currentValidator(family);
+      const payload = validator.validate(dto.payload);
+      const { from } = this.dates(dto.effectiveFrom);
+      const calendar = await this.requireActiveCalendar(tx, dto.academicYearId);
+      if (from < this.format(calendar.startDate) || from > this.format(calendar.endDate)) {
+        throw new BadRequestException('Ngày áp dụng phải nằm trong năm học.');
+      }
+      const dutyIds = [...new Set((payload.rules as { source: { kind: string; dutyDefinitionId?: string } }[])
+        .filter(r => r.source.kind === 'ADDITIONAL_DUTY').map(r => r.source.dutyDefinitionId!))];
+      if (dutyIds.length && await tx.additionalDutyDefinition.count({ where: { id: { in: dutyIds } } }) !== dutyIds.length) {
+        throw new BadRequestException('DUTY_DEFINITION_NOT_FOUND');
+      }
+      let stream = await tx.businessPolicyStream.findFirst({ where: { familyKey: family.key, resourceKind: resource.kind, academicYearId: dto.academicYearId } });
+      if (!stream) stream = await tx.businessPolicyStream.create({ data: { familyKey: family.key, resourceKind: resource.kind, academicYearId: dto.academicYearId } });
+      const latest = await tx.businessPolicyVersion.findFirst({ where: { streamId: stream.id, status: 'PUBLISHED' },
+        orderBy: [{ effectiveFrom: 'desc' }, { versionNumber: 'desc' }] });
+      if ((latest?.id ?? null) !== dto.expectedVersionId) throw conflict();
+      if (latest) {
+        if (from <= this.businessDate() || from <= this.format(latest.effectiveFrom)) {
+          throw new BadRequestException('Cấu hình mới phải áp dụng từ ngày sau ngày hiện tại và sau ngày bắt đầu cấu hình cũ.');
+        }
+        if (latest.effectiveUntil === null) {
+          const changed = await tx.businessPolicyVersion.updateMany({ where: { id: latest.id, status: 'PUBLISHED', effectiveUntil: null },
+            data: { effectiveUntil: this.date(this.previousDate(from)) } });
+          if (changed.count !== 1) throw conflict();
+        } else if (from <= this.format(latest.effectiveUntil)) throw conflict();
+      }
+      const nextNumber = (await tx.businessPolicyVersion.aggregate({ where: { streamId: stream.id }, _max: { versionNumber: true } }))._max.versionNumber ?? 0;
+      const version = await tx.businessPolicyVersion.create({ data: {
+        streamId: stream.id, versionNumber: nextNumber + 1, status: 'PUBLISHED',
+        validatorVersion: validator.version, payload: payload as Prisma.InputJsonValue,
+        effectiveFrom: this.date(from), createdByUserId: actor, publishedByUserId: actor, publishedAt: new Date(),
+        ...(latest && latest.effectiveUntil === null ? { replacesVersionId: latest.id } : {}),
+      } });
+      await this.successAudit(tx, actor, meta, 'WORKLOAD_CONFIGURATION_SAVED', version.id, {
+        academicYearId: dto.academicYearId, effectiveFrom: from, previousVersionId: latest?.id ?? null,
+        validatorVersion: validator.version, commandId: dto.commandId,
+      });
+      return { outcome: 'PUBLISHED', streamId: stream.id, versionId: version.id };
+    });
+  }
+
+  async getWorkloadConfiguration(academicYearId: string) {
+    const stream = await this.prisma.businessPolicyStream.findFirst({ where: { familyKey: 'WORKLOAD_ADJUSTMENT', resourceKind: 'ACADEMIC_YEAR', academicYearId } });
+    const latest = stream ? await this.prisma.businessPolicyVersion.findFirst({ where: { streamId: stream.id, status: 'PUBLISHED' },
+      orderBy: [{ effectiveFrom: 'desc' }, { versionNumber: 'desc' }] }) : null;
+    const businessDate = this.businessDate();
+    if (!isCivilDate(businessDate)) throw new BadRequestException('INVALID_EFFECTIVE_DATE');
+    return { businessDate, version: latest ? this.versionRecord('WORKLOAD_ADJUSTMENT', latest, businessDate) : null };
+  }
+
   async createDraft(dto: CreateBusinessPolicyDraftDto, actor: string, meta: RequestMeta) {
     return this.mutate(actor, dto.commandId, dto, async (tx) => {
       const family = this.family(dto.family);

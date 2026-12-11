@@ -597,15 +597,6 @@ integration('P5-057 B1 — authenticated HTTP successful appointment and replay'
       })).epoch).toBe(raceEpoch);
     }
 
-    // Opt-in local continuation of this existing fixture with real Chromium/Nest/PG.
-    // The default CI suite stays independent of local browser setup.
-    if (process.env.B1_LOCAL_BROWSER_ACCEPTANCE === '1') {
-      const { runB1LocalBrowserAcceptance } = await import('../helpers/b1-local-browser-acceptance');
-      await runB1LocalBrowserAcceptance({
-        app, db, schema, admin, issuer, principal: target, pht: vice, person,
-      });
-    }
-
     // Full PHT -> group membership -> scoped appointment -> source-aware dismissal.
     const currentEpoch = async () => (await db!.authorizationState.findUniqueOrThrow({ where: { id: 'B1_GLOBAL' } })).epoch.toString();
     const setupVp = await agent.post(endpoint).set('Origin', testOrigin).send({
@@ -689,6 +680,30 @@ integration('P5-057 B1 — authenticated HTTP successful appointment and replay'
     expect(await db.capabilityGrant.count({ where: { userId: target.id, scopeType: { in: ['SUBJECT_GROUP', 'SUBJECT'] }, revokedAt: null } })).toBe(0);
     expect(await db.capabilityGrant.count({ where: { userId: target.id, scopeType: 'PERSONAL', revokedAt: null } })).toBe(personalKeys.length);
     expect((await db.capabilityGrant.findUniqueOrThrow({ where: { id: directG4.grantId } })).revokedAt).toBeNull();
+
+    // After completing the legacy B1 assertions, continue on the same isolated
+    // test schema in normal school-role mode with new, unlinked test accounts.
+    if (process.env.B1_LOCAL_BROWSER_ACCEPTANCE === '1') {
+      await new Promise(done => setTimeout(done, 30));
+      const endVp = await agent.post(endpoint).set('Origin', testOrigin).send({
+        operation: 'DISMISS', role: 'VICE_PRINCIPAL_ACADEMIC', targetUserId: successor.id,
+        expectedAppointmentId: newVp.body.appointmentId, expectedSeatVersion: '1',
+        expectedAuthorizationEpoch: await currentEpoch(), requestKey: 'browser-end-b1-' + randomUUID(),
+      });
+      expect(endVp.status).toBe(200);
+      const browserPrincipal = await person('browser-principal');
+      const browserPht = await person('browser-pht');
+      for (const candidate of [browserPrincipal, browserPht]) {
+        await db.staffProfile.create({ data: { userId: candidate.id, displayName: 'School role fixture', isTeachingStaff: true } });
+      }
+      try {
+        for (const key of flags) delete process.env[key];
+        const { runB1LocalBrowserAcceptance } = await import('../helpers/b1-local-browser-acceptance');
+        await runB1LocalBrowserAcceptance({ app, db, schema, admin, issuer, principal: browserPrincipal, pht: browserPht, person });
+      } finally {
+        for (const key of flags) process.env[key] = 'true';
+      }
+    }
 
   }, 300_000);
 });

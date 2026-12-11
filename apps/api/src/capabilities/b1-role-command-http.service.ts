@@ -2,6 +2,7 @@ import { ConflictException, ForbiddenException, Injectable, NotFoundException } 
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { materializeB1RoleGrants } from './b1-approved-role-policy';
+import { isSchoolAcademicDeputy, schoolLeaderKey, setSchoolSubjectLeader } from '../users/school-subject-leader';
 import { B1_STAGED_SOURCE_KEYS, b1FullRoleSourceKeys } from './b1-role-command-writer';
 import {
   B1RoleCommandInput,
@@ -137,11 +138,13 @@ export class B1RoleCommandHttpService {
   }
 
   async subjectLeaderContext(subjectGroupId: string, actorUserId: string) {
+    subjectGroupId = subjectGroupId.toLowerCase();
     const at = new Date();
     const group = await this.prisma.subjectGroup.findUnique({
       where: { id: subjectGroupId }, select: { id: true, name: true, status: true },
     });
     if (!group) throw new NotFoundException('Không tìm thấy tổ chuyên môn.');
+    const schoolIssuer = await isSchoolAcademicDeputy(this.prisma, actorUserId);
     const [memberships, subjects, holderRows, issuerReady] = await Promise.all([
       this.prisma.subjectGroupMembership.findMany({
         where: { subjectGroupId, validFrom: { lte: at }, OR: [{ validUntil: null }, { validUntil: { gt: at } }],
@@ -152,14 +155,14 @@ export class B1RoleCommandHttpService {
       this.prisma.subject.findMany({ where: { status: 'ACTIVE' }, select: { id: true, name: true, code: true },
         orderBy: { name: 'asc' }, take: 501 }),
       this.prisma.roleAppointment.findMany({
-        where: { templateKey: 'SUBJECT_LEADER', seat: { key: 'SUBJECT_LEADER:' + subjectGroupId },
+        where: { AND: [{ OR: [{ templateKey: 'SUBJECT_LEADER', seat: { key: 'SUBJECT_LEADER:' + subjectGroupId } }, { templateKey: schoolLeaderKey(subjectGroupId) }] }],
           cancelledAt: null, validFrom: { lte: at }, OR: [{ validUntil: null }, { validUntil: { gt: at } }] },
         select: { id: true, userId: true, user: { select: { username: true, profile: { select: { displayName: true } } } } },
         take: 2,
       }),
-      this.writer.subjectLeaderIssuerReady(actorUserId),
+      schoolIssuer ? Promise.resolve(true) : this.writer.subjectLeaderIssuerReady(actorUserId),
     ]);
-    const blockers = B1RoleCommandHttpService.activationBlockers('VICE_PRINCIPAL_ACADEMIC');
+    const blockers = schoolIssuer ? [] : B1RoleCommandHttpService.activationBlockers('VICE_PRINCIPAL_ACADEMIC');
     const truncated = memberships.length > 500 || subjects.length > 500 || holderRows.length > 1;
     return { group, members: [...new Map(memberships.slice(0, 500).map(({ user }) =>
         [user.id, { id: user.id, displayName: user.profile?.displayName ?? user.username }])).values()],
@@ -172,6 +175,9 @@ export class B1RoleCommandHttpService {
   }
 
   async executeSubjectLeader(command: B1SubjectLeaderCommand, actorUserId: string, requestId?: string) {
+    if (await isSchoolAcademicDeputy(this.prisma, actorUserId)) {
+      return this.prisma.$transaction(tx => setSchoolSubjectLeader(tx, command, actorUserId, requestId));
+    }
     if (B1RoleCommandHttpService.activationBlockers('VICE_PRINCIPAL_ACADEMIC').length > 0) {
       throw new ForbiddenException('B1_CUTOVER_NOT_AUTHORIZED');
     }

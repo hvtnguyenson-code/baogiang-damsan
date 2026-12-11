@@ -50,7 +50,7 @@ test('P5-058 admin slice: responsive Vietnamese pages, keyboard, reduced motion 
       await page.keyboard.press('Tab');
       await expect(page.getByLabel('Tên đăng nhập', { exact: true })).toBeFocused();
       await page.keyboard.press('Tab');
-      await expect(page.getByLabel('Vai trò / chức danh trong hồ sơ', { exact: true })).toBeFocused();
+      await expect(page.getByLabel('Vai trò', { exact: true })).toBeFocused();
       await page.keyboard.press('Tab');
       await expect(page.getByLabel('Mật khẩu khởi tạo', { exact: true })).toBeFocused();
       await expect(page.getByLabel('Mã nhân sự', { exact: true })).not.toBeVisible();

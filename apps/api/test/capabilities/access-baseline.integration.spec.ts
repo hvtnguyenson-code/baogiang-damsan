@@ -444,7 +444,7 @@ integration('P5-051 Professional Baseline & Responsibility Templates (Isolated P
       .send({ templateKey: 'VICE_PRINCIPAL_ACADEMIC' });
 
     expect(previewRes.status).toBe(200);
-    expect(previewRes.body.eligibility.isEligible).toBe(true);
+    expect(previewRes.body.eligibility.isEligible).toBe(false);
     expect(previewRes.body.templateKey).toBe('VICE_PRINCIPAL_ACADEMIC');
     expect(previewRes.body.version).toBe('v1');
 
@@ -473,11 +473,9 @@ integration('P5-051 Professional Baseline & Responsibility Templates (Isolated P
   it('11b. WS3 preflight shows current grants outside TEACHER without mutation or revoke', async () => {
     const admin = await h.actor({ grants: [{ capabilityKey: 'CAPABILITY_GRANT' }] });
     const userId = await createTestUser({ status: UserStatus.ACTIVE, isTeachingStaff: true });
-    const apply = await admin.agent
-      .post(`/api/users/${userId}/responsibility-templates/apply`)
-      .set('Origin', testOrigin)
-      .send({ templateKey: 'VICE_PRINCIPAL_ACADEMIC' });
-    expect(apply.status).toBe(200);
+    // Model an independent grant already present before the role workflow.
+    await h.prisma.capabilityGrant.create({ data: { userId, capabilityKey: 'APPROVAL_VICE_PRINCIPAL',
+      scopeType: 'SCHOOL_WIDE', validFrom: new Date() } });
 
     const before = await h.prisma.capabilityGrant.findMany({
       where: { userId }, orderBy: { id: 'asc' },
@@ -499,7 +497,7 @@ integration('P5-051 Professional Baseline & Responsibility Templates (Isolated P
     expect(after).toEqual(before);
   });
 
-  it('11 & 12. PHT template apply materializes exact grants, includes APPROVAL_VICE_PRINCIPAL', async () => {
+  it('11 & 12. Legacy PHT template cannot bypass role assignment', async () => {
     const admin = await h.actor({ grants: [{ capabilityKey: 'CAPABILITY_GRANT' }] });
     const userId = await createTestUser({ status: UserStatus.ACTIVE, isTeachingStaff: true });
 
@@ -507,21 +505,14 @@ integration('P5-051 Professional Baseline & Responsibility Templates (Isolated P
       .post(`/api/users/${userId}/responsibility-templates/apply`)
       .set('Origin', testOrigin)
       .send({ templateKey: 'VICE_PRINCIPAL_ACADEMIC' });
-    expect(applyRes.status).toBe(200);
-    expect(applyRes.body.templateKey).toBe('VICE_PRINCIPAL_ACADEMIC');
-    expect(applyRes.body.grantsAdded).toHaveLength(19);
+    expect(applyRes.status).toBe(403);
 
     const grants = await h.prisma.capabilityGrant.findMany({
       where: { userId, revokedAt: null },
     });
     const keys = grants.map((g) => g.capabilityKey);
 
-    // Verify critical inclusions
-    expect(keys).toContain('APPROVAL_VICE_PRINCIPAL');
-    expect(keys).toContain('REPORTING_STATEMENT_READ');
-    expect(keys).toContain('TEACHER_BASE');
-    expect(keys).toContain('TIMETABLE_MANAGE');
-    expect(keys).toContain('PPCT_MANAGE');
+    expect(keys).toHaveLength(0);
 
     // Verify critical exclusions
     expect(keys).not.toContain('SYSTEM_ADMIN');
@@ -530,7 +521,7 @@ integration('P5-051 Professional Baseline & Responsibility Templates (Isolated P
     expect(keys).not.toContain('APPROVAL_PRINCIPAL');
   });
 
-  it('13 & 14. Principal template apply excludes SYSTEM_ADMIN, USER_MANAGE, CAPABILITY_GRANT', async () => {
+  it('13 & 14. Legacy principal template cannot bypass role assignment', async () => {
     const admin = await h.actor({ grants: [{ capabilityKey: 'CAPABILITY_GRANT' }] });
     const userId = await createTestUser({ status: UserStatus.ACTIVE, isTeachingStaff: true });
 
@@ -538,15 +529,14 @@ integration('P5-051 Professional Baseline & Responsibility Templates (Isolated P
       .post(`/api/users/${userId}/responsibility-templates/apply`)
       .set('Origin', testOrigin)
       .send({ templateKey: 'PRINCIPAL' });
-    expect(applyRes.status).toBe(200);
+    expect(applyRes.status).toBe(403);
 
     const grants = await h.prisma.capabilityGrant.findMany({
       where: { userId, revokedAt: null },
     });
     const keys = grants.map((g) => g.capabilityKey);
 
-    expect(keys).toContain('APPROVAL_PRINCIPAL');
-    expect(keys).toContain('AUDIT_VIEW');
+    expect(keys).toHaveLength(0);
     expect(keys).not.toContain('SYSTEM_ADMIN');
     expect(keys).not.toContain('USER_MANAGE');
     expect(keys).not.toContain('CAPABILITY_GRANT');
@@ -605,7 +595,7 @@ integration('P5-051 Professional Baseline & Responsibility Templates (Isolated P
     expect(grants[0].scopeResourceId).toBe(gddpMaster.id);
   });
 
-  it('18. Subject Leader template requires subjectGroupId and materializes SubjectGroup + explicitly selected Subject grants', async () => {
+  it('18. Subject Leader preview preserves explicit scope rules but generic apply cannot appoint TTCM', async () => {
     const admin = await h.actor({ grants: [{ capabilityKey: 'CAPABILITY_GRANT' }] });
     const userId = await createTestUser({ status: UserStatus.ACTIVE, isTeachingStaff: true });
 
@@ -619,17 +609,14 @@ integration('P5-051 Professional Baseline & Responsibility Templates (Isolated P
       data: { code: 'TIN', name: 'Tin học', status: CatalogStatus.ACTIVE },
     });
 
-    // 18A: selected valid subjectIds -> exact Subject grants + SubjectGroup grants
+    // 18A: selected valid subjectIds -> exact Subject grants + SubjectGroup grants (preview only)
     const res = await admin.agent
-      .post(`/api/users/${userId}/responsibility-templates/apply`)
+      .post(`/api/users/${userId}/responsibility-templates/preview`)
       .set('Origin', testOrigin)
       .send({ templateKey: 'SUBJECT_LEADER', subjectGroupId: group.id, subjectIds: [subject1.id, subject2.id] });
     expect(res.status).toBe(200);
 
-    const grants = await h.prisma.capabilityGrant.findMany({
-      where: { userId, revokedAt: null },
-    });
-
+    const grants = res.body.grantsToAdd as Array<{ scopeType: string; capabilityKey: string; scopeResourceId?: string }>;
     const groupGrants = grants.filter((g) => g.scopeType === 'SUBJECT_GROUP');
     expect(groupGrants.map((g) => g.capabilityKey)).toEqual(
       expect.arrayContaining(['SUBJECT_GROUP_LEAD', 'ADDITIONAL_DUTY_ASSIGNMENT_MANAGE'])
@@ -644,14 +631,12 @@ integration('P5-051 Professional Baseline & Responsibility Templates (Isolated P
     // 18B: no subjectIds -> zero SUBJECT grants, but subjectGroup grants materialize
     const user2 = await createTestUser({ status: UserStatus.ACTIVE, isTeachingStaff: true });
     const resNoSubjects = await admin.agent
-      .post(`/api/users/${user2}/responsibility-templates/apply`)
+      .post(`/api/users/${user2}/responsibility-templates/preview`)
       .set('Origin', testOrigin)
       .send({ templateKey: 'SUBJECT_LEADER', subjectGroupId: group.id });
     expect(resNoSubjects.status).toBe(200);
 
-    const user2Grants = await h.prisma.capabilityGrant.findMany({
-      where: { userId: user2, revokedAt: null },
-    });
+    const user2Grants = resNoSubjects.body.grantsToAdd as Array<{ scopeType: string }>;
     expect(user2Grants.filter((g) => g.scopeType === 'SUBJECT')).toHaveLength(0);
     expect(user2Grants.filter((g) => g.scopeType === 'SUBJECT_GROUP')).toHaveLength(2);
 
@@ -674,15 +659,17 @@ integration('P5-051 Professional Baseline & Responsibility Templates (Isolated P
 
     const user3 = await createTestUser({ status: UserStatus.ACTIVE, isTeachingStaff: true });
     const resNoInfer = await admin.agent
-      .post(`/api/users/${user3}/responsibility-templates/apply`)
+      .post(`/api/users/${user3}/responsibility-templates/preview`)
       .set('Origin', testOrigin)
       .send({ templateKey: 'SUBJECT_LEADER', subjectGroupId: group.id });
     expect(resNoInfer.status).toBe(200);
 
-    const user3Grants = await h.prisma.capabilityGrant.findMany({
-      where: { userId: user3, revokedAt: null },
-    });
+    const user3Grants = resNoInfer.body.grantsToAdd as Array<{ scopeType: string }>;
     expect(user3Grants.filter((g) => g.scopeType === 'SUBJECT')).toHaveLength(0);
+    const blocked = await admin.agent.post(`/api/users/${userId}/responsibility-templates/apply`).set('Origin', testOrigin)
+      .send({ templateKey: 'SUBJECT_LEADER', subjectGroupId: group.id, subjectIds: [subject1.id, subject2.id] });
+    expect(blocked.status).toBe(403);
+    expect(await h.prisma.capabilityGrant.count({ where: { userId: { in: [userId, user2, user3] } } })).toBe(0);
 
     // 18D: inactive subject -> fails closed (409 Conflict)
     const inactiveSubj = await h.prisma.subject.create({
@@ -1120,7 +1107,7 @@ integration('P5-051 Professional Baseline & Responsibility Templates (Isolated P
     expect(applyRes.status).toBe(400);
   });
 
-  it('34. nested DTO validation: valid nested resources pass validation and execute normally', async () => {
+  it('34. valid nested resources preview normally but cannot bypass TTCM assignment', async () => {
     const admin = await h.actor({ grants: [{ capabilityKey: 'CAPABILITY_GRANT' }] });
     const userId = await createTestUser({ status: UserStatus.ACTIVE, isTeachingStaff: true });
 
@@ -1154,7 +1141,7 @@ integration('P5-051 Professional Baseline & Responsibility Templates (Isolated P
           subjectIds: [subject.id],
         },
       });
-    expect(applyRes.status).toBe(200);
+    expect(applyRes.status).toBe(403);
   });
 
   // =========================================================================

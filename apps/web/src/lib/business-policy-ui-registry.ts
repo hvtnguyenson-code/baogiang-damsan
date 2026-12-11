@@ -4,11 +4,14 @@ import type {
   WorkloadAdjustmentAdditionalDutyOption,
   WorkloadAdjustmentCalculationType,
   WorkloadAdjustmentRuleV1,
+  SchoolAccountRole,
 } from '@baogiang/contracts';
+import { SCHOOL_ACCOUNT_ROLES } from '@baogiang/contracts';
 import {
   createElement,
   useCallback,
   useEffect,
+  useId,
   useState,
   type ChangeEvent,
   type ComponentType,
@@ -150,6 +153,7 @@ export function OperationalStartResourceEditor({
   onChange,
   disabled,
 }: BusinessPolicyResourceEditorProps) {
+  const fieldId = useId();
   const [options, setOptions] = useState<BusinessPolicyAcademicYearOption[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -252,7 +256,7 @@ export function OperationalStartResourceEditor({
     createElement(
       SelectField,
       {
-        id: 'operational-start-academic-year-select',
+        id: fieldId + '-academic-year',
         label: 'Năm học áp dụng',
         hint: 'Chọn năm học để xác lập thẩm quyền bắt đầu vận hành',
         disabled,
@@ -408,6 +412,7 @@ export function WorkloadAdjustmentEditor({
   onChange,
   disabled,
 }: BusinessPolicyEditorProps<Record<string, unknown>>) {
+  const fieldId = useId();
   const typedValue = (value ?? {}) as Partial<WorkloadAdjustmentPayload>;
   const baseWeeklyNorm = typedValue.baseWeeklyNorm ?? 17;
   const rules = (typedValue.rules ?? []) as WorkloadAdjustmentRuleV1[];
@@ -480,7 +485,7 @@ export function WorkloadAdjustmentEditor({
     'div',
     { className: 'workload-adjustment-editor', style: { display: 'flex', flexDirection: 'column', gap: '1.25rem' } },
     createElement(FormField, {
-      id: 'workload-base-norm',
+      id: fieldId + '-base-norm',
       label: 'Định mức cơ bản (tiết/tuần)',
       type: 'number',
       step: '0.0001',
@@ -566,7 +571,7 @@ export function WorkloadAdjustmentEditor({
                   createElement(
                     SelectField,
                     {
-                      id: `rule-source-kind-${index}`,
+                      id: `${fieldId}-rule-source-kind-${index}`,
                       label: 'Nguồn áp dụng',
                       disabled,
                       value: rule.source.kind,
@@ -589,7 +594,7 @@ export function WorkloadAdjustmentEditor({
                     ? createElement(
                         SelectField,
                         {
-                          id: `rule-duty-def-${index}`,
+                          id: `${fieldId}-rule-duty-def-${index}`,
                           label: 'Nhiệm vụ kiêm nhiệm',
                           disabled: disabled || loadingDuties,
                           value: dutyDefId,
@@ -616,7 +621,7 @@ export function WorkloadAdjustmentEditor({
                   createElement(
                     SelectField,
                     {
-                      id: `rule-calc-${index}`,
+                      id: `${fieldId}-rule-calc-${index}`,
                       label: 'Hình thức điều chỉnh',
                       disabled,
                       value: rule.calculation,
@@ -633,7 +638,7 @@ export function WorkloadAdjustmentEditor({
                     },
                   ),
                   createElement(FormField, {
-                    id: `rule-value-${index}`,
+                    id: `${fieldId}-rule-value-${index}`,
                     label: `Giá trị điều chỉnh (${rule.calculation === 'TRU_PHAN_TRAM' ? '%' : 'tiết'})`,
                     type: 'number',
                     step: '0.0001',
@@ -648,7 +653,7 @@ export function WorkloadAdjustmentEditor({
                     required: true,
                   }),
                   createElement(FormField, {
-                    id: `rule-priority-${index}`,
+                    id: `${fieldId}-rule-priority-${index}`,
                     label: 'Thứ tự ưu tiên',
                     type: 'number',
                     step: '1',
@@ -762,12 +767,73 @@ export const WORKLOAD_ADJUSTMENT_UI_ADAPTER: BusinessPolicyUiAdapter<WorkloadAdj
   ResourceEditorComponent: OperationalStartResourceEditor,
 };
 
-/**
- * Production UI adapter registry contains OPERATIONAL_START and WORKLOAD_ADJUSTMENT.
- */
+const ROLE_NORM_LABELS: Record<Exclude<SchoolAccountRole, 'TEACHER'>, string> = {
+  TECHNICAL_ACCOUNT_ADMIN: 'Quản trị viên có giảng dạy',
+  PRINCIPAL: 'Hiệu trưởng',
+  VICE_PRINCIPAL_ACADEMIC: 'Phó Hiệu trưởng phụ trách chuyên môn',
+  VICE_PRINCIPAL_OTHER: 'Phó Hiệu trưởng khác',
+  STAFF: 'Nhân viên có giảng dạy',
+};
+type RoleNorms = Partial<Record<Exclude<SchoolAccountRole, 'TEACHER'>, number>>;
+export interface WorkloadAdjustmentPayloadV2 extends WorkloadAdjustmentPayload {
+  roleWeeklyNorms?: RoleNorms;
+}
+export function validateWorkloadAdjustmentPayloadV2(value: unknown): { valid: true; payload: WorkloadAdjustmentPayloadV2 } | { valid: false; error: string } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return { valid: false, error: 'Cấu hình không hợp lệ.' };
+  const { roleWeeklyNorms, ...base } = value as Record<string, unknown>;
+  const checked = validateWorkloadAdjustmentPayload(base);
+  if (!checked.valid || roleWeeklyNorms === undefined) return checked;
+  if (!roleWeeklyNorms || typeof roleWeeklyNorms !== 'object' || Array.isArray(roleWeeklyNorms)) return { valid: false, error: 'Bảng định mức theo vai trò không hợp lệ.' };
+  for (const [role, norm] of Object.entries(roleWeeklyNorms)) {
+    if (!SCHOOL_ACCOUNT_ROLES.some(k => k === role) || role === 'TEACHER' ||
+      typeof norm !== 'number' || !Number.isFinite(norm) || norm < 0 || !/^\d+(\.\d{1,4})?$/.test(String(norm))) {
+      return { valid: false, error: 'Định mức vai trò phải là số không âm, tối đa 4 chữ số thập phân.' };
+    }
+  }
+  return { valid: true, payload: { ...checked.payload, roleWeeklyNorms: roleWeeklyNorms as RoleNorms } };
+}
+export function WorkloadAdjustmentEditorV2(props: BusinessPolicyEditorProps<Record<string, unknown>>) {
+  const fieldId = useId();
+  const norms = ((props.value as WorkloadAdjustmentPayloadV2).roleWeeklyNorms ?? {}) as RoleNorms;
+  return createElement('div', { className: 'workload-role-config' },
+    createElement('h3', null, 'Định mức tiết dạy theo vai trò'),
+    createElement('p', { className: 'muted-copy' }, 'Để trống nếu dùng mức chung của giáo viên. Chỉ nhập giá trị theo quy định của nhà trường.'),
+    createElement('div', { className: 'form-grid' }, Object.entries(ROLE_NORM_LABELS).map(([key, label]) => {
+      const role = key as keyof RoleNorms;
+      return createElement(FormField, {
+        key, id: fieldId + '-role-norm-' + key, label: label + ' (tiết/tuần)', type: 'number', min: '0', step: '0.0001',
+        disabled: props.disabled, value: norms[role] === undefined ? '' : String(norms[role]),
+        onChange: (e: ChangeEvent<HTMLInputElement>) => {
+          const updated = { ...norms };
+          if (e.target.value === '') delete updated[role];
+          else updated[role] = Number(e.target.value);
+          props.onChange({ ...props.value, roleWeeklyNorms: updated });
+        },
+      });
+    })),
+    createElement(WorkloadAdjustmentEditor, props),
+  );
+}
+function WorkloadAdjustmentSummaryV2(props: BusinessPolicySummaryProps<Record<string, unknown>>) {
+  const norms = (props.payload as WorkloadAdjustmentPayloadV2).roleWeeklyNorms ?? {};
+  return createElement('div', null, createElement(WorkloadAdjustmentSummary, props),
+    ...Object.entries(norms).map(([key, norm]) => createElement('p', { key }, ROLE_NORM_LABELS[key as keyof RoleNorms] + ': ' + norm + ' tiết/tuần')),
+  );
+}
+export const WORKLOAD_ADJUSTMENT_UI_ADAPTER_V2: BusinessPolicyUiAdapter<WorkloadAdjustmentPayloadV2> = {
+  ...WORKLOAD_ADJUSTMENT_UI_ADAPTER,
+  validatorVersion: 'v2',
+  description: 'Định mức tiết dạy theo vai trò, chủ nhiệm và nhiệm vụ kiêm nhiệm.',
+  validatePayload: validateWorkloadAdjustmentPayloadV2,
+  EditorComponent: WorkloadAdjustmentEditorV2,
+  SummaryComponent: WorkloadAdjustmentSummaryV2,
+};
+
+/** Production adapters retain historical versions for reading/editing existing drafts. */
 export const PRODUCTION_BUSINESS_POLICY_UI_ADAPTERS: readonly BusinessPolicyUiAdapter[] = [
   OPERATIONAL_START_UI_ADAPTER as unknown as BusinessPolicyUiAdapter,
   WORKLOAD_ADJUSTMENT_UI_ADAPTER as unknown as BusinessPolicyUiAdapter,
+  WORKLOAD_ADJUSTMENT_UI_ADAPTER_V2 as unknown as BusinessPolicyUiAdapter,
 ];
 
 export function findUiAdapter(

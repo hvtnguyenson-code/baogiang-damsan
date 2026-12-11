@@ -237,7 +237,11 @@ export interface StaffProfileSummary {
   updatedAt: string;
 }
 
+export const SCHOOL_ACCOUNT_ROLES = ['TECHNICAL_ACCOUNT_ADMIN', 'PRINCIPAL', 'VICE_PRINCIPAL_ACADEMIC', 'VICE_PRINCIPAL_OTHER', 'TEACHER', 'STAFF'] as const;
+export type SchoolAccountRole = typeof SCHOOL_ACCOUNT_ROLES[number];
+
 export interface UserManagementRecord extends UserSummary {
+  schoolRole?: SchoolAccountRole;
   profile: StaffProfileSummary | null;
 }
 
@@ -639,6 +643,10 @@ export interface WorkloadAdjustmentRuleV1 {
 export interface WorkloadAdjustmentPolicyPayloadV1 {
   baseWeeklyNorm: number;
   rules: WorkloadAdjustmentRuleV1[];
+}
+
+export interface WorkloadAdjustmentPolicyPayloadV2 extends WorkloadAdjustmentPolicyPayloadV1 {
+  roleWeeklyNorms?: Partial<Record<Exclude<SchoolAccountRole, 'TEACHER'>, number>>;
 }
 
 export interface SupersedeScheduledAuthorityRequest {

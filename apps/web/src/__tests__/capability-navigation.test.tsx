@@ -15,7 +15,7 @@ describe('capability-aware navigation', () => {
     ['CAPABILITY_GRANT', 'Cấp quyền'], ['AUDIT_VIEW', 'Nhật ký'], ['ADDITIONAL_DUTY_CATALOG_MANAGE', 'Danh mục kiêm nhiệm'],
     ['ADDITIONAL_DUTY_ASSIGNMENT_MANAGE', 'Phân công kiêm nhiệm'],
     ['ACADEMIC_STRUCTURE_MANAGE', 'Cấu trúc năm học'],
-    ['BUSINESS_CONFIGURATION_MANAGE', 'Chính sách nghiệp vụ'],
+    ['BUSINESS_CONFIGURATION_MANAGE', 'Thiết lập chuyên môn'],
     ['PPCT_MANAGE', 'Áp dụng chuyên đề'],
   ] as const)('shows %s only when effective school-wide', async (key, label) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(authWith(key))));
@@ -32,7 +32,7 @@ describe('capability-aware navigation', () => {
     expect(screen.queryByRole('link', { name: 'Cấu trúc năm học' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Phân công giảng dạy' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Phân công chủ nhiệm' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Chính sách nghiệp vụ' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Thiết lập chuyên môn' })).not.toBeInTheDocument();
   });
 
   it('shows both distinct subject-management assignment routes and renders the teaching ledger', async () => {

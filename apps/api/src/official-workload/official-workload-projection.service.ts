@@ -3,12 +3,13 @@ import { AdditionalDutyDefinition, Prisma, StaffAdditionalDutyAssignment, Teachi
 import {
   BusinessPolicyResolution,
   CivilDateString,
-  WorkloadAdjustmentPolicyPayloadV1,
+  WorkloadAdjustmentPolicyPayloadV2,
   WorkloadAdjustmentRuleV1,
 } from '@baogiang/contracts';
 import { BusinessConfigurationService } from '../business-configuration/business-configuration.service';
 import { formatCivilDate, hcmCivilDate, isCivilDate, parseCivilDate } from '../common/validation/civil-date';
 import { PrismaService } from '../prisma/prisma.service';
+import { readSchoolRole, SCHOOL_ROLE_RECORD, SCHOOL_ROLE_VERSION } from '../users/school-account-role';
 import { SpecialProgrammeWorkloadProjectionService } from '../special-programme-workload/special-programme-workload-projection.service';
 import { weekdayForCivilDate } from '../special-activities/special-activity-policy';
 import {
@@ -319,6 +320,7 @@ export class OfficialWorkloadProjectionService {
     const dailyEvaluations: DailyWorkloadEvaluation[] = [];
 
     let hasAnyEligibleDate = false;
+    let roleHistory: { validFrom: Date; validUntil: Date | null; templateSnapshot: Prisma.JsonValue }[] | undefined;
 
     for (const d of dates) {
       const dDate = parseCivilDate(d);
@@ -426,7 +428,19 @@ export class OfficialWorkloadProjectionService {
         continue;
       }
 
-      const payload = policyRes.payload as unknown as WorkloadAdjustmentPolicyPayloadV1;
+      const payload = policyRes.payload as unknown as WorkloadAdjustmentPolicyPayloadV2;
+      let baseWeeklyNorm = payload.baseWeeklyNorm;
+      if (policyRes.validatorVersion === 'v2' && payload.roleWeeklyNorms && Object.keys(payload.roleWeeklyNorms).length > 0) {
+        roleHistory ??= await tx.roleAppointment.findMany({ where: { userId: input.targetUserId,
+          templateKey: SCHOOL_ROLE_RECORD, templateVersion: SCHOOL_ROLE_VERSION, cancelledAt: null },
+          select: { validFrom: true, validUntil: true, templateSnapshot: true }, orderBy: { validFrom: 'desc' } });
+        // Civil-date accounting: role at the end of the day (or as-of instant if earlier).
+        const endOfDay = new Date(d + 'T23:59:59.999+07:00');
+        const at = new Date(Math.min(endOfDay.getTime(), input.asOfInstant.getTime()));
+        const historical = roleHistory.find(r => r.validFrom <= at && (!r.validUntil || r.validUntil > at));
+        const role = historical && readSchoolRole(historical.templateSnapshot);
+        if (role && role !== 'TEACHER') baseWeeklyNorm = payload.roleWeeklyNorms[role] ?? baseWeeklyNorm;
+      }
 
       // Evaluate Homeroom Responsibility for target teacher on date d
       const matchingHomerooms = homeroomAssignments.filter((h) => {
@@ -517,7 +531,7 @@ export class OfficialWorkloadProjectionService {
         .sort((a, b) => a.priority - b.priority || a.ruleId.localeCompare(b.ruleId));
 
       const adjustedWeeklyNormRational = calculateAdjustedWeeklyNormRational(
-        payload.baseWeeklyNorm,
+        baseWeeklyNorm,
         sortedApplicable,
       );
       const adjustedWeeklyNorm = rationalRound4(adjustedWeeklyNormRational);
@@ -540,7 +554,7 @@ export class OfficialWorkloadProjectionService {
         policyEffectiveUntil: (policyRes.outcome === 'RESOLVED' && policyRes.effectiveUntil)
           ? policyRes.effectiveUntil
           : null,
-        baseWeeklyNorm: payload.baseWeeklyNorm,
+        baseWeeklyNorm,
         adjustedWeeklyNorm,
         dailyRequiredCredit,
         dailyRequiredRational,

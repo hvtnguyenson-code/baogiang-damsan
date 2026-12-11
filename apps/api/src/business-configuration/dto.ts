@@ -13,6 +13,14 @@ export class CreateBusinessPolicyDraftDto {
   @IsString() @IsNotEmpty() effectiveFrom!: string;
   @IsOptional() @IsString() effectiveUntil?: string;
 }
+export class SaveWorkloadConfigurationDto {
+  @IsUUID() academicYearId!: string;
+  @IsString() @IsNotEmpty() effectiveFrom!: string;
+  @ValidateIf((_object, value) => value !== null) @IsUUID() expectedVersionId!: string | null;
+  @IsObject() payload!: Record<string, unknown>;
+  @IsString() @IsNotEmpty() @MaxLength(100) commandId!: string;
+}
+
 export class EditBusinessPolicyDraftDto {
   @IsObject() payload!: Record<string, unknown>;
   @IsInt() @Min(1) expectedRevision!: number;
