@@ -130,8 +130,8 @@ describe('AUD-05 CapabilitiesPage pagination completeness', () => {
     const definitions = {
       items: [
         {
-          key: 'SUBJECT_GROUP_LEAD',
-          description: 'Tổ trưởng chuyên môn',
+          key: 'ADDITIONAL_DUTY_ASSIGNMENT_MANAGE',
+          description: 'Quản trị phân công kiêm nhiệm',
           allowedScopeTypes: ['SUBJECT_GROUP'],
           isSystem: false,
           isActive: true,
@@ -168,7 +168,7 @@ describe('AUD-05 CapabilitiesPage pagination completeness', () => {
     renderApp('/quan-tri/quyen');
 
     await user.selectOptions(await screen.findByLabelText('Người nhận'), 'u-1');
-    await user.selectOptions(screen.getByLabelText('Quyền'), 'SUBJECT_GROUP_LEAD');
+    await user.selectOptions(screen.getByLabelText('Quyền'), 'ADDITIONAL_DUTY_ASSIGNMENT_MANAGE');
     await user.selectOptions(screen.getByLabelText('Phạm vi'), 'SUBJECT_GROUP');
 
     // Subject group pagination is rendered
@@ -652,7 +652,7 @@ describe('AUD-05 CapabilitiesPage pagination completeness', () => {
       if (url.endsWith('/auth/me')) return jsonResponse(fullAdminAuth);
       if (url.includes('/capabilities')) {
         return jsonResponse({
-          items: [{ key: 'SUBJECT_GROUP_LEAD', description: 'Tổ trưởng', allowedScopeTypes: ['SUBJECT_GROUP'], isSystem: false, isActive: true }],
+          items: [{ key: 'ADDITIONAL_DUTY_ASSIGNMENT_MANAGE', description: 'Quản trị phân công kiêm nhiệm', allowedScopeTypes: ['SUBJECT_GROUP'], isSystem: false, isActive: true }],
           page: 1,
           pageSize: 100,
           total: 1,
@@ -686,7 +686,7 @@ describe('AUD-05 CapabilitiesPage pagination completeness', () => {
     renderApp('/quan-tri/quyen');
 
     await user.selectOptions(await screen.findByLabelText('Người nhận'), 'u-1');
-    await user.selectOptions(screen.getByLabelText('Quyền'), 'SUBJECT_GROUP_LEAD');
+    await user.selectOptions(screen.getByLabelText('Quyền'), 'ADDITIONAL_DUTY_ASSIGNMENT_MANAGE');
     await user.selectOptions(screen.getByLabelText('Phạm vi'), 'SUBJECT_GROUP');
 
     const resourceSelect = await screen.findByLabelText('Tổ chuyên môn');

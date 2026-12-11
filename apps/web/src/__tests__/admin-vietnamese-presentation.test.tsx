@@ -68,6 +68,7 @@ describe('P5-058 admin Vietnamese presentation', () => {
     });
     renderApp(routes[0]);
     fireEvent.click(await screen.findByRole('button', { name: 'Chọn teacher-test' }));
+    fireEvent.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
     fireEvent.click(await screen.findByRole('button', { name: /Kiểm tra quyền trước khi áp dụng/ }));
     if (status === 401) await screen.findByRole('heading', { name: 'Đăng nhập' }, { timeout: 5000 });
     else await screen.findByText('Chưa hoàn tất kiểm tra hoặc áp dụng quyền');
@@ -138,6 +139,7 @@ describe('P5-058 admin Vietnamese presentation', () => {
     });
     renderApp(routes[0]);
     fireEvent.click(await screen.findByRole('button', { name: 'Chọn teacher-test' }));
+    fireEvent.click(screen.getByRole('button', { name: /Mẫu trách nhiệm/i }));
     fireEvent.click(await screen.findByRole('button', { name: /Kiểm tra quyền trước khi áp dụng/ }));
     fireEvent.click(await screen.findByRole('button', { name: /Áp dụng Mẫu phân quyền/ }));
     expect(await screen.findByText(/Chưa áp dụng mẫu. Hãy kiểm tra quyền trước khi thử lại/)).toBeInTheDocument();

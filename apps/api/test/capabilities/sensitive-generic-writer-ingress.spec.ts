@@ -33,8 +33,9 @@ describe('P5-057 — guard is called at generic service write ingress', () => {
       id: '33333333-3333-4333-8333-333333333333',
       userId: holder, capabilityKey: 'AUDIT_VIEW', revokedAt: null,
     });
+    const lock = jest.fn().mockResolvedValue([{ id: holder }]);
     const transaction = jest.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
-      fn({ capabilityGrant: { findUnique, update } }));
+      fn({ $queryRaw: lock, capabilityGrant: { findUnique, update } }));
     const service = new CapabilitiesService({
       $transaction: transaction,
     } as never, { write: jest.fn() } as never);
@@ -42,7 +43,10 @@ describe('P5-057 — guard is called at generic service write ingress', () => {
       '33333333-3333-4333-8333-333333333333', {} as never,
       admin, { requestId: 'b1-negative' } as never,
     )).rejects.toThrow(ForbiddenException);
-    expect(findUnique).toHaveBeenCalledTimes(1);
+    expect(findUnique).toHaveBeenCalledTimes(2);
+    expect(lock).toHaveBeenCalledTimes(1);
+    expect(findUnique.mock.invocationCallOrder[0]).toBeLessThan(lock.mock.invocationCallOrder[0]);
+    expect(lock.mock.invocationCallOrder[0]).toBeLessThan(findUnique.mock.invocationCallOrder[1]);
     expect(update).not.toHaveBeenCalled();
   });
   it('closes bootstrap CLI issuance after B1 cutover without DB access', async () => {
