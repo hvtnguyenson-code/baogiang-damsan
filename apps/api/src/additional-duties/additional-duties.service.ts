@@ -165,6 +165,15 @@ export class AdditionalDutiesService {
     });
   }
 
+  async personnelOptions() {
+    const staff = await this.prisma.staffProfile.findMany({
+      select: { id: true, displayName: true, staffCode: true, user: { select: { username: true } } },
+      orderBy: [{ displayName: 'asc' }, { id: 'asc' }],
+    });
+    return { items: staff.map(person => ({ id: person.id, displayName: person.displayName,
+      label: person.displayName + ' — ' + (person.staffCode ?? person.user.username) })) };
+  }
+
   async listAssignments(query: ListDutyAssignmentsDto, authorizationWhere: Prisma.StaffAdditionalDutyAssignmentWhereInput): Promise<StaffAdditionalDutyAssignmentListResponse> {
     const activeAt = query.activeAt ? new Date(query.activeAt) : undefined;
     const where: Prisma.StaffAdditionalDutyAssignmentWhereInput = {

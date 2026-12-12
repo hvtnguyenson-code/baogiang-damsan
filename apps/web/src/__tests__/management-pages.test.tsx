@@ -40,11 +40,10 @@ describe('Phase 01 management pages', () => {
     await user.selectOptions(screen.getByLabelText('Tổ cần giao chức trách'), 'g1');
     await user.selectOptions(await screen.findByLabelText('Chọn tổ trưởng'), 'u1');
     await user.click(screen.getByLabelText('Toán', { selector: 'input[type="checkbox"]' }));
-    expect(screen.getByRole('button', { name: 'Xác nhận bổ nhiệm tổ trưởng' })).toBeDisabled();
-    await user.click(screen.getByLabelText(/Xác nhận bổ nhiệm theo quyết định/));
-    await user.click(screen.getByRole('button', { name: 'Xác nhận bổ nhiệm tổ trưởng' }));
+    expect(screen.getByRole('button', { name: 'Bổ nhiệm tổ trưởng' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Bổ nhiệm tổ trưởng' }));
     expect(await screen.findByText('Tổ trưởng hiện tại:')).toBeInTheDocument();
-    await user.click(screen.getByLabelText(/Xác nhận miễn nhiệm theo quyết định/));
+    await user.click(screen.getByLabelText(/Xác nhận miễn nhiệm tổ trưởng hiện tại/));
     await user.click(screen.getByRole('button', { name: 'Xác nhận miễn nhiệm tổ trưởng' }));
     await waitFor(() => expect(screen.getByLabelText('Chọn tổ trưởng')).toBeInTheDocument());
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/api/users'))).toBe(false);
@@ -223,10 +222,32 @@ describe('Phase 01 management pages', () => {
     expect(await screen.findByText(/dữ liệu xung đột/i)).toBeInTheDocument(); expect(screen.queryByText(/đã cập nhật trạng thái tài khoản/i)).not.toBeInTheDocument();
   });
 
+  it('PHT assigns duties without USER_MANAGE or an account-list request', async () => {
+    const capabilities = auth({ key: 'ADDITIONAL_DUTY_ASSIGNMENT_MANAGE', scope: 'SCHOOL_WIDE' }, { key: 'SUBJECT_GROUP_MANAGE', scope: 'SCHOOL_WIDE' });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/auth/me')) return jsonResponse(capabilities);
+      if (url.endsWith('/staff-additional-duty-assignments/personnel-options')) return jsonResponse({ items: [{ id: 'staff-1', displayName: 'Giáo viên thử', label: 'Giáo viên thử — gv01' }] });
+      if (url.includes('/additional-duty-definitions/options')) return jsonResponse(page([{ id: 'duty-1', code: 'DUTY', name: 'Kiêm nhiệm', isActive: true }]));
+      if (url.endsWith('/staff-additional-duty-assignments') && init?.method === 'POST') return jsonResponse({ id: 'new' }, 201);
+      if (url.includes('/staff-additional-duty-assignments') || url.includes('/subject-groups')) return jsonResponse(page());
+      return jsonResponse({});
+    });
+    vi.stubGlobal('fetch', fetchMock); const user = userEvent.setup(); renderApp('/quan-tri/kiem-nhiem/phan-cong');
+    await user.click(await screen.findByRole('button', { name: 'Tạo phân công' }));
+    const form = screen.getByRole('heading', { name: 'Tạo phân công kiêm nhiệm' }).closest('form')!;
+    await within(form).findByRole('option', { name: 'Giáo viên thử — gv01' });
+    await user.selectOptions(within(form).getByLabelText('Nhân sự'), 'staff-1');
+    await user.selectOptions(within(form).getByLabelText('Loại kiêm nhiệm'), 'duty-1');
+    await user.click(within(form).getByRole('button', { name: 'Lưu phân công' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/staff-additional-duty-assignments', expect.objectContaining({ method: 'POST', body: JSON.stringify({ staffProfileId: 'staff-1', dutyDefinitionId: 'duty-1', scopeType: 'SCHOOL_WIDE' }) })));
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/api/users'))).toBe(false);
+  });
+
   it('clears an existing duty note with null on update', async () => {
     const assignment = { id: 'a1', staffProfileId: 'staff-1', dutyDefinitionId: 'duty-1', scopeType: 'SCHOOL_WIDE', scopeResourceId: null, validFrom: '2026-01-01T00:00:45.678Z', validUntil: null, note: 'Ghi chú cũ' };
-    const capabilities = auth({ key: 'ADDITIONAL_DUTY_ASSIGNMENT_MANAGE', scope: 'SCHOOL_WIDE' }, { key: 'ADDITIONAL_DUTY_CATALOG_MANAGE', scope: 'SCHOOL_WIDE' }, { key: 'USER_MANAGE', scope: 'SCHOOL_WIDE' }, { key: 'SUBJECT_GROUP_MANAGE', scope: 'SCHOOL_WIDE' });
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => { const url = String(input); if (url.endsWith('/auth/me')) return jsonResponse(capabilities); if (url.endsWith('/staff-additional-duty-assignments/a1') && init?.method === 'PATCH') return jsonResponse({ ...assignment, note: null }); if (url.includes('/staff-additional-duty-assignments')) return jsonResponse(page([assignment])); if (url.includes('/additional-duty-definitions/options') || url.includes('/additional-duty-definitions')) return jsonResponse(page([{ id: 'duty-1', code: 'DUTY', name: 'Kiêm nhiệm cũ', description: null, category: 'Nghiệp vụ', sortOrder: 0, isActive: false, validFrom: '2026-01-01T00:00:00.000Z', validUntil: null }])); if (url.includes('/users')) return jsonResponse(page([{ id: 'u1', username: 'gv01', status: 'ACTIVE', profile: { id: 'staff-1', displayName: 'Giáo viên thử' } }])); if (url.includes('/subject-groups')) return jsonResponse(page()); return jsonResponse({}); });
+    const capabilities = auth({ key: 'ADDITIONAL_DUTY_ASSIGNMENT_MANAGE', scope: 'SCHOOL_WIDE' }, { key: 'ADDITIONAL_DUTY_CATALOG_MANAGE', scope: 'SCHOOL_WIDE' }, { key: 'SUBJECT_GROUP_MANAGE', scope: 'SCHOOL_WIDE' });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => { const url = String(input); if (url.endsWith('/auth/me')) return jsonResponse(capabilities); if (url.endsWith('/staff-additional-duty-assignments/a1') && init?.method === 'PATCH') return jsonResponse({ ...assignment, note: null }); if (url.endsWith('/staff-additional-duty-assignments/personnel-options')) return jsonResponse({ items: [{ id: 'staff-1', displayName: 'Giáo viên thử', label: 'Giáo viên thử — gv01' }] }); if (url.includes('/staff-additional-duty-assignments')) return jsonResponse(page([assignment])); if (url.includes('/additional-duty-definitions/options') || url.includes('/additional-duty-definitions')) return jsonResponse(page([{ id: 'duty-1', code: 'DUTY', name: 'Kiêm nhiệm cũ', description: null, category: 'Nghiệp vụ', sortOrder: 0, isActive: false, validFrom: '2026-01-01T00:00:00.000Z', validUntil: null }])); if (url.includes('/users')) return jsonResponse(page([{ id: 'u1', username: 'gv01', status: 'ACTIVE', profile: { id: 'staff-1', displayName: 'Giáo viên thử' } }])); if (url.includes('/subject-groups')) return jsonResponse(page()); return jsonResponse({}); });
     vi.stubGlobal('fetch', fetchMock); const user = userEvent.setup(); renderApp('/quan-tri/kiem-nhiem/phan-cong');
     await user.click(await screen.findByRole('button', { name: 'Sửa hiệu lực' }));
     await user.clear(screen.getByLabelText('Ghi chú'));

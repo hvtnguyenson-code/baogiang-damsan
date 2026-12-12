@@ -15,6 +15,7 @@ import type {
 } from '@baogiang/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { pickWorkingYear, useWorkingYear } from '../lib/working-year';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { InlineAlert } from '../components/ui/feedback';
@@ -92,6 +93,7 @@ export function TimetableAdminPage() {
       return next;
     });
   };
+  const working = useWorkingYear();
   const [selectedYearId, setSelectedYearId] = useState<string>('');
 
   // 1. Load Academic Years
@@ -101,7 +103,7 @@ export function TimetableAdminPage() {
   });
 
   const academicYears = yearsQuery.data?.items ?? [];
-  const currentYearId = selectedYearId || (academicYears.length > 0 ? academicYears[0].id : '');
+  const currentYearId = academicYears.some(year => year.id === selectedYearId) ? selectedYearId : pickWorkingYear(academicYears, working, academicYears[0]?.id);
 
   // 2. Load Profiles for import
   const profilesQuery = useQuery({
@@ -133,8 +135,9 @@ export function TimetableAdminPage() {
                 id="academic-year-select"
                 label="Chuyển năm học"
                 value={currentYearId}
-                onChange={(e) => setSelectedYearId(e.target.value)}
+                onChange={(e) => { working.selectYear(e.target.value); setSelectedYearId(e.target.value); }}
               >
+                <option value="">Chọn năm học</option>
                 {academicYears.map((year) => (
                   <option key={year.id} value={year.id}>
                     {year.name} ({year.code})
@@ -155,6 +158,8 @@ export function TimetableAdminPage() {
           title="Chưa có năm học nào"
           message="Vui lòng tạo năm học trong Cấu trúc năm học trước khi quản trị thời khóa biểu."
         />
+      ) : !currentYearId ? (
+        <EmptyState title="Chọn năm học" message="Chọn năm học để làm việc với thời khóa biểu và khung tiết." />
       ) : (
         <>
           {/* Secondary Navigation Tabs */}

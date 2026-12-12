@@ -237,13 +237,12 @@ export async function runB1LocalBrowserAcceptance(fixture: Fixture) {
           await panel.getByLabel('Tổ cần giao chức trách', { exact: true }).selectOption(appointmentGroup.id);
           await panel.getByLabel('Chọn tổ trưởng', { exact: true }).selectOption(createdTeacher.id);
           await panel.getByRole('checkbox', { name: subject.name, exact: true }).check();
-          await panel.getByLabel(/Xác nhận bổ nhiệm theo quyết định/).check();
           const appoint = page.waitForResponse(r => new URL(r.url()).pathname === '/api/role-appointments/subject-leader-commands' && r.request().method() === 'POST');
-          await panel.getByRole('button', { name: 'Xác nhận bổ nhiệm tổ trưởng', exact: true }).click();
+          await panel.getByRole('button', { name: 'Bổ nhiệm tổ trưởng', exact: true }).click();
           browserExpect((await appoint).status()).toBe(200);
           await browserExpect(panel.getByText('Tổ trưởng hiện tại:')).toBeVisible({ timeout: 15_000 });
           await capture(page, folder, 'pht-subject-leader');
-          await panel.getByLabel(/Xác nhận miễn nhiệm theo quyết định/).check();
+          await panel.getByLabel(/Xác nhận miễn nhiệm tổ trưởng hiện tại/).check();
           const dismiss = page.waitForResponse(r => new URL(r.url()).pathname === '/api/role-appointments/subject-leader-commands' && r.request().method() === 'POST');
           await panel.getByRole('button', { name: 'Xác nhận miễn nhiệm tổ trưởng', exact: true }).click();
           browserExpect((await dismiss).status()).toBe(200);

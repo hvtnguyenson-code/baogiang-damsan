@@ -1,3 +1,4 @@
+import { pickWorkingYear, useWorkingYear } from '../lib/working-year';
 import type {
   AcademicYearRecord,
   CivilDateString,
@@ -49,6 +50,8 @@ export function MakeupSchedulingPage() {
   const hasAccess = isSchoolWide || subjectGrants.length > 0;
 
   const [years, setYears] = useState<Array<Pick<AcademicYearRecord, 'id' | 'code' | 'name'>>>([]);
+  const working = useWorkingYear();
+  const initialWorking = useRef(working).current;
   const [academicYearId, setAcademicYearId] = useState('');
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>(() => {
     if (!isSchoolWide && subjectGrants.length > 0) {
@@ -125,9 +128,7 @@ export function MakeupSchedulingPage() {
         if (!active) return;
         if (!Array.isArray(res.years)) throw new Error('Không xác minh được danh sách năm học trong phạm vi điều hành.');
         setYears(res.years);
-        if (res.years.length > 0) {
-          setAcademicYearId(res.years[0].id);
-        }
+        setAcademicYearId(pickWorkingYear(res.years, initialWorking, res.years[0]?.id));
       })
       .catch((caught) => {
         if (active) setError(transportError(caught));
@@ -136,10 +137,18 @@ export function MakeupSchedulingPage() {
         if (active) setBusy(null);
       });
     return () => { active = false; };
-  }, [hasAccess]);
+  }, [hasAccess, initialWorking]);
 
   useEffect(() => {
-    if (!academicYearId || !hasAccess) return;
+    if (!academicYearId || !hasAccess) {
+      loadSeqRef.current += 1;
+      setSchedules([]);
+      setCandidates([]);
+      setCandidatesStatus('UNVERIFIED');
+      setLoadingSchedules(false);
+      setBusy(null);
+      return;
+    }
     const effectiveSubjectId = !isSchoolWide
       ? (selectedSubjectId || (subjectGrants[0]?.resourceId ?? ''))
       : selectedSubjectId;
@@ -156,6 +165,11 @@ export function MakeupSchedulingPage() {
     setError('');
     setCandidateError('');
     setScheduleError('');
+    setSchedules([]);
+    setCandidates([]);
+    setCandidatesBlockedFindings([]);
+    setReversalScheduleId(null);
+    setReversalReason('');
 
     // AR-04: Clear previous candidate selection immediately at reload start so it is NOT actionable while unverified
     setSelectedCandidate(null);
@@ -270,7 +284,7 @@ export function MakeupSchedulingPage() {
   }, [selectedCandidate, academicYearId, targetCivilDate]);
 
   function handleSelectCandidate(candidate: MakeupTeachingCandidateRecord) {
-    if (candidatesStatus !== 'PASS') return;
+    if (!academicYearId || busy !== null || candidatesStatus !== 'PASS') return;
     setSelectedCandidate({
       sourceNormalOccurrenceKey: candidate.sourceNormalOccurrenceKey,
       sourceCivilDate: candidate.originalCivilDate,
@@ -290,7 +304,7 @@ export function MakeupSchedulingPage() {
   }
 
   function handleStartReplacement(schedule: MakeupTeachingScheduleRecord) {
-    if (candidatesStatus !== 'PASS') return;
+    if (!academicYearId || schedule.academicYearId !== academicYearId || busy !== null || candidatesStatus !== 'PASS') return;
     const origDate = schedule.originalCivilDate.slice(0, 10) as CivilDateString;
     const sourceKey = `NORMAL:${schedule.originalTimetableEntryId}:${origDate}`;
     setReplacesSchedule(schedule);
@@ -323,7 +337,7 @@ export function MakeupSchedulingPage() {
 
   async function handleCreateSchedule(e: React.FormEvent) {
     e.preventDefault();
-    if (!selectedCandidate || candidatesStatus !== 'PASS' || !academicYearId || !eligible || command.current?.key !== selectionKey) return;
+    if (busy !== null || !selectedCandidate || candidatesStatus !== 'PASS' || !academicYearId || !eligible || command.current?.key !== selectionKey) return;
 
     if (!targetCivilDate.trim()) {
       setError('Vui lòng chọn ngày dạy bù dự kiến.');
@@ -360,7 +374,7 @@ export function MakeupSchedulingPage() {
   }
 
   async function previewSchedule() {
-    if (!selectedCandidate || candidatesStatus !== 'PASS' || !targetCivilDate || !targetTimeSlotDefinitionId || !scheduledTeacherUserId) return;
+    if (busy !== null || !academicYearId || !selectedCandidate || candidatesStatus !== 'PASS' || !targetCivilDate || !targetTimeSlotDefinitionId || !scheduledTeacherUserId) return;
     const marker = ++previewSequence.current;
     const key = selectionKey;
     const input: CreateMakeupScheduleInput = { academicYearId, sourceNormalOccurrenceKey: selectedCandidate.sourceNormalOccurrenceKey,
@@ -381,6 +395,7 @@ export function MakeupSchedulingPage() {
   }
 
   async function handleReverseSchedule(schedule: MakeupTeachingScheduleRecord) {
+    if (!academicYearId || schedule.academicYearId !== academicYearId || busy !== null || !schedules.some(row => row.id === schedule.id)) return;
     if (!reversalReason.trim()) {
       setError('Vui lòng nhập lý do đảo lịch.');
       return;
@@ -422,6 +437,7 @@ export function MakeupSchedulingPage() {
   }
 
   const filteredSchedules = schedules.filter((s) => {
+    if (!academicYearId || s.academicYearId !== academicYearId) return false;
     if (statusFilter === 'ALL') return true;
     return s.status === statusFilter;
   });
@@ -442,8 +458,19 @@ export function MakeupSchedulingPage() {
             label="Năm học"
             id="academic-year-select"
             value={academicYearId}
-            onChange={(e) => setAcademicYearId(e.target.value)}
+            disabled={busy === 'submitting' || busy === 'reversing'}
+            onChange={(e) => {
+              loadSeqRef.current += 1;
+              previewSequence.current += 1;
+              command.current = null;
+              setSchedules([]); setCandidates([]); setCandidatesStatus('UNVERIFIED');
+              setCandidatesBlockedFindings([]); setReversalScheduleId(null); setReversalReason('');
+              handleCancelSelection(); setConsequence(null); setPreviewing(false); setLoadingOptions(false);
+              setLoadingSchedules(false); setCandidateError(''); setScheduleError(''); setError(''); setSuccess('');
+              working.selectYear(e.target.value); setAcademicYearId(e.target.value);
+            }}
           >
+            <option value="">Chọn năm học</option>
             {years.map((y) => (
               <option key={y.id} value={y.id}>{y.name} ({y.code})</option>
             ))}
@@ -454,6 +481,7 @@ export function MakeupSchedulingPage() {
               label="Lọc theo môn học"
               id="subject-select"
               value={selectedSubjectId}
+              disabled={busy === 'submitting' || busy === 'reversing'}
               onChange={(e) => setSelectedSubjectId(e.target.value)}
             >
               <option value="">Tất cả môn học (toàn trường)</option>
@@ -466,6 +494,7 @@ export function MakeupSchedulingPage() {
               label="Môn học được phân công"
               id="subject-select"
               value={selectedSubjectId}
+              disabled={busy === 'submitting' || busy === 'reversing'}
               onChange={(e) => setSelectedSubjectId(e.target.value)}
               required
             >
@@ -756,7 +785,7 @@ export function MakeupSchedulingPage() {
                         <div style={{ display: 'flex', gap: '4px' }}>
                           <Button
                             type="button"
-                            disabled={busy === 'reversing'}
+                            disabled={busy !== null || !academicYearId || s.academicYearId !== academicYearId}
                             onClick={() => handleReverseSchedule(s)}
                           >
                             Xác nhận đảo

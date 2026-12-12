@@ -4,6 +4,8 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../auth/auth-context';
 import { LogoutNotice } from '../auth/logout-notice';
 import { Button } from '../components/ui/button';
+import { WorkingYearProvider } from '../components/WorkingYearProvider';
+import { hasSchoolCapability } from '../lib/capabilities';
 import { getAccessibleNavigationFamilies, type AccessibleFamily } from '../lib/navigation-registry';
 
 export function AppLayout() {
@@ -286,7 +288,10 @@ export function AppLayout() {
         )}
       </nav>
       <main id="main-content" className="page-width main-content" tabIndex={-1}>
-        <Outlet />
+        <WorkingYearProvider key={auth.auth?.user.id ?? 'anonymous'} userId={auth.auth?.user.id ?? ''}
+          enabled={hasSchoolCapability(auth.auth?.capabilities ?? [], 'APPROVAL_VICE_PRINCIPAL')}>
+          <Outlet />
+        </WorkingYearProvider>
       </main>
       <footer className="site-footer">
         <div className="page-width">

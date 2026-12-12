@@ -255,6 +255,27 @@ integration('GddpWorkbookImport (PostgreSQL integration P4-073)', () => {
     };
   }
 
+  it('imports by full name with no staff code and preserves exact staffing identity', async () => {
+    const env = await createValidEnvironment();
+    await h.prisma.staffProfile.update({ where: { userId: env.teacher.id }, data: { staffCode: null } });
+    env.authorityEvidence.resolvedTeachers[0] = { ...env.authorityEvidence.resolvedTeachers[0]!, staffCode: null, enteredTeacherIdentifier: 'Nguyễn Văn Địa Phương' };
+    const result = await service.importGddpDraftPackage(env.teacher.id, 'cmd-gddp-name-only', env.draftPackage, env.bootstrapContext, env.authorityEvidence);
+    expect(result.staffingCount).toBe(1);
+    const occurrence = await h.prisma.plannedProgrammeOccurrence.findFirstOrThrow({ where: { programmePlanVersionId: result.programmePlanVersionId } });
+    const slot = await h.prisma.plannedOccurrenceSlot.findFirstOrThrow({ where: { plannedProgrammeOccurrenceId: occurrence.id } });
+    const staff = await h.prisma.plannedSlotStaffing.findMany({ where: { plannedOccurrenceSlotId: slot.id } });
+    expect(staff.map(row => row.teacherUserId)).toEqual([env.teacher.id]);
+  });
+
+  it('rejects a name that becomes ambiguous between preview and confirmation', async () => {
+    const env = await createValidEnvironment();
+    env.authorityEvidence.resolvedTeachers[0] = { ...env.authorityEvidence.resolvedTeachers[0]!, enteredTeacherIdentifier: 'Nguyễn Văn Địa Phương' };
+    const second = await h.actor();
+    await h.prisma.staffProfile.update({ where: { userId: second.id }, data: { displayName: 'Nguyễn Văn Địa Phương', isTeachingStaff: true } });
+    await expect(service.importGddpDraftPackage(env.teacher.id, 'cmd-gddp-name-ambiguous', env.draftPackage, env.bootstrapContext, env.authorityEvidence)).rejects.toThrow();
+    expect(await h.prisma.programmeMaster.count({ where: { academicYearId: env.year.id } })).toBe(0);
+  });
+
   it('atomically creates GDDP DRAFT package with GRADE occurrence and supports idempotent replay', async () => {
     const env = await createValidEnvironment();
 

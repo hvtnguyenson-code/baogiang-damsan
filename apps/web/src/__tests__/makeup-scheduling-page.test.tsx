@@ -303,6 +303,18 @@ describe('MakeupSchedulingPage', () => {
     });
   });
 
+  it('clearing the working year removes old rows and any pending reversal', async () => {
+    const fetchMock = createFetchMock(schoolWideAuth);
+    vi.stubGlobal('fetch', fetchMock);
+    renderApp('/quan-tri/lich-day-bu');
+    fireEvent.click(await screen.findByRole('button', { name: 'Đảo lịch' }));
+    fireEvent.change(screen.getByPlaceholderText(/lý do đảo lịch/i), { target: { value: 'Lý do cũ' } });
+    fireEvent.change(screen.getByLabelText('Năm học'), { target: { value: '' } });
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Xác nhận đảo' })).not.toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'Đảo lịch' })).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([url, init]) => String(url).includes('/reverse') && init?.method === 'POST')).toBe(false);
+  });
+
   it('reverses active schedule', async () => {
     const fetchMock = createFetchMock(schoolWideAuth);
     vi.stubGlobal('fetch', fetchMock);

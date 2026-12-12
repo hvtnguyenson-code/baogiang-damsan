@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { BusinessConfigurationResource, BusinessPolicyVersionRecord } from '@baogiang/contracts';
+import type { BusinessPolicyVersionRecord } from '@baogiang/contracts';
 import { businessConfigurationApi } from '../lib/business-configuration-api';
-import { OperationalStartResourceEditor, WorkloadAdjustmentEditorV2, validateWorkloadAdjustmentPayloadV2 } from '../lib/business-policy-ui-registry';
+import { WorkloadAdjustmentEditorV2, validateWorkloadAdjustmentPayloadV2 } from '../lib/business-policy-ui-registry';
 import { Button } from './ui/button';
 import { FormField } from './ui/form-field';
-import { MutationNotice, PageLoading, QueryFailure } from './ui/management';
+import { MutationNotice, PageLoading, QueryFailure, SelectField } from './ui/management';
+import { pickWorkingYear, useWorkingYear } from '../lib/working-year';
 
 function ConfigurationForm({ academicYearId, businessDate, version }: {
   academicYearId: string; businessDate: string; version: BusinessPolicyVersionRecord | null;
@@ -42,8 +43,20 @@ function ConfigurationForm({ academicYearId, businessDate, version }: {
 }
 
 export function SchoolWorkloadConfiguration() {
-  const [year, setYear] = useState<BusinessConfigurationResource>({ kind: 'ACADEMIC_YEAR', academicYearId: '' });
-  const id = year.kind === 'ACADEMIC_YEAR' ? year.academicYearId : '';
+  const working = useWorkingYear();
+  const [yearId, setYearId] = useState('');
+  const years = useQuery({ queryKey: ['school-workload-year-options'], queryFn: async () => {
+    const first = await businessConfigurationApi.getAcademicYearOptions(1, 100);
+    const items = [...first.items];
+    for (let page = 2; items.length < first.total; page++) {
+      const next = await businessConfigurationApi.getAcademicYearOptions(page, 100);
+      if (!next.items.length) break;
+      items.push(...next.items);
+    }
+    return items;
+  }});
+  const options = years.data ?? [];
+  const id = options.some(year => year.id === yearId) ? yearId : pickWorkingYear(options, working);
   const config = useQuery({
     queryKey: ['school-workload-configuration', id],
     queryFn: () => businessConfigurationApi.getWorkloadConfiguration(id),
@@ -52,7 +65,9 @@ export function SchoolWorkloadConfiguration() {
   return <section className="form-card form-card-body" aria-labelledby="school-workload-config-heading">
     <h2 id="school-workload-config-heading">Cấu hình định mức và kiêm nhiệm</h2>
     <p>Chọn năm học, nhập định mức và quy tắc giảm tiết, rồi lưu. Hệ thống dùng trực tiếp cấu hình này để tính thống kê tiết dạy.</p>
-    <OperationalStartResourceEditor resource={year} onChange={setYear} />
+    {years.isPending ? <PageLoading /> : years.isError ? <QueryFailure error={years.error} retry={() => void years.refetch()} /> : <SelectField id="school-workload-year" label="Năm học áp dụng" value={id} onChange={e => { working.selectYear(e.target.value); setYearId(e.target.value); }}>
+      <option value="">Chọn năm học</option>{options.map(year => <option key={year.id} value={year.id}>{year.name} ({year.code})</option>)}
+    </SelectField>}
     {id && (config.isPending ? <PageLoading /> : config.isError ? <QueryFailure error={config.error} retry={() => void config.refetch()} /> :
       <ConfigurationForm key={id + ':' + (config.data.version?.id ?? 'initial')} academicYearId={id} businessDate={config.data.businessDate} version={config.data.version} />)}
   </section>;

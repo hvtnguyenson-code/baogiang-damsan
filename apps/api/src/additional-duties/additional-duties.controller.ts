@@ -84,6 +84,13 @@ export class DutyAssignmentsController {
     return this.service.listAssignments(query, authorizationWhere);
   }
 
+  @Get('personnel-options')
+  @UseGuards(SessionAuthGuard)
+  async personnelOptions(@Req() request: AuthenticatedRequest) {
+    await this.access.requireCreate(request, 'SCHOOL_WIDE');
+    return this.service.personnelOptions();
+  }
+
   @Post()
   @UseGuards(SessionAuthGuard, CsrfOriginGuard)
   async create(@Body() dto: CreateDutyAssignmentDto, @Req() request: AuthenticatedRequest): Promise<StaffAdditionalDutyAssignmentRecord> {

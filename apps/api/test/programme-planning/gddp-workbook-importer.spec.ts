@@ -407,6 +407,31 @@ describe('GddpWorkbookImporterService & Regression Matrix (P4-073)', () => {
     expect(res.rows[0]!.resolvedCandidateCount).toBe(1);
   });
 
+  it('accepts full name or username without requiring a personnel code', async () => {
+    const teacher = { ...teacherA, profile: { ...teacherA.profile, staffCode: null } };
+    mockPrisma.user.findMany.mockImplementation(async () => [teacher, teacherB]);
+    for (const identifier of ['  NGUYỄN  VĂN A  ', 'nguyenvana', 'Nguyễn Văn A']) {
+      mockParser.parse.mockResolvedValue(createMockGddpWorkbook([['10', '1', '1', 'Chủ đề', identifier]]));
+      const res = await importerService.preview(dummyFile, academicYearId);
+      expect(res.canConfirm).toBe(true);
+      expect(res.rows[0]!.resolvedTeachers).toEqual([{ staffCode: null, matchedUserId: teacher.id, displayName: teacher.profile.displayName }]);
+    }
+  });
+
+  it('rejects ambiguous names and mixed identifiers referring to the same teacher', async () => {
+    const duplicate = { ...teacherB, profile: { ...teacherB.profile, displayName: teacherA.profile.displayName } };
+    mockPrisma.user.findMany.mockResolvedValue([teacherA, duplicate]);
+    mockParser.parse.mockResolvedValue(createMockGddpWorkbook([['10', '1', '1', 'Chủ đề', teacherA.profile.displayName]]));
+    let res = await importerService.preview(dummyFile, academicYearId);
+    expect(res.canConfirm).toBe(false);
+    expect(res.issues.some(i => i.code === 'TEACHER_STAFF_CODE_AMBIGUOUS')).toBe(true);
+    mockPrisma.user.findMany.mockResolvedValue([teacherA, teacherB]);
+    mockParser.parse.mockResolvedValue(createMockGddpWorkbook([['10', '1', '1', 'Chủ đề', 'GV01; nguyenvana']]));
+    res = await importerService.preview(dummyFile, academicYearId);
+    expect(res.canConfirm).toBe(false);
+    expect(res.issues.some(i => i.code === 'DUPLICATE_RESOLVED_TEACHER')).toBe(true);
+  });
+
   // 2. Multi-period row
   it('2. handles multi-period row (PPCT = 2,3,4) cleanly', async () => {
     mockMarkerService.findRetainedMarkers.mockResolvedValue([

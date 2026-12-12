@@ -51,6 +51,23 @@ integration('Additional duties API (isolated PostgreSQL integration)', () => {
     expect((await catalog.agent.get('/api/additional-duty-definitions/options?isActive=false')).status).toBe(400);
   });
 
+  it('permits school-wide duty personnel lookup without USER_MANAGE; excludes scoped and catalog-only actors', async () => {
+    const refs = await fixtures();
+    const path = '/api/staff-additional-duty-assignments/personnel-options';
+    const school = await h.actor({ grants: [{ capabilityKey: 'ADDITIONAL_DUTY_ASSIGNMENT_MANAGE' }] });
+    const group = await h.actor({ grants: [{ capabilityKey: 'ADDITIONAL_DUTY_ASSIGNMENT_MANAGE', scopeType: 'SUBJECT_GROUP', scopeResourceId: refs.groupA }] });
+    const catalog = await h.actor({ grants: [{ capabilityKey: 'ADDITIONAL_DUTY_CATALOG_MANAGE' }] });
+    const firstLogin = await h.actor({ grants: [{ capabilityKey: 'ADDITIONAL_DUTY_ASSIGNMENT_MANAGE' }], mustChangePassword: true });
+    expect((await request(h.app.getHttpServer()).get(path)).status).toBe(401);
+    for (const actor of [group, catalog, firstLogin, await h.actor()]) expect((await actor.agent.get(path)).status).toBe(403);
+    const options = await school.agent.get(path);
+    expect(options.status).toBe(200);
+    expect(options.body.items).toContainEqual({ id: refs.staffProfileId, displayName: 'Staff', label: expect.stringMatching(/^Staff — /) });
+    expect(options.body.items.every((item: object) => Object.keys(item).sort().join(',') === 'displayName,id,label')).toBe(true);
+    const created = await school.agent.post('/api/staff-additional-duty-assignments').set('Origin', testOrigin).send({ staffProfileId: refs.staffProfileId, dutyDefinitionId: refs.definitionId, scopeType: 'SCHOOL_WIDE' });
+    expect(created.status).toBe(201);
+  });
+
   it('strictly filters definitions by false and effectiveAt and validates normalized fields', async () => {
     const manager = await h.actor({ grants: [{ capabilityKey: 'ADDITIONAL_DUTY_CATALOG_MANAGE' }] });
     await h.prisma.additionalDutyDefinition.createMany({ data: [

@@ -105,6 +105,7 @@ test.describe('P5-052: Task-Oriented Workspace & Information Architecture Screen
       }),
     );
 
+    await page.route('**/api/academic-years?*', route => route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 100 } }));
     await page.route('**/api/data-readiness/summary*', (route) =>
       route.fulfill({ json: { academicYear: null, overallStatus: 'NO_DATA', overallStatusLabel: 'Chưa có dữ liệu năm học' } }),
     );
@@ -120,7 +121,9 @@ test.describe('P5-052: Task-Oriented Workspace & Information Architecture Screen
     await page.goto('/');
     await expect(page.getByRole('heading', { name: /chào thầy lê văn cường/i })).toBeVisible();
     await expect(page.getByText(/có 6 báo cáo chờ phê duyệt/i)).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Thiết lập và vận hành chuyên môn dành cho PHT' })).toContainText('Chưa có dữ liệu năm học');
+    await expect(page.getByRole('region', { name: 'Thiết lập năm học', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Phân công chuyên môn', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Điều hành chuyên môn', exact: true })).toContainText('Chưa có dữ liệu năm học');
     await assertNoSeriousAxeViolations(page);
 
     const viewports = [
@@ -139,7 +142,7 @@ test.describe('P5-052: Task-Oriented Workspace & Information Architecture Screen
 
     // Capture dropdown expanded state at 1366x768
     await page.setViewportSize({ width: 1366, height: 768 });
-    await page.getByRole('button', { name: /dữ liệu năm học/i }).click();
+    await page.getByRole('button', { name: /thiết lập năm học/i }).click();
     await prepareScreenshot(page);
     await page.screenshot({
       path: path.join(screenshotsDir, 'mock-pht-dropdown-open-1366x768.png'),
@@ -188,7 +191,8 @@ test.describe('P5-052: Task-Oriented Workspace & Information Architecture Screen
     await page.goto('/');
     await expect(page.getByRole('heading', { name: /chào trần văn quản trị/i })).toBeVisible();
 
-    await expect(page.getByRole('region', { name: 'Thiết lập vận hành dành cho Admin' })).toContainText('Chưa có dữ liệu năm học');
+    await expect(page.getByRole('region', { name: 'Quản trị', exact: true })).toContainText('Người dùng');
+    await expect(page.getByRole('region', { name: 'Quản trị', exact: true })).toContainText('Quản trị nâng cao');
 
     // Desktop 1366 and 1440
     for (const vp of [{ width: 1366, height: 768 }, { width: 1440, height: 900 }]) {

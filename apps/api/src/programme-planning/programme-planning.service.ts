@@ -1,3 +1,4 @@
+import { matchesProgrammeTeacherIdentifier } from './programme-teacher-identity';
 import {
   BadRequestException,
   ConflictException,
@@ -253,7 +254,8 @@ export interface GddpImportMarkerEvidence {
 
 export interface GddpImportResolvedTeacherEvidence {
   sourceRowNumber: number;
-  staffCode: string;
+  staffCode: string | null;
+  enteredTeacherIdentifier?: string;
   matchedUserId: string;
   displayName: string;
 }
@@ -2754,7 +2756,7 @@ export class ProgrammePlanningService {
       }
     }
 
-    // H. Resolved teachers: active, teaching staff, matching staffCode
+    // H. Resolved teachers: active, teaching staff, same exact identity as preview
     if (evidence.resolvedTeachers && evidence.resolvedTeachers.length > 0) {
       const activeTeachingUsers = await tx.user.findMany({
         where: {
@@ -2765,25 +2767,22 @@ export class ProgrammePlanningService {
       });
 
       for (const item of evidence.resolvedTeachers) {
-        const normCode = item.staffCode.trim().toLowerCase();
-        const matched = activeTeachingUsers.filter((u) => {
-          if (!u.profile?.staffCode) return false;
-          return u.profile.staffCode.trim().toLowerCase() === normCode;
-        });
+        const identifier = item.enteredTeacherIdentifier ?? item.staffCode;
+        const matched = identifier ? activeTeachingUsers.filter(u => matchesProgrammeTeacherIdentifier(u, identifier)) : [];
 
         if (matched.length === 0) {
           throw new ConflictException(
-            `Giáo viên với mã '${item.staffCode}' tại dòng ${item.sourceRowNumber} không còn là nhân sự giảng dạy hoạt động.`,
+            `Giáo viên '${identifier}' tại dòng ${item.sourceRowNumber} không còn là nhân sự giảng dạy hoạt động.`,
           );
         }
         if (matched.length > 1) {
           throw new ConflictException(
-            `Phát hiện nhiều hơn một nhân sự giảng dạy hoạt động có mã trùng với '${item.staffCode}' tại dòng ${item.sourceRowNumber}.`,
+            `Phát hiện nhiều hơn một nhân sự giảng dạy hoạt động khớp với '${identifier}' tại dòng ${item.sourceRowNumber}.`,
           );
         }
         if (matched[0]!.id !== item.matchedUserId) {
           throw new ConflictException(
-            `Giáo viên khớp với mã '${item.staffCode}' tại dòng ${item.sourceRowNumber} không còn trùng khớp với danh tính đã ghi nhận.`,
+            `Giáo viên khớp với '${identifier}' tại dòng ${item.sourceRowNumber} không còn trùng khớp với danh tính đã ghi nhận.`,
           );
         }
       }

@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { CapabilityRoute, FirstLoginRoute, LoginRoute, ProtectedRoute } from './auth/route-guards';
 import { AppLayout } from './layouts/AppLayout';
+import { useAuth } from './auth/auth-context';
 import { AuthLayout } from './layouts/AuthLayout';
 import { AccessDeniedPage } from './pages/AccessDeniedPage';
 import { FirstPasswordChangePage } from './pages/FirstPasswordChangePage';
@@ -54,6 +55,11 @@ import {
   hasCapability,
   hasSchoolCapability,
 } from './lib/capabilities';
+
+function SpecialProgrammeRoute() {
+  const { auth } = useAuth();
+  return <SpecialProgrammeWorkspacePage canAssignCoordinators={hasSchoolCapability(auth?.capabilities ?? [], 'APPROVAL_VICE_PRINCIPAL')} />;
+}
 
 export default function App({ businessPolicyAdapters }: { businessPolicyAdapters?: readonly BusinessPolicyUiAdapter[] } = {}) {
   return (
@@ -110,7 +116,7 @@ export default function App({ businessPolicyAdapters }: { businessPolicyAdapters
             <Route path="/quan-tri/ppct/ap-dung-chuyen-de" element={<PpctSpecializedStudyPage />} />
           </Route>
           <Route element={<CapabilityRoute allow={canManageSpecialProgrammes} />}>
-            <Route path="/quan-tri/chuong-trinh-dac-thu" element={<SpecialProgrammeWorkspacePage />} />
+            <Route path="/quan-tri/chuong-trinh-dac-thu" element={<SpecialProgrammeRoute />} />
           </Route>
           <Route element={<CapabilityRoute allow={canManageHistoricalTeaching} />}>
             <Route path="/quan-tri/lich-su-giang-day" element={<HistoricalTeachingPage />} />

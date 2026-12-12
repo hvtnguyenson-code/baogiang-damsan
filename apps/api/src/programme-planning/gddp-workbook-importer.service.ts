@@ -1,3 +1,4 @@
+import { matchesProgrammeTeacherIdentifier, normalizeProgrammeTeacherIdentifier } from './programme-teacher-identity';
 import {
   BadRequestException,
   ConflictException,
@@ -106,7 +107,7 @@ interface NormalizedGddpRowData {
   requiredPeriods: number;
   topicTitle: string;
   enteredTeacherText: string;
-  staffCodes: string[];
+  teacherIdentifiers: string[];
 }
 
 @Injectable()
@@ -354,8 +355,8 @@ export class GddpWorkbookImporterService {
       include: { profile: true },
     });
 
-    // Also fetch all users with a staffCode (including inactive or non-teaching) to provide accurate error reasons
-    const allUsersWithStaffCode = await this.prisma.user.findMany({
+    // Include inactive/non-teaching accounts to explain unsuccessful matches.
+    const allUsers = await this.prisma.user.findMany({
       include: { profile: true },
     });
 
@@ -461,12 +462,12 @@ export class GddpWorkbookImporterService {
         rowHasFormatError = true;
       }
 
-      const staffCodes = this.extractStaffCodes(enteredTeacherText);
-      if (staffCodes.length === 0 && enteredTeacherText) {
+      const teacherIdentifiers = this.extractTeacherIdentifiers(enteredTeacherText);
+      if (teacherIdentifiers.length === 0 && enteredTeacherText) {
         issues.push({
           severity: 'BLOCKER',
-          code: 'TEACHER_STAFF_CODE_REQUIRED',
-          message: `Dòng ${sourceRowNumber}: Không tìm thấy mã giáo viên hợp lệ trong '${enteredTeacherText}'.`,
+          code: 'TEACHER_TEXT_REQUIRED',
+          message: `Dòng ${sourceRowNumber}: Nhập họ tên, tên đăng nhập hoặc mã nhân sự của giáo viên.`,
           sourceRowNumber,
         });
         rowHasFormatError = true;
@@ -483,7 +484,7 @@ export class GddpWorkbookImporterService {
           requiredPeriods: ppctParsed.coordinates.length,
           topicTitle,
           enteredTeacherText,
-          staffCodes,
+          teacherIdentifiers,
         });
       }
     });
@@ -535,17 +536,17 @@ export class GddpWorkbookImporterService {
         ppctCoordinates: row.ppctCoordinates,
       });
 
-      // 1. Resolve teacher staff codes exactly
+      // 1. Resolve exact names, usernames or existing personnel codes
       const seenRowTokens = new Set<string>();
       const seenRowUserIds = new Set<string>();
 
-      for (const rawToken of row.staffCodes) {
-        const normToken = rawToken.trim().toLowerCase();
+      for (const rawToken of row.teacherIdentifiers) {
+        const normToken = normalizeProgrammeTeacherIdentifier(rawToken);
         if (seenRowTokens.has(normToken)) {
           const issue: GddpWorkbookPreviewIssue = {
             severity: 'BLOCKER',
             code: 'DUPLICATE_TEACHER_STAFF_CODE',
-            message: `Dòng ${row.sourceRowNumber}: Mã giáo viên '${rawToken.trim()}' bị chỉ định trùng lặp trong danh sách giáo viên dạy.`,
+            message: `Dòng ${row.sourceRowNumber}: Giáo viên '${rawToken.trim()}' bị chỉ định trùng lặp trong danh sách giáo viên dạy.`,
             sourceRowNumber: row.sourceRowNumber,
             staffCode: rawToken.trim(),
           };
@@ -555,10 +556,10 @@ export class GddpWorkbookImporterService {
         }
         seenRowTokens.add(normToken);
 
-        const match = this.resolveTeacherByStaffCode(
+        const match = this.resolveTeacherIdentifier(
           rawToken,
           teachingUsers,
-          allUsersWithStaffCode,
+          allUsers,
           row.sourceRowNumber,
         );
         if (match.issue) {
@@ -569,9 +570,9 @@ export class GddpWorkbookImporterService {
             const issue: GddpWorkbookPreviewIssue = {
               severity: 'BLOCKER',
               code: 'DUPLICATE_RESOLVED_TEACHER',
-              message: `Dòng ${row.sourceRowNumber}: Giáo viên '${match.teacher.displayName}' (mã '${match.teacher.staffCode}') bị chỉ định trùng lặp nhiều lần cho cùng một dòng.`,
+              message: `Dòng ${row.sourceRowNumber}: Giáo viên '${match.teacher.displayName}' bị chỉ định trùng lặp nhiều lần cho cùng một dòng.`,
               sourceRowNumber: row.sourceRowNumber,
-              staffCode: match.teacher.staffCode,
+              ...(match.teacher.staffCode ? { staffCode: match.teacher.staffCode } : {}),
             };
             rowIssues.push(issue);
             issues.push(issue);
@@ -581,6 +582,7 @@ export class GddpWorkbookImporterService {
             resolvedTeacherEvidence.push({
               sourceRowNumber: row.sourceRowNumber,
               staffCode: match.teacher.staffCode,
+              enteredTeacherIdentifier: rawToken,
               matchedUserId: match.teacher.matchedUserId,
               displayName: match.teacher.displayName,
             });
@@ -1194,39 +1196,36 @@ export class GddpWorkbookImporterService {
     return { weeks: uniqueWeeks };
   }
 
-  private extractStaffCodes(text: string): string[] {
+  private extractTeacherIdentifiers(text: string): string[] {
     return text
-      .split(/[,;]/)
+      .split(/[,;\n]/)
       .map((t) => t.trim())
       .filter((t) => t.length > 0);
   }
 
-  private resolveTeacherByStaffCode(
+  private resolveTeacherIdentifier(
     code: string,
     teachingUsers: Array<{
       id: string;
       status: string;
+      username?: string;
       profile: { displayName: string; staffCode: string | null; isTeachingStaff: boolean } | null;
     }>,
-    allUsersWithStaffCode: Array<{
+    allUsers: Array<{
       id: string;
       status: string;
+      username?: string;
       profile: { displayName: string; staffCode: string | null; isTeachingStaff: boolean } | null;
     }>,
     sourceRowNumber: number,
   ): { teacher?: GddpWorkbookResolvedTeacherSummary; issue?: GddpWorkbookPreviewIssue } {
-    const normalizedTarget = code.trim().toLowerCase();
-
-    const matchedTeaching = teachingUsers.filter((u) => {
-      if (!u.profile?.staffCode) return false;
-      return u.profile.staffCode.trim().toLowerCase() === normalizedTarget;
-    });
+    const matchedTeaching = teachingUsers.filter(u => matchesProgrammeTeacherIdentifier(u, code));
 
     if (matchedTeaching.length === 1) {
       const user = matchedTeaching[0]!;
       return {
         teacher: {
-          staffCode: user.profile!.staffCode!,
+          staffCode: user.profile!.staffCode,
           matchedUserId: user.id,
           displayName: user.profile!.displayName,
         },
@@ -1238,18 +1237,15 @@ export class GddpWorkbookImporterService {
         issue: {
           severity: 'BLOCKER',
           code: 'TEACHER_STAFF_CODE_AMBIGUOUS',
-          message: `Dòng ${sourceRowNumber}: Phát hiện nhiều hơn một giáo viên giảng dạy trùng mã nhân sự '${code}'.`,
+          message: `Dòng ${sourceRowNumber}: Có nhiều giáo viên khớp với '${code}'. Hãy dùng tên đăng nhập hoặc mã nhân sự để phân biệt.`,
           sourceRowNumber,
           staffCode: code,
         },
       };
     }
 
-    // Check if user exists in all users with this staffCode (could be inactive or non-teaching)
-    const anyMatched = allUsersWithStaffCode.filter((u) => {
-      if (!u.profile?.staffCode) return false;
-      return u.profile.staffCode.trim().toLowerCase() === normalizedTarget;
-    });
+    // Check inactive/non-teaching matches.
+    const anyMatched = allUsers.filter(u => matchesProgrammeTeacherIdentifier(u, code));
 
     if (anyMatched.length > 0) {
       const inactiveOrIneligible = anyMatched[0]!;
@@ -1257,7 +1253,7 @@ export class GddpWorkbookImporterService {
         issue: {
           severity: 'BLOCKER',
           code: 'TEACHER_INACTIVE_OR_INELIGIBLE',
-          message: `Dòng ${sourceRowNumber}: Giáo viên với mã '${code}' (${inactiveOrIneligible.profile?.displayName ?? 'không tên'}) không ở trạng thái ACTIVE hoặc không phải nhân sự giảng dạy hợp lệ.`,
+          message: `Dòng ${sourceRowNumber}: Giáo viên '${code}' (${inactiveOrIneligible.profile?.displayName ?? 'không tên'}) không ở trạng thái ACTIVE hoặc không phải nhân sự giảng dạy hợp lệ.`,
           sourceRowNumber,
           staffCode: code,
         },
@@ -1268,7 +1264,7 @@ export class GddpWorkbookImporterService {
       issue: {
         severity: 'BLOCKER',
         code: 'TEACHER_STAFF_CODE_NOT_FOUND',
-        message: `Dòng ${sourceRowNumber}: Không tìm thấy giáo viên với mã nhân sự '${code}' trong danh sách nhân sự giảng dạy.`,
+        message: `Dòng ${sourceRowNumber}: Không tìm thấy giáo viên '${code}'. Kiểm tra họ tên, tên đăng nhập hoặc mã nhân sự.`,
         sourceRowNumber,
         staffCode: code,
       },
@@ -1342,7 +1338,7 @@ export class GddpWorkbookImporterService {
       resolvedTeachers: [
         ...new Set(
           (evidence.resolvedTeachers ?? []).map(
-            (t) => `${t.sourceRowNumber}#${t.staffCode.toLowerCase()}#${t.matchedUserId}#${t.displayName}`,
+            (t) => `${t.sourceRowNumber}#${normalizeProgrammeTeacherIdentifier(t.enteredTeacherIdentifier ?? t.staffCode ?? '')}#${t.matchedUserId}#${t.displayName}`,
           ),
         ),
       ].sort(),

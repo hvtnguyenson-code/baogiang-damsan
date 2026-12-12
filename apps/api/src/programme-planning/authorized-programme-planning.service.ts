@@ -149,6 +149,14 @@ export class AuthorizedProgrammePlanningService {
   // PROGRAMME WORKSPACE READ PROJECTIONS (P4-074A)
   // =========================================================================
 
+  coordinatorOptions(actorId: string, masterId: string) {
+    return this.authService.coordinatorOptions(actorId, masterId);
+  }
+
+  changeCoordinator(actorId: string, masterId: string, userId: string, removeGrantId?: string) {
+    return this.authService.changeCoordinator(actorId, masterId, userId, removeGrantId);
+  }
+
   async getWorkspaceOptions(
     actorUserId: string,
     academicYearId?: string,

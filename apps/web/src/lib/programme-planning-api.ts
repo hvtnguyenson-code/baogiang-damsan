@@ -165,7 +165,16 @@ export async function materializeOccurrence(
   });
 }
 
+export interface ProgrammeCoordinatorOptions {
+  candidates: { id: string; username: string; displayName: string }[];
+  assignments: { id: string; userId: string; username: string; displayName: string; validFrom: string; validUntil: string | null; removable: boolean }[];
+}
+
 export const programmePlanningApi = {
+  coordinatorOptions: (masterId: string) => apiFetch<ProgrammeCoordinatorOptions>(`/programme-planning/masters/${encodeURIComponent(masterId)}/coordinators`),
+  changeCoordinator: (masterId: string, input: { userId: string; removeGrantId?: string }) => apiFetch<{ id: string }>(`/programme-planning/masters/${encodeURIComponent(masterId)}/coordinators`, {
+    method: 'POST', body: JSON.stringify(input),
+  }),
   createCommandId,
   getWorkspaceOptions,
   getWorkspaceMasterDetail,
