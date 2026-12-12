@@ -1,6 +1,6 @@
 import { Transform, Type } from 'class-transformer';
 import {
-  ArrayMinSize, ArrayUnique, IsArray, IsEnum, IsIn, IsInt, IsOptional, IsString,
+  ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsEnum, IsIn, IsInt, IsOptional, IsString, Matches,
   Length, Max, Min, ValidateIf, ValidateNested,
 } from 'class-validator';
 import { AcademicWeekKind, AcademicWeekday, CatalogStatus } from '@prisma/client';
@@ -79,6 +79,13 @@ export class CreateSchoolClassDto {
   @Transform(upper) @IsString() @Length(1, 50) code!: string;
   @Transform(trim) @IsString() @Length(1, 150) name!: string;
   @Type(() => Number) @IsInt() @IsIn([10, 11, 12]) gradeLevel!: number;
+}
+
+export class CreateSchoolClassListDto {
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(100)
+  @Transform(({ value }) => Array.isArray(value) ? value.map(code => typeof code === 'string' ? code.trim().toUpperCase() : code) : value)
+  @ArrayUnique() @IsString({ each: true }) @Matches(/^(10|11|12)[A-Z][A-Z0-9-]{0,29}$/, { each: true })
+  codes!: string[];
 }
 
 export class UpdateSchoolClassDto {

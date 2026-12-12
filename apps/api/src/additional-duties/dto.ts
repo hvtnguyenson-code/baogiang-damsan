@@ -15,10 +15,10 @@ export class DutyPageDto {
 }
 
 export class CreateDefinitionDto {
-  @Transform(uppercase) @IsString() @Length(1, 50) code!: string;
+  @ValidateIf(optionalValue) @Transform(uppercase) @IsString() @Length(1, 50) code?: string;
   @Transform(trim) @IsString() @Length(1, 150) name!: string;
   @ValidateIf(optionalValue) @Transform(trim) @IsString() description?: string;
-  @Transform(trim) @IsString() @Length(1, 100) category!: string;
+  @ValidateIf(optionalValue) @Transform(trim) @IsString() @Length(1, 100) category?: string;
   @ValidateIf(optionalValue) @Type(() => Number) @IsInt() @Min(0) sortOrder?: number;
   @ValidateIf(optionalValue) @IsAbsoluteInstant() validFrom?: string;
   @ValidateIf(optionalValue) @IsAbsoluteInstant() validUntil?: string;

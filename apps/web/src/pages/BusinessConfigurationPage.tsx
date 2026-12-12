@@ -9,6 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { useAuth } from '../auth/auth-context';
 import { SchoolWorkloadConfiguration } from '../components/SchoolWorkloadConfiguration';
+import { hasSchoolCapability } from '../lib/capabilities';
 import type { ScopedCapability } from '@baogiang/contracts';
 import { Button } from '../components/ui/button';
 import { ErrorFeedback, InlineAlert } from '../components/ui/feedback';
@@ -746,7 +747,7 @@ export function BusinessConfigurationPage({
       </PageHeader>
 
 
-      {simpleWorkload && <SchoolWorkloadConfiguration />}
+      {simpleWorkload && <SchoolWorkloadConfiguration canManageDuties={hasSchoolCapability(setupCapabilities ?? [], 'ADDITIONAL_DUTY_CATALOG_MANAGE')} />}
 
       {successMessage && (
         <InlineAlert title="Thành công" tone="success">

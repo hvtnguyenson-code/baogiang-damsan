@@ -111,7 +111,7 @@ export const capabilitiesApi = {
 export const auditApi = { list: (q: Record<string, QueryValue>) => apiFetch<AuditEventListResponse>(`/audit-events${queryString(q)}`, { notifyUnauthorized: true }) };
 
 type DutyDefinitionBaseInput = { code: string; name: string; category: string; sortOrder?: number; validFrom?: string; validUntil?: string };
-export type DutyDefinitionCreateInput = DutyDefinitionBaseInput & { description?: string };
+export type DutyDefinitionCreateInput = Omit<DutyDefinitionBaseInput, 'code' | 'category'> & { code?: string; category?: string; description?: string };
 export type DutyDefinitionUpdateInput = Partial<DutyDefinitionBaseInput> & { description?: string | null };
 export type DutyDefinitionFormValues = { code: string; name: string; description: string; category: string; sortOrder: string; validFrom: string; validUntil: string };
 export type DutyDefinitionOriginal = Pick<AdditionalDutyDefinitionRecord, 'code' | 'name' | 'description' | 'category' | 'sortOrder' | 'validFrom' | 'validUntil'>;
@@ -129,7 +129,7 @@ export function buildDutyDefinitionInput(values: DutyDefinitionFormValues, opera
   if (operation === 'create') {
     const validFrom = toIso(values.validFrom);
     const validUntil = toIso(values.validUntil);
-    return { code, name, category, ...(sortOrder === undefined ? {} : { sortOrder }), ...(validFrom ? { validFrom } : {}), ...(validUntil ? { validUntil } : {}), ...(description ? { description } : {}) };
+    return { ...(code ? { code } : {}), name, ...(category ? { category } : {}), ...(sortOrder === undefined ? {} : { sortOrder }), ...(validFrom ? { validFrom } : {}), ...(validUntil ? { validUntil } : {}), ...(description ? { description } : {}) };
   }
 
   const validFrom = changedIso(values.validFrom, original!.validFrom);

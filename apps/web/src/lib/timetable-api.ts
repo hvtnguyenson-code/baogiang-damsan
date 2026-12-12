@@ -96,6 +96,8 @@ export const timeSlotsApi = {
       { notifyUnauthorized: true },
     ),
 
+  createList: (academicYearId: string, items: CreateTimeSlotInput[]) => apiFetch<{ items: TimeSlotDefinitionRecord[] }>(`/academic-years/${academicYearId}/time-slots/batch`, json('POST', { items })),
+
   create: (academicYearId: string, input: CreateTimeSlotInput) =>
     apiFetch<TimeSlotDefinitionRecord>(
       `/academic-years/${academicYearId}/time-slots`,
@@ -274,6 +276,8 @@ export const timetableImportApi = {
       '/timetable-import/profiles',
       { notifyUnauthorized: true },
     ),
+
+  ensureDamsanProfile: () => apiFetch<TimetableImportProfileDetail>('/timetable-import/profiles/damsan-default', { method: 'POST', body: JSON.stringify({}), notifyUnauthorized: true }),
 
   getProfile: (profileId: string) =>
     apiFetch<TimetableImportProfileDetail>(

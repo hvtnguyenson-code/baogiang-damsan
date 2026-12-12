@@ -48,6 +48,7 @@ export const calendarVersionsApi = {
 
 export const schoolClassesApi = {
   list: (academicYearId: string, query: { page: number; pageSize: number; status?: string; gradeLevel?: number }) => apiFetch<SchoolClassListResponse>(`/academic-years/${academicYearId}/classes${queryString(query)}`, { notifyUnauthorized: true }),
+  createList: (academicYearId: string, codes: string[]) => apiFetch<{ items: SchoolClassRecord[] }>(`/academic-years/${academicYearId}/classes/batch`, json('POST', { codes })),
   create: (academicYearId: string, input: SchoolClassInput) => apiFetch<SchoolClassRecord>(`/academic-years/${academicYearId}/classes`, json('POST', input)),
   update: (id: string, input: Partial<SchoolClassInput>) => apiFetch<SchoolClassRecord>(`/school-classes/${id}`, json('PATCH', input)),
   action: (id: string, action: 'activate' | 'deactivate') => apiFetch<SchoolClassRecord>(`/school-classes/${id}/${action}`, json('POST', {})),

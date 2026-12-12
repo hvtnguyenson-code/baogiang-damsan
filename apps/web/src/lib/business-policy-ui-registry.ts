@@ -407,6 +407,17 @@ export function validateWorkloadAdjustmentPayload(
   };
 }
 
+async function loadAllWorkloadDuties(): Promise<WorkloadAdjustmentAdditionalDutyOption[]> {
+  const first = await businessConfigurationApi.getWorkloadAdjustmentAdditionalDuties({ page: 1, pageSize: 100 });
+  const items = [...first.items];
+  for (let page = 2; items.length < first.total; page++) {
+    const next = await businessConfigurationApi.getWorkloadAdjustmentAdditionalDuties({ page, pageSize: 100 });
+    if (!next.items.length) break;
+    items.push(...next.items);
+  }
+  return items;
+}
+
 export function WorkloadAdjustmentEditor({
   value,
   onChange,
@@ -424,10 +435,10 @@ export function WorkloadAdjustmentEditor({
   useEffect(() => {
     let active = true;
     setLoadingDuties(true);
-    businessConfigurationApi.getWorkloadAdjustmentAdditionalDuties()
-      .then((res) => {
+    loadAllWorkloadDuties()
+      .then((items) => {
         if (active) {
-          setDutyOptions(res.items);
+          setDutyOptions(items);
           setDutyError(null);
         }
       })
@@ -506,7 +517,7 @@ export function WorkloadAdjustmentEditor({
           'div',
           null,
           createElement('h4', { style: { margin: 0, fontSize: '1rem', fontWeight: 600 } }, 'Quy tắc điều chỉnh định mức'),
-          createElement('p', { className: 'muted-copy', style: { margin: '0.25rem 0 0', fontSize: '0.85rem' } }, 'Các quy tắc được áp dụng theo thứ tự ưu tiên tăng dần (số nhỏ áp dụng trước).'),
+          createElement('p', { className: 'muted-copy', style: { margin: '0.25rem 0 0', fontSize: '0.85rem' } }, 'Chọn nhiệm vụ đã có và nhập mức giảm tiết. Mỗi quy tắc mới được tự sắp xếp sau quy tắc trước.'),
         ),
         createElement(
           Button,
@@ -580,7 +591,7 @@ export function WorkloadAdjustmentEditor({
                         if (kind === 'HOMEROOM_RESPONSIBILITY') {
                           handleUpdateRule(index, { source: { kind: 'HOMEROOM_RESPONSIBILITY' } });
                         } else {
-                          const firstDutyId = dutyOptions[0]?.id ?? '';
+                          const firstDutyId = dutyOptions.filter(option => option.isActive).length === 1 ? dutyOptions.find(option => option.isActive)!.id : '';
                           handleUpdateRule(index, { source: { kind: 'ADDITIONAL_DUTY', dutyDefinitionId: firstDutyId } });
                         }
                       },
@@ -605,13 +616,12 @@ export function WorkloadAdjustmentEditor({
                           },
                           hint: loadingDuties ? 'Đang tải danh mục nhiệm vụ...' : undefined,
                           children: [
-                            dutyOptions.length === 0
-                              ? createElement('option', { key: 'none', value: '' }, '-- Không có nhiệm vụ kiêm nhiệm --')
-                              : dutyOptions.map((opt) =>
+                            createElement('option', { key: 'none', value: '' }, dutyOptions.length ? 'Chọn nhiệm vụ kiêm nhiệm' : 'Chưa có nhiệm vụ kiêm nhiệm'),
+                            ...dutyOptions.filter(opt => opt.isActive || opt.id === dutyDefId).map((opt) =>
                                   createElement(
                                     'option',
                                     { key: opt.id, value: opt.id },
-                                    `[${opt.code}] ${opt.name}${!opt.isActive ? ' (Hết hiệu lực)' : ''}`,
+                                    `${opt.name}${!opt.isActive ? ' (Hết hiệu lực)' : ''}`,
                                   ),
                                 ),
                           ],
@@ -631,9 +641,9 @@ export function WorkloadAdjustmentEditor({
                         });
                       },
                       children: [
-                        createElement('option', { key: 'TRU_TIET', value: 'TRU_TIET' }, 'Trừ số tiết (TRU_TIET)'),
-                        createElement('option', { key: 'TRU_PHAN_TRAM', value: 'TRU_PHAN_TRAM' }, 'Trừ theo phần trăm (TRU_PHAN_TRAM)'),
-                        createElement('option', { key: 'GHI_DE', value: 'GHI_DE' }, 'Ghi đè định mức (GHI_DE)'),
+                        createElement('option', { key: 'TRU_TIET', value: 'TRU_TIET' }, 'Giảm số tiết'),
+                        createElement('option', { key: 'TRU_PHAN_TRAM', value: 'TRU_PHAN_TRAM' }, 'Giảm theo %'),
+                        createElement('option', { key: 'GHI_DE', value: 'GHI_DE' }, 'Áp dụng định mức riêng'),
                       ],
                     },
                   ),
@@ -652,7 +662,7 @@ export function WorkloadAdjustmentEditor({
                     },
                     required: true,
                   }),
-                  createElement(FormField, {
+                  createElement('details', null, createElement('summary', null, 'Thứ tự áp dụng (nâng cao)'), createElement(FormField, {
                     id: `${fieldId}-rule-priority-${index}`,
                     label: 'Thứ tự ưu tiên',
                     type: 'number',
@@ -666,7 +676,7 @@ export function WorkloadAdjustmentEditor({
                       handleUpdateRule(index, { priority: Number.isNaN(val) ? 0 : val });
                     },
                     required: true,
-                  }),
+                  })),
                 ),
               );
             }),

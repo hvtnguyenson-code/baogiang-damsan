@@ -68,6 +68,17 @@ integration('Additional duties API (isolated PostgreSQL integration)', () => {
     expect(created.status).toBe(201);
   });
 
+  it('creates a duty from its name alone with server defaults and preserves explicit legacy codes', async () => {
+    const manager = await h.actor({ grants: [{ capabilityKey: 'ADDITIONAL_DUTY_CATALOG_MANAGE' }] });
+    const created = await manager.agent.post('/api/additional-duty-definitions').set('Origin', testOrigin).send({ name: 'Tổ trưởng chuyên môn' });
+    expect(created.status).toBe(201);
+    expect(created.body).toMatchObject({ name: 'Tổ trưởng chuyên môn', code: expect.stringMatching(/^KN-/), category: 'Kiêm nhiệm', sortOrder: 0, isActive: true });
+    expect(created.body.validUntil).toBeUndefined();
+    const explicit = await manager.agent.post('/api/additional-duty-definitions').set('Origin', testOrigin).send({ code: 'LEGACY', name: 'Kiêm nhiệm khác', category: 'Nhóm riêng' });
+    expect(explicit.status).toBe(201);
+    expect(explicit.body).toMatchObject({ code: 'LEGACY', category: 'Nhóm riêng' });
+  });
+
   it('strictly filters definitions by false and effectiveAt and validates normalized fields', async () => {
     const manager = await h.actor({ grants: [{ capabilityKey: 'ADDITIONAL_DUTY_CATALOG_MANAGE' }] });
     await h.prisma.additionalDutyDefinition.createMany({ data: [

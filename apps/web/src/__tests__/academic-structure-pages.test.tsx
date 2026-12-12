@@ -110,6 +110,26 @@ describe('academic structure pages', () => {
     expect(fetchMock.mock.calls.filter((call) => String(call[0]).endsWith('/school-classes/class-1') && call[1]?.method === 'PATCH')).toHaveLength(1);
   }, 10_000);
 
+  it('creates a class list using names only and rejects duplicate input before submitting', async () => {
+    const posts: unknown[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/auth/me')) return jsonResponse(academicAuth);
+      if (url.endsWith('/academic-years/year-1')) return jsonResponse(year);
+      if (url.endsWith('/classes/batch') && init?.method === 'POST') { posts.push(JSON.parse(String(init.body))); return jsonResponse({items:[{id:'class-1'},{id:'class-2'}]},201); }
+      return jsonResponse({ items: [], page:1, pageSize:20, total:0 });
+    }));
+    renderApp('/quan-tri/cau-truc-nam-hoc/year-1/lop');
+    await userEvent.click(await screen.findByRole('button',{name:'Tạo danh sách lớp'}));
+    const field = screen.getByLabelText('Danh sách tên lớp');
+    await userEvent.type(field,'10a1, 10A1');
+    expect(screen.getByRole('button',{name:'Lưu danh sách lớp'})).toBeDisabled();
+    await userEvent.clear(field); await userEvent.type(field,'10a1, 12A3');
+    await userEvent.click(screen.getByRole('button',{name:'Lưu danh sách lớp'}));
+    expect(await screen.findByText('Đã tạo 2 lớp học.')).toBeInTheDocument();
+    expect(posts).toEqual([{codes:['10A1','12A3']}]);
+  });
+
   it('sends exact SchoolClass status and grade filters', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => { const url = String(input); if (url.endsWith('/auth/me')) return jsonResponse(academicAuth); if (url.endsWith('/academic-years/year-1')) return jsonResponse(year); return jsonResponse({ items: [], page: 1, pageSize: 20, total: 0 }); });
     vi.stubGlobal('fetch', fetchMock); renderApp('/quan-tri/cau-truc-nam-hoc/year-1/lop'); await screen.findByRole('heading', { name: 'Chưa có lớp học' });
@@ -117,6 +137,56 @@ describe('academic structure pages', () => {
     expect(fetchMock.mock.calls.some((call) => String(call[0]).includes('status=INACTIVE'))).toBe(true);
     await userEvent.selectOptions(screen.getByLabelText('Khối', { selector: '#class-grade-filter' }), '11');
     expect(fetchMock.mock.calls.some((call) => String(call[0]).includes('status=INACTIVE') && String(call[0]).includes('gradeLevel=11'))).toBe(true);
+  });
+
+  it('creates a proposed calendar from first day and week counts, with no technical fields', async () => {
+    const posts: unknown[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/auth/me')) return jsonResponse(academicAuth);
+      if (url.endsWith('/academic-years/year-1')) return jsonResponse(year);
+      if (url.endsWith('/calendar-versions') && init?.method === 'POST') { posts.push(JSON.parse(String(init.body))); return jsonResponse(versionDetail, 201); }
+      if (url.endsWith('/academic-calendar-versions/version-1')) return jsonResponse(versionDetail);
+      return jsonResponse({ items: [], page: 1, pageSize: 20, total: 0 });
+    }));
+    renderApp('/quan-tri/cau-truc-nam-hoc/year-1/lich');
+    await userEvent.click(await screen.findByRole('button', { name: 'Tạo lịch nhanh' }));
+    await userEvent.type(screen.getByLabelText('Ngày dạy học đầu tiên'), '2026-08-31');
+    await userEvent.clear(screen.getByLabelText('Số tuần học kỳ 1')); await userEvent.type(screen.getByLabelText('Số tuần học kỳ 1'), '1');
+    await userEvent.clear(screen.getByLabelText('Số tuần học kỳ 2')); await userEvent.type(screen.getByLabelText('Số tuần học kỳ 2'), '1');
+    expect(screen.queryByLabelText('Mã học kỳ')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Xem trước lịch' }));
+    expect(await screen.findByRole('region', { name: 'Lịch tuần dự kiến' })).toBeInTheDocument();
+    expect(posts).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', { name: 'Lưu lịch năm học' }));
+    expect(await screen.findByRole('heading', { name: 'Phiên lịch 1' })).toBeInTheDocument();
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({ startDate: '2026-08-31', endDate: '2026-09-11', officialWeekCount: 2, semesters: [{ code: 'HK1', startDate: '2026-08-31', endDate: '2026-09-04' }, { code: 'HK2', startDate: '2026-09-07', endDate: '2026-09-11' }], weeks: [{ displayLabel: 'Tuần 1' }, { displayLabel: 'Tuần 2' }] });
+    expect(screen.getByRole('button', { name: 'Áp dụng lịch này' })).toBeInTheDocument();
+  }, 10000);
+
+  it('requires confirmation before replacing a saved calendar from detail view', async () => {
+    let posts = 0;
+    const other = { ...versionSummary, id: 'version-2', versionNumber: 2, isActive: true };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/auth/me')) return jsonResponse(academicAuth);
+      if (url.endsWith('/academic-years/year-1')) return jsonResponse(year);
+      if (url.endsWith('/academic-calendar-versions/version-1/activate') && init?.method === 'POST') { posts++; return jsonResponse({ ...versionDetail, isActive: true }); }
+      if (url.endsWith('/academic-calendar-versions/version-1')) return jsonResponse({ ...versionDetail, isActive: posts > 0 });
+      if (url.includes('/calendar-versions')) return jsonResponse({ items: [{ ...versionSummary, isActive: posts > 0 }, { ...other, isActive: posts === 0 }], page: 1, pageSize: 20, total: 2 });
+      return jsonResponse({});
+    }));
+    renderApp('/quan-tri/cau-truc-nam-hoc/year-1/lich');
+    await userEvent.click(await screen.findByRole('button', { name: 'Xem chi tiết Phiên 1' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Áp dụng lịch này' }));
+    expect(posts).toBe(0);
+    await userEvent.click(screen.getByRole('button', { name: 'Hủy áp dụng' }));
+    expect(posts).toBe(0);
+    await userEvent.click(screen.getByRole('button', { name: 'Áp dụng lịch này' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Xác nhận áp dụng' }));
+    expect(await screen.findByText('Đã kích hoạt phiên 1.')).toBeInTheDocument();
+    expect(posts).toBe(1);
   });
 
   it('generates and resets an explicit week skeleton without selecting weekdays', async () => {

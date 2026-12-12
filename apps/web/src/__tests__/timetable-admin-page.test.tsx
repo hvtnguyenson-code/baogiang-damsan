@@ -1,4 +1,5 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { QueryClient } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -673,6 +674,29 @@ describe('P5-053: Timetable & Time-slot Administration Workspace', () => {
   });
 
   describe('Tab 2: Đam San Native Workbook Import', () => {
+    it('prefers the native profile initially, then requires explicit choice if it is retired', async () => {
+      const fallback = global.fetch;
+      const native = mockProfiles[0]!;
+      const alternative = { ...native, id: 'other-profile', sourceKey: 'other-format', name: 'Mẫu khác', activeRevision: { ...native.activeRevision, id: 'other-revision', profileId: 'other-profile' } };
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith('/auth/me')) return jsonResponse(authWithCaps([{ key:'TIMETABLE_MANAGE', scope:'SCHOOL_WIDE' }, { key:'ACADEMIC_STRUCTURE_MANAGE', scope:'SCHOOL_WIDE' }]));
+        if (url.includes('/timetable-import/profiles')) return jsonResponse({ items: [alternative, native], total:2 });
+        return fallback(input, init);
+      }));
+      const client = new QueryClient({ defaultOptions: { queries:{ retry:false, gcTime:0, staleTime:Infinity }, mutations:{retry:false} } });
+      renderApp('/quan-tri/thoi-khoa-bieu?tab=import', client);
+      const select = await screen.findByLabelText('Cấu hình nhập');
+      await waitFor(() => expect(select).toHaveValue(native.activeRevision.id));
+      fireEvent.change(await screen.findByLabelText(/Tệp Excel Thời khóa biểu/), { target: { files: [new File(['test'],'tkb.xlsx')] } });
+      await act(async () => { client.setQueryData(['timetable-import-profiles'], { items:[alternative,{...native,activeRevision:undefined}],total:2 }); });
+      expect(await screen.findByText('Mẫu nhập đã chọn không còn sử dụng')).toBeInTheDocument();
+      expect(screen.getByLabelText('Cấu hình nhập')).toHaveValue('');
+      expect(screen.getByRole('button', {name:'Kiểm tra tệp'})).toBeDisabled();
+      fireEvent.change(screen.getByLabelText('Cấu hình nhập'),{target:{value:'other-revision'}});
+      expect(screen.getByRole('button',{name:'Kiểm tra tệp'})).toBeEnabled();
+    });
+
     it.each([401, 403, 409])('P5-058: import confirmation %s stays unsuccessful without replay', async (status) => {
       const fallback = global.fetch;
       let confirms = 0;

@@ -222,6 +222,24 @@ describe('Phase 01 management pages', () => {
     expect(await screen.findByText(/dữ liệu xung đột/i)).toBeInTheDocument(); expect(screen.queryByText(/đã cập nhật trạng thái tài khoản/i)).not.toBeInTheDocument();
   });
 
+  it('creates a duty using only its name, with advanced options closed', async () => {
+    const posts: unknown[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/auth/me')) return jsonResponse(auth({ key: 'ADDITIONAL_DUTY_CATALOG_MANAGE', scope: 'SCHOOL_WIDE' }));
+      if (url.endsWith('/additional-duty-definitions') && init?.method === 'POST') { posts.push(JSON.parse(String(init.body))); return jsonResponse({ id: 'duty-new' }, 201); }
+      return jsonResponse(page());
+    }));
+    const user = userEvent.setup(); renderApp('/quan-tri/kiem-nhiem/danh-muc');
+    await user.click(await screen.findByRole('button', { name: 'Thêm loại kiêm nhiệm' }));
+    const form = screen.getByRole('heading', { name: 'Thêm loại kiêm nhiệm' }).closest('form')!;
+    expect(within(form).getByLabelText('Mã', { exact: true })).not.toBeVisible();
+    await user.type(within(form).getByLabelText('Tên', { exact: true }), 'Giáo viên chủ nhiệm');
+    await user.click(within(form).getByRole('button', { name: 'Lưu loại kiêm nhiệm' }));
+    expect(await screen.findByText('Đã lưu loại kiêm nhiệm.')).toBeInTheDocument();
+    expect(posts).toEqual([{ name: 'Giáo viên chủ nhiệm' }]);
+  });
+
   it('PHT assigns duties without USER_MANAGE or an account-list request', async () => {
     const capabilities = auth({ key: 'ADDITIONAL_DUTY_ASSIGNMENT_MANAGE', scope: 'SCHOOL_WIDE' }, { key: 'SUBJECT_GROUP_MANAGE', scope: 'SCHOOL_WIDE' });
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

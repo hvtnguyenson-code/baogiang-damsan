@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { BusinessPolicyVersionRecord } from '@baogiang/contracts';
 import { businessConfigurationApi } from '../lib/business-configuration-api';
@@ -42,7 +43,7 @@ function ConfigurationForm({ academicYearId, businessDate, version }: {
   </form>;
 }
 
-export function SchoolWorkloadConfiguration() {
+export function SchoolWorkloadConfiguration({ canManageDuties = false }: { canManageDuties?: boolean }) {
   const working = useWorkingYear();
   const [yearId, setYearId] = useState('');
   const years = useQuery({ queryKey: ['school-workload-year-options'], queryFn: async () => {
@@ -64,7 +65,7 @@ export function SchoolWorkloadConfiguration() {
   });
   return <section className="form-card form-card-body" aria-labelledby="school-workload-config-heading">
     <h2 id="school-workload-config-heading">Cấu hình định mức và kiêm nhiệm</h2>
-    <p>Chọn năm học, nhập định mức và quy tắc giảm tiết, rồi lưu. Hệ thống dùng trực tiếp cấu hình này để tính thống kê tiết dạy.</p>
+    <p>Chọn năm học, nhập định mức và số tiết giảm theo nhiệm vụ, rồi lưu. Hệ thống dùng danh mục kiêm nhiệm đã tạo, không phải khai báo lại tên nhiệm vụ. {canManageDuties && <Link to="/quan-tri/kiem-nhiem/danh-muc">Bổ sung loại kiêm nhiệm</Link>}</p>
     {years.isPending ? <PageLoading /> : years.isError ? <QueryFailure error={years.error} retry={() => void years.refetch()} /> : <SelectField id="school-workload-year" label="Năm học áp dụng" value={id} onChange={e => { working.selectYear(e.target.value); setYearId(e.target.value); }}>
       <option value="">Chọn năm học</option>{options.map(year => <option key={year.id} value={year.id}>{year.name} ({year.code})</option>)}
     </SelectField>}

@@ -453,6 +453,7 @@ test('real Phase 01 management flow preserves history and capability boundaries'
   await page.getByRole('button', { name: 'Thêm loại kiêm nhiệm' }).click();
   const dutyDefinitionForm = page.locator('form.long-form');
   await expect(dutyDefinitionForm.getByRole('heading', { name: 'Thêm loại kiêm nhiệm' })).toBeVisible();
+  await dutyDefinitionForm.getByText('Tùy chỉnh nâng cao (không bắt buộc khi tạo mới)', { exact: true }).click();
   await dutyDefinitionForm.getByLabel('Mã', { exact: true }).fill('E2EDUTY');
   await dutyDefinitionForm.getByLabel('Tên', { exact: true }).fill('Kiêm nhiệm E2E Phase 01');
   await dutyDefinitionForm.getByLabel('Nhóm', { exact: true }).fill('Kiểm thử');

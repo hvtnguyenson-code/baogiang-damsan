@@ -37,6 +37,13 @@ export class TimetableImportController {
     return this.service.getProfile(profileId);
   }
 
+  @Post('profiles/damsan-default')
+  @HttpCode(200)
+  @UseGuards(SessionAuthGuard, CsrfOriginGuard, CapabilityGuard)
+  ensureDamsanProfile(@Req() request: AuthenticatedRequest): Promise<TimetableImportProfileDetail> {
+    return this.service.ensureDamsanProfile(request.auth!.user.id, requestMeta(request));
+  }
+
   @Post('profiles')
   @UseGuards(SessionAuthGuard, CsrfOriginGuard, CapabilityGuard)
   createProfile(

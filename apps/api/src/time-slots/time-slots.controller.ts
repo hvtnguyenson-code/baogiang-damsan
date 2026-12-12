@@ -6,7 +6,7 @@ import { AuthenticatedRequest } from '../auth/auth.types';
 import { SessionAuthGuard } from '../auth/session-auth.guard';
 import { CapabilityGuard } from '../authorization/capability.guard';
 import { RequireCapability } from '../authorization/require-capability.decorator';
-import { CreateTimeSlotDto, ListTimeSlotsDto, ReviseTimeSlotDto } from './dto';
+import { CreateTimeSlotDto, CreateTimeSlotListDto, ListTimeSlotsDto, ReviseTimeSlotDto } from './dto';
 import { TimeSlotsService } from './time-slots.service';
 
 @Controller('academic-years/:academicYearId/time-slots')
@@ -21,6 +21,12 @@ export class AcademicYearTimeSlotsController {
     @Query() query: ListTimeSlotsDto,
   ): Promise<TimeSlotDefinitionListResponse> {
     return this.service.list(academicYearId, query);
+  }
+
+  @Post('batch')
+  @UseGuards(SessionAuthGuard, CsrfOriginGuard, CapabilityGuard)
+  createList(@Param('academicYearId', ParseUUIDPipe) academicYearId: string, @Body() dto: CreateTimeSlotListDto, @Req() request: AuthenticatedRequest): Promise<{ items: TimeSlotDefinitionRecord[] }> {
+    return this.service.createList(academicYearId, dto.items, request.auth!.user.id, requestMeta(request));
   }
 
   @Post()

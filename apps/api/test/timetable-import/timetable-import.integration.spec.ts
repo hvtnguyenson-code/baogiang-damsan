@@ -57,6 +57,29 @@ integration('timetable import configuration control plane integration', () => {
     expect((await allowed.agent.post('/api/timetable-import/profiles').set('Origin', testOrigin).send(profilePayload())).status).toBe(201);
   });
 
+  it('prepares the native Dam San profile without technical input, idempotently and only for the proper role', async () => {
+    const path = '/api/timetable-import/profiles/damsan-default';
+    expect((await request(harness.app.getHttpServer()).post(path).set('Origin', testOrigin).send({})).status).toBe(401);
+    for (const actor of [await harness.actor(), await harness.actor({ grants: [{ capabilityKey: 'SYSTEM_ADMIN' }] })]) {
+      expect((await actor.agent.post(path).set('Origin', testOrigin).send({})).status).toBe(403);
+    }
+    const actor = await manager();
+    expect((await actor.agent.post(path).send({})).status).toBe(403);
+    const created = await actor.agent.post(path).set('Origin', testOrigin).send({});
+    expect(created.status).toBe(200);
+    expect(created.body).toMatchObject({ sourceKey: 'damsan-native', activeRevision: { revision: 1, isActive: true } });
+    expect(created.body.activeRevision.columnMappings).toHaveLength(6);
+    const again = await actor.agent.post(path).set('Origin', testOrigin).send({});
+    expect(again.status).toBe(200);
+    expect(again.body.activeRevision.id).toBe(created.body.activeRevision.id);
+    expect(await harness.prisma.timetableImportProfile.count()).toBe(1);
+    expect(await harness.prisma.auditEvent.count({ where: { action: 'TIMETABLE_IMPORT_PROFILE_CREATED' } })).toBe(1);
+    const retired = await actor.agent.post('/api/timetable-import/profiles/' + created.body.id + '/retire-active').set('Origin', testOrigin).send({ expectedActiveRevisionId: created.body.activeRevision.id });
+    expect(retired.status).toBe(200);
+    expect((await actor.agent.post(path).set('Origin', testOrigin).send({})).status).toBe(409);
+    expect(await harness.prisma.timetableImportProfileRevision.count()).toBe(1);
+  });
+
   it('creates, normalizes, revises and retires an immutable profile chain with transactional audits', async () => {
     const actor = await manager();
     const created = await actor.agent.post('/api/timetable-import/profiles')
