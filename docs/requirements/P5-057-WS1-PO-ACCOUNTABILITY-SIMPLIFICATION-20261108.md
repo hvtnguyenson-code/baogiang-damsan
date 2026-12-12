@@ -40,3 +40,8 @@ Không cho nhập tên 'người quyết định' dưới dạng chữ tự do �
 **G-D2b** (chứng cứ nhân sự) và **G-D3c** (ngày hiệu lực văn bản) được đóng bằng quyết định PO này. Các gate còn lại về policy từng capability nhạy cảm, phân quyền đúng actor/target/scope, nguồn quyền B1, race/idempotency, hồi quy API và UAT vẫn phải kiểm thử. WS1 chưa được kết luận hoàn thành; không có quyền backend mới tự động được cấp chỉ vì thay đổi tài liệu.
 
 Quy tắc giao hàng: **một nhánh, một commit, một PR**, chạy kiểm thử local rồi mới push; CI xanh và review mới merge, chỉ dùng auto-deploy hiện hữu.
+
+
+## Quyết định bổ sung 12/12/2026
+
+Phạm vi đơn giản hóa được mở rộng sang toàn bộ giao diện vận hành chuyên môn theo [P5-057 — Cải tổ nghiệp vụ nội bộ](P5-057-INTERNAL-SCHOOL-OPERABILITY-20261212.md). Quyết định mới ưu tiên nghiệp vụ nội bộ và thay thế các yêu cầu cũ mâu thuẫn về luồng thao tác thông thường; giữ thẩm quyền, audit, lịch sử, an toàn dữ liệu, P5-057/T56 IN_PROGRESS.

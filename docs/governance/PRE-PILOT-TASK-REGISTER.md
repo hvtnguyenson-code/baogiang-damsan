@@ -16,6 +16,12 @@ G1/G3/G4 business principles explicitly accepted by PO (“Chốt G1, G3, G4”)
 
 PR #290 remains Draft on exact baseline 65b679c (CI 45002191648 + PG16 45002191640 SUCCESS). Isolated PostgreSQL 17 real-HTTP fixture now verifies PHT APPOINT/DISMISS with both PHT and independently supported technical G4 sources: one effective grant, two projection supports while appointed, then only independent support after PHT dismissal; original PERSONAL baseline preserved and B1 authorization epoch advanced. Test 1/1 PASS; test TypeScript and scoped lint PASS; 0 residual b1http schemas. A narrow read-only Codex review of the writer completed with "No confirmed bug"; it is not full independent PR approval. Full technical source issuance/revocation authority, initial Admin signer, nine-grant legacy provenance, complete real-persona UAT and production backup/cutover still blocked. P5-057 IN_PROGRESS; P6-050 BLOCKED. No production change, merge or deploy. Evidence: docs/phase-reports/P5-057-WS1-B1-G4-INDEPENDENT-SOURCE-REVIEW-20261122.md.
 
+
+## P5-057 / T56 — quyết định PO 12/12/2026: cải tổ theo nghiệp vụ nội bộ
+
+**IN_PROGRESS.** PO yêu cầu ưu tiên cao nhất là đủ dùng, dễ dùng và ổn định trong nội bộ nhà trường; không thiết kế cấp doanh nghiệp, không thêm ràng buộc cứng nhắc thiếu nhu cầu. Baseline `main@9f678ff238d031a50e191f44b30e21fa9f3f976e` (PR #292 đã merge; CI #991, tương thích #160 xanh; production SHA và health đã kiểm tra, tài khoản PHT ACTIVE và đã đăng nhập). Chưa nghiệm thu sử dụng; không đóng T56 hoặc mở P6-050. Yêu cầu đầy đủ về vai trò, cấu trúc giao diện, ngữ cảnh năm học, toàn bộ nghiệp vụ PHT, giữ lõi và dữ liệu, kiểm thử end-to-end: [P5-057 — Cải tổ nghiệp vụ nội bộ 12/12/2026](../requirements/P5-057-INTERNAL-SCHOOL-OPERABILITY-20261212.md). Tiếp tục chính task P5-057 trên nhánh `feat/p5-057-internal-school-operability-20261212`; ChatGPT trực tiếp code/test, Codex review độc lập read-only xhigh. Không đổi schema/CI/CD, không mở B1 cutover hoặc quyền kỹ thuật, không merge/deploy khi chưa có thẩm quyền riêng. Tài liệu 12/12 thay thế cách tổ chức luồng vận hành thường ngày cũ khi mâu thuẫn, giữ các bảo vệ dữ liệu/quyền cần thiết. Chưa có thay đổi runtime.
+
+
 ## Status vocabulary
 
 - `PLANNED` — accepted work exists but dependencies are not yet all closed.
