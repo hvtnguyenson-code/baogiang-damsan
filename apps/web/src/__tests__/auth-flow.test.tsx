@@ -151,7 +151,7 @@ describe('auth routing and forms', () => {
     await user.type(screen.getByLabelText('Mật khẩu mới'), 'ReplacementPassword8');
     await user.type(screen.getByLabelText('Xác nhận mật khẩu mới'), 'ReplacementPassword8');
     await user.click(screen.getByRole('button', { name: /đổi mật khẩu/i }));
-    expect(await screen.findByRole('heading', { name: /chào nguyễn văn an/i }, { timeout: 5_000 })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('heading', { name: /chào nguyễn văn an/i })).toBeInTheDocument(), { timeout: 5_000 });
     expect(passwordChanged).toBe(true);
     expect(meCalls).toBeGreaterThanOrEqual(2);
   });

@@ -26,6 +26,9 @@ export function schoolRoleGrants(role: SchoolAccountRole, teaches: boolean): Res
   if (role === 'PRINCIPAL' || role === 'VICE_PRINCIPAL_ACADEMIC' || role === 'TECHNICAL_ACCOUNT_ADMIN') {
     grants = materializeTemplateGrants({ templateKey: role }).filter(g => g.scopeType === 'SCHOOL_WIDE');
   }
+  // The school account role is for technical account administration only.
+  // Preserve the legacy template catalog and independently assigned grants.
+  if (role === 'TECHNICAL_ACCOUNT_ADMIN') grants = grants.filter(g => g.capabilityKey !== 'ADDITIONAL_DUTY_CATALOG_MANAGE');
   if (role === 'VICE_PRINCIPAL_ACADEMIC') grants.push(schoolGrant('ADDITIONAL_DUTY_CATALOG_MANAGE'));
   if (role === 'VICE_PRINCIPAL_OTHER') grants.push(schoolGrant('REPORTING_READ'), schoolGrant('REPORTING_STATEMENT_READ'));
   if (teaches) grants.push(...materializeTemplateGrants({ templateKey: 'TEACHER' }));

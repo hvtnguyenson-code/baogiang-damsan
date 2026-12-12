@@ -55,6 +55,35 @@ export class TimetableImportService {
     return { items: rows.map(toProfileRecord) };
   }
 
+  /** Native workbooks already have a fixed parser. The profile only supplies
+   * its persisted identity and alias namespace; no operator configuration is needed. */
+  async ensureDamsanProfile(actorUserId: string, meta: RequestMeta): Promise<TimetableImportProfileDetail> {
+    const identity = { sourceKey: 'damsan-native', name: 'Thời khóa biểu Đam San' };
+    const existing = async () => this.prisma.timetableImportProfile.findUnique({
+      where: { sourceKey_name: identity }, include: profileInclude,
+    });
+    const useExisting = (row: NonNullable<Awaited<ReturnType<typeof existing>>>) => {
+      const detail = toProfileDetail(row);
+      if (!detail.activeRevision) throw domainConflict('TIMETABLE_IMPORT_PROFILE_RETIRED', 'Mẫu nhập Đam San đã ngừng sử dụng. Hãy liên hệ quản trị viên để khôi phục.');
+      return detail;
+    };
+    const found = await existing();
+    if (found) return useExisting(found);
+    try {
+      return await this.createProfile({
+        ...identity, teacherIdentifierMode: 'GENERIC_EXACT',
+        columnMappings: semanticFieldOrder.map(semanticField => ({ semanticField, sourceHeader: semanticField })),
+      }, actorUserId, meta);
+    } catch (error) {
+      // An overlapping first-use request may have created exactly this profile.
+      if (error instanceof ConflictException) {
+        const winner = await existing();
+        if (winner) return useExisting(winner);
+      }
+      throw error;
+    }
+  }
+
   async getProfile(profileId: string): Promise<TimetableImportProfileDetail> {
     const row = await this.prisma.timetableImportProfile.findUnique({ where: { id: profileId }, include: profileInclude });
     if (!row) throw new NotFoundException('Không tìm thấy cấu hình nhập thời khóa biểu.');

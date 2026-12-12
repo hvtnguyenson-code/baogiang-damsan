@@ -114,44 +114,60 @@ export class TimeSlotsService {
     try {
       return await this.prisma.$transaction(async (tx) => {
         await this.requireAcademicYear(academicYearId, tx);
-        const existing = await tx.timeSlotDefinition.findFirst({
-          where: { academicYearId, weekday: dto.weekday, session: dto.session, ordinal: dto.ordinal },
-          select: { id: true },
-        });
-        if (existing) throw new ConflictException('Tọa độ khung tiết đã có lịch sử; hãy dùng lệnh tạo phiên bản mới.');
-        const row = await tx.timeSlotDefinition.create({
-          data: {
-            academicYearId,
-            weekday: dto.weekday,
-            session: dto.session,
-            ordinal: dto.ordinal,
-            revision: 1,
-            displayLabel: dto.displayLabel.trim(),
-            startTime: parseWallClockTime(dto.startTime),
-            endTime: parseWallClockTime(dto.endTime),
-            isActive: true,
-            allowRegularTeaching: dto.allowRegularTeaching,
-            allowMakeupTeaching: dto.allowMakeupTeaching,
-            allowSelfStudy: dto.allowSelfStudy,
-          },
-        });
-        await this.writeAudit(tx, actorUserId, meta, 'TIME_SLOT_CREATED', row.id, {
-          academicYearId,
-          weekday: row.weekday,
-          session: row.session,
-          ordinal: row.ordinal,
-          revision: row.revision,
-          startTime: dto.startTime,
-          endTime: dto.endTime,
-          allowRegularTeaching: row.allowRegularTeaching,
-          allowMakeupTeaching: row.allowMakeupTeaching,
-          allowSelfStudy: row.allowSelfStudy,
-        });
-        return toTimeSlotDefinitionRecord(row);
+        return this.createOne(tx, academicYearId, dto, actorUserId, meta);
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (error) {
       this.rethrowConflict(error);
     }
+  }
+
+  async createList(academicYearId: string, items: CreateTimeSlotDto[], actorUserId: string, meta: RequestMeta): Promise<{ items: TimeSlotDefinitionRecord[] }> {
+    for (const item of items) validateTimeSlotSemantics(item);
+    try {
+      return await this.prisma.$transaction(async tx => {
+        await this.requireAcademicYear(academicYearId, tx);
+        const rows: TimeSlotDefinitionRecord[] = [];
+        for (const item of items) rows.push(await this.createOne(tx, academicYearId, item, actorUserId, meta));
+        return { items: rows };
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 30000 });
+    } catch (error) { this.rethrowConflict(error); }
+  }
+
+  private async createOne(tx: Prisma.TransactionClient, academicYearId: string, dto: CreateTimeSlotDto, actorUserId: string, meta: RequestMeta): Promise<TimeSlotDefinitionRecord> {
+    const existing = await tx.timeSlotDefinition.findFirst({
+      where: { academicYearId, weekday: dto.weekday, session: dto.session, ordinal: dto.ordinal },
+      select: { id: true },
+    });
+    if (existing) throw new ConflictException('Tọa độ khung tiết đã có lịch sử; hãy dùng lệnh tạo phiên bản mới.');
+    const row = await tx.timeSlotDefinition.create({
+      data: {
+        academicYearId,
+        weekday: dto.weekday,
+        session: dto.session,
+        ordinal: dto.ordinal,
+        revision: 1,
+        displayLabel: dto.displayLabel.trim(),
+        startTime: parseWallClockTime(dto.startTime),
+        endTime: parseWallClockTime(dto.endTime),
+        isActive: true,
+        allowRegularTeaching: dto.allowRegularTeaching,
+        allowMakeupTeaching: dto.allowMakeupTeaching,
+        allowSelfStudy: dto.allowSelfStudy,
+      },
+    });
+    await this.writeAudit(tx, actorUserId, meta, 'TIME_SLOT_CREATED', row.id, {
+      academicYearId,
+      weekday: row.weekday,
+      session: row.session,
+      ordinal: row.ordinal,
+      revision: row.revision,
+      startTime: dto.startTime,
+      endTime: dto.endTime,
+      allowRegularTeaching: row.allowRegularTeaching,
+      allowMakeupTeaching: row.allowMakeupTeaching,
+      allowSelfStudy: row.allowSelfStudy,
+    });
+    return toTimeSlotDefinitionRecord(row);
   }
 
   async revise(

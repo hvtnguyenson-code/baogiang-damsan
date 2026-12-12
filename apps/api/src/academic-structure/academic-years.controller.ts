@@ -11,7 +11,7 @@ import { CapabilityGuard } from '../authorization/capability.guard';
 import { RequireCapability } from '../authorization/require-capability.decorator';
 import { AcademicStructureService } from './academic-structure.service';
 import {
-  CreateAcademicYearDto, CreateCalendarVersionDto, CreateSchoolClassDto, ListSchoolClassesDto,
+  CreateAcademicYearDto, CreateCalendarVersionDto, CreateSchoolClassDto, CreateSchoolClassListDto, ListSchoolClassesDto,
   PageDto, UpdateAcademicYearDto,
 } from './dto';
 
@@ -49,6 +49,11 @@ export class AcademicYearsController {
   @Get(':academicYearId/classes') @UseGuards(SessionAuthGuard, CapabilityGuard)
   listClasses(@Param('academicYearId', ParseUUIDPipe) academicYearId: string, @Query() query: ListSchoolClassesDto): Promise<SchoolClassListResponse> {
     return this.service.listSchoolClasses(academicYearId, query);
+  }
+
+  @Post(':academicYearId/classes/batch') @UseGuards(SessionAuthGuard, CsrfOriginGuard, CapabilityGuard)
+  createClassList(@Param('academicYearId', ParseUUIDPipe) academicYearId: string, @Body() dto: CreateSchoolClassListDto, @Req() request: AuthenticatedRequest): Promise<{ items: SchoolClassRecord[] }> {
+    return this.service.createSchoolClassList(academicYearId, dto, request.auth!.user.id, requestMeta(request));
   }
 
   @Post(':academicYearId/classes') @UseGuards(SessionAuthGuard, CsrfOriginGuard, CapabilityGuard)

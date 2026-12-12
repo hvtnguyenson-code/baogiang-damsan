@@ -14,9 +14,9 @@ import type {
   TimetableVersionStatus,
 } from '@baogiang/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { pickWorkingYear, useWorkingYear } from '../lib/working-year';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui/button';
 import { InlineAlert } from '../components/ui/feedback';
 import { FormField } from '../components/ui/form-field';
@@ -33,7 +33,7 @@ import {
   StatusText,
   TextareaField,
 } from '../components/ui/management';
-import { academicYearsApi, calendarVersionsApi, formatCivilDate } from '../lib/academic-structure-api';
+import { academicYearsApi, calendarVersionsApi, formatCivilDate, schoolClassesApi } from '../lib/academic-structure-api';
 import { formatDateTime } from '../lib/display';
 import {
   timeSlotsApi,
@@ -203,6 +203,9 @@ export function TimetableAdminPage() {
               key={`import-${currentYearId}`}
               academicYearId={currentYearId}
               profiles={profilesQuery.data?.items ?? []}
+              profilesLoading={profilesQuery.isPending}
+              profilesError={profilesQuery.isError ? profilesQuery.error : undefined}
+              retryProfiles={() => void profilesQuery.refetch()}
               onImportSuccess={(_createdVersion) => {
                 setActiveTab('versions');
               }}
@@ -1194,15 +1197,21 @@ function createClientRequestIdempotencyKey(): string {
 function TimetableImportTab({
   academicYearId,
   profiles,
+  profilesLoading,
+  profilesError,
+  retryProfiles,
   onImportSuccess,
 }: {
   academicYearId: string;
   profiles: TimetableImportProfileRecord[];
+  profilesLoading: boolean;
+  profilesError?: unknown;
+  retryProfiles(): void;
   onImportSuccess(version: TimetableVersionRecord): void;
 }) {
   const queryClient = useQueryClient();
   const [file, setFile] = useState<File | null>(null);
-  const [selectedProfileRevisionId, setSelectedProfileRevisionId] = useState<string>('');
+  const [selectedProfileRevisionId, setSelectedProfileRevisionId] = useState<string | null>(null);
   const [nativeSessionMode, setNativeSessionMode] = useState<TimetableImportNativeSessionMode>('BOTH');
   const [calendarVersionId, setCalendarVersionId] = useState<string>('');
   const [effectiveAcademicWeekId, setEffectiveAcademicWeekId] = useState<string>('');
@@ -1219,12 +1228,16 @@ function TimetableImportTab({
   const inspectGenRef = useRef(0);
   const previewGenRef = useRef(0);
 
-  // Active profile default
-  const defaultProfile = useMemo(() => {
-    return profiles.find((p) => p.activeRevision) ?? profiles[0] ?? null;
-  }, [profiles]);
-
-  const profileRevisionId = selectedProfileRevisionId || (defaultProfile?.activeRevision?.id ?? '');
+  // Resolve a default only once. Never replace a retired selection with another alias namespace.
+  const activeProfiles = profiles.filter(p => p.activeRevision);
+  useEffect(() => {
+    if (selectedProfileRevisionId !== null || profilesLoading || profilesError || profiles.length === 0) return;
+    const native = profiles.filter(p => p.sourceKey === 'damsan-native' || p.sourceKey === 'damsan_official');
+    const preferred = native.length === 1 ? native[0] : native.length === 0 && profiles.length === 1 ? profiles[0] : undefined;
+    setSelectedProfileRevisionId(preferred?.activeRevision?.id ?? '');
+  }, [selectedProfileRevisionId, profilesLoading, profilesError, profiles]);
+  const profileRevisionId = activeProfiles.some(p => p.activeRevision?.id === selectedProfileRevisionId) ? selectedProfileRevisionId! : '';
+  const selectionUnavailable = Boolean(selectedProfileRevisionId && !profileRevisionId);
 
   // 1. Calendars for target
   const calendarsQuery = useQuery({
@@ -1232,8 +1245,11 @@ function TimetableImportTab({
     queryFn: () => calendarVersionsApi.list(academicYearId, { page: 1, pageSize: 50 }),
   });
 
+  const classesQuery = useQuery({ queryKey: ['timetable-import-classes', academicYearId], queryFn: () => schoolClassesApi.list(academicYearId, { page: 1, pageSize: 1, status: 'ACTIVE' }) });
+  const slotsQuery = useQuery({ queryKey: ['timetable-import-slots', academicYearId], queryFn: () => timeSlotsApi.list(academicYearId, { page: 1, pageSize: 1, isActive: true }) });
   const calendars = calendarsQuery.data?.items ?? [];
-  const currentCalendarId = calendarVersionId || (calendars.find((c) => c.isActive)?.id ?? (calendars[0]?.id ?? ''));
+  const activeCalendar = calendars.find(c => c.isActive);
+  const currentCalendarId = calendars.some(c => c.id === calendarVersionId) ? calendarVersionId : (activeCalendar?.id ?? '');
 
   // 2. Calendar detail for weeks
   const calendarDetailQuery = useQuery({
@@ -1243,7 +1259,7 @@ function TimetableImportTab({
   });
 
   const weeks = calendarDetailQuery.data?.weeks ?? [];
-  const currentWeekId = effectiveAcademicWeekId || (weeks[0]?.id ?? '');
+  const currentWeekId = weeks.some(w => w.id === effectiveAcademicWeekId) ? effectiveAcademicWeekId : (weeks[0]?.id ?? '');
 
   const isPreviewMatching = Boolean(
     previewResult &&
@@ -1268,6 +1284,15 @@ function TimetableImportTab({
   };
 
   // Mutations
+  const prepareProfile = useMutation({
+    mutationFn: timetableImportApi.ensureDamsanProfile,
+    onMutate: () => setErrorNotice(null),
+    onSuccess: async (profile) => {
+      setSelectedProfileRevisionId(profile.activeRevision?.id ?? '');
+      await queryClient.invalidateQueries({ queryKey: ['timetable-import-profiles'] });
+    },
+    onError: (err) => setErrorNotice(err),
+  });
   const inspectMutation = useMutation({
     mutationFn: async () => {
       if (!file) throw new Error('Vui lòng chọn tệp .xlsx');
@@ -1294,7 +1319,7 @@ function TimetableImportTab({
     mutationFn: async () => {
       if (!file) throw new Error('Vui lòng chọn tệp .xlsx');
       if (!profileRevisionId) throw new Error('Vui lòng chọn cấu hình nhập');
-      if (!currentCalendarId) throw new Error('Vui lòng chọn phiên lịch học thuật');
+      if (!currentCalendarId) throw new Error('Vui lòng chọn lịch năm học');
       if (!currentWeekId) throw new Error('Vui lòng chọn tuần học bắt đầu hiệu lực');
       const gen = ++previewGenRef.current;
       const snapshot: PreviewContextSnapshot = {
@@ -1377,6 +1402,13 @@ function TimetableImportTab({
 
       <MutationNotice error={errorNotice} success={successNotice ?? undefined} />
 
+      {profilesLoading ? <p role="status">Đang kiểm tra mẫu nhập TKB…</p> : profilesError ? <QueryFailure error={profilesError} retry={retryProfiles} /> : !activeProfiles.length && <InlineAlert title="Chưa có mẫu nhập thời khóa biểu Đam San"><p>Chỉ cần chuẩn bị mẫu nhập một lần. Hệ thống tự cấu hình, không phải nhập mã hay tên cột.</p><Button type="button" loading={prepareProfile.isPending} onClick={() => prepareProfile.mutate()}>Chuẩn bị mẫu nhập Đam San</Button></InlineAlert>}
+      {selectionUnavailable && !profilesLoading && !profilesError && <InlineAlert title="Mẫu nhập đã chọn không còn sử dụng"><p>Chọn lại mẫu nhập trước khi tiếp tục. Hệ thống không tự đổi mẫu.</p></InlineAlert>}
+      {calendarsQuery.isPending ? <p role="status">Đang tải lịch năm học…</p> : calendarsQuery.isError ? <QueryFailure error={calendarsQuery.error} retry={() => void calendarsQuery.refetch()} /> : !activeCalendar && <InlineAlert title="Chưa có lịch năm học đang áp dụng"><p>Tạo và áp dụng lịch của năm học này trước khi nhập TKB.</p><Link className="button button--secondary" to={`/quan-tri/cau-truc-nam-hoc/${academicYearId}/lich`}>Thiết lập lịch năm học</Link></InlineAlert>}
+      {currentCalendarId && calendarDetailQuery.isError && <QueryFailure error={calendarDetailQuery.error} retry={() => void calendarDetailQuery.refetch()} />}
+      {classesQuery.isSuccess && classesQuery.data.total === 0 && <InlineAlert title="Chưa có lớp học"><p>Thiết lập danh sách lớp của năm học để đối chiếu lớp trong tệp.</p><Link className="button button--secondary" to={`/quan-tri/cau-truc-nam-hoc/${academicYearId}/lop`}>Thiết lập lớp học</Link></InlineAlert>}
+      {slotsQuery.isSuccess && slotsQuery.data.total === 0 && <InlineAlert title="Chưa có khung tiết học"><p>Thiết lập giờ bắt đầu và kết thúc các tiết học trước khi nạp TKB.</p><Link className="button button--secondary" to="/quan-tri/thoi-khoa-bieu?tab=time-slots">Thiết lập khung tiết</Link></InlineAlert>}
+
       {/* Confirmation Success Callout */}
       {confirmResult && (
         <InlineAlert title="Đã nạp thời khóa biểu thành công" tone="success">
@@ -1445,11 +1477,11 @@ function TimetableImportTab({
               <option value="AFTERNOON">Chỉ buổi chiều (giữ buổi sáng từ bản gốc)</option>
             </SelectField>
 
-            {profiles.length > 1 && (
+            {(activeProfiles.length > 1 || (activeProfiles.length > 0 && !profileRevisionId)) && (
               <SelectField
                 id="import-profile-select"
                 label="Cấu hình nhập"
-                value={selectedProfileRevisionId || (defaultProfile?.activeRevision?.id ?? '')}
+                value={profileRevisionId}
                 onChange={(e) => {
                   setSelectedProfileRevisionId(e.target.value);
                   inspectGenRef.current++;
@@ -1457,7 +1489,8 @@ function TimetableImportTab({
                   invalidatePreview();
                 }}
               >
-                {profiles.map((p) => (
+                <option value="">Chọn mẫu nhập</option>
+                {activeProfiles.map((p) => (
                   <option key={p.id} value={p.activeRevision?.id ?? ''}>
                     {p.name}
                   </option>
@@ -1471,7 +1504,7 @@ function TimetableImportTab({
           <div className="form-grid">
             <SelectField
               id="import-calendar-version"
-              label="Phiên lịch học thuật"
+              label="Lịch năm học"
               value={currentCalendarId}
               onChange={(e) => {
                 setCalendarVersionId(e.target.value);
@@ -1517,7 +1550,7 @@ function TimetableImportTab({
             type="button"
             variant="secondary"
             loading={inspectMutation.isPending}
-            disabled={!file}
+            disabled={!file || !profileRevisionId || prepareProfile.isPending || profilesLoading || Boolean(profilesError)}
             onClick={() => {
               setErrorNotice(null);
               inspectMutation.mutate();
@@ -1530,7 +1563,7 @@ function TimetableImportTab({
             type="button"
             variant="primary"
             loading={previewMutation.isPending}
-            disabled={!file || !currentCalendarId || !currentWeekId}
+            disabled={!file || !profileRevisionId || !currentCalendarId || !currentWeekId || profilesLoading || Boolean(profilesError) || calendarsQuery.isError || calendarDetailQuery.isError}
             onClick={() => {
               setErrorNotice(null);
               previewMutation.mutate();
@@ -1720,6 +1753,7 @@ function TimeSlotsTab({ academicYearId }: { academicYearId: string }) {
 
   // Time slot form state
   const [slotWeekday, setSlotWeekday] = useState<AcademicWeekday>('MONDAY');
+  const [extraDays, setExtraDays] = useState<AcademicWeekday[]>([]);
   const [slotSession, setSlotSession] = useState<TimeSlotSession>('MORNING');
   const [slotOrdinal, setSlotOrdinal] = useState(1);
   const [slotLabel, setSlotLabel] = useState('Tiết 1');
@@ -1744,9 +1778,13 @@ function TimeSlotsTab({ academicYearId }: { academicYearId: string }) {
 
   // Create Slot Mutation
   const createMutation = useMutation({
-    mutationFn: (input: CreateTimeSlotInput) => timeSlotsApi.create(academicYearId, input),
+    mutationFn: async (input: CreateTimeSlotInput) => {
+      const days = [...new Set([input.weekday, ...extraDays])];
+      return days.length === 1 ? [await timeSlotsApi.create(academicYearId, input)] : (await timeSlotsApi.createList(academicYearId, days.map(weekday => ({ ...input, weekday })))).items;
+    },
     onSuccess: (created) => {
-      setSuccessNotice(`Đã tạo khung tiết mới: ${created.displayLabel} (${created.startTime} – ${created.endTime}).`);
+      setSuccessNotice(created.length === 1 ? `Đã tạo khung tiết mới: ${created[0]!.displayLabel} (${created[0]!.startTime} – ${created[0]!.endTime}).` : `Đã tạo ${created.length} khung tiết cùng giờ.`);
+      setExtraDays([]);
       setCreateOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['time-slots', academicYearId] });
     },
@@ -1794,7 +1832,7 @@ function TimeSlotsTab({ academicYearId }: { academicYearId: string }) {
           <p className="utility-label">Khung giờ dạy học</p>
           <h2 id="slots-heading">Quản trị Khung tiết học</h2>
           <p>
-            Định nghĩa giờ bắt đầu, kết thúc và mục đích sử dụng (chính khóa, dạy bù, tự học) của từng tiết học theo thứ và buổi. Khung tiết áp dụng cơ chế lịch sử bất biến: chỉnh sửa sẽ tạo phiên bản mới (<code className="technical-value">revision</code>).
+            Thiết lập giờ bắt đầu và kết thúc của các tiết học. Nếu cùng giờ ở nhiều ngày trong tuần, chọn thêm các ngày đó để lưu một lần.
           </p>
         </div>
         <div className="row-actions">
@@ -1802,6 +1840,7 @@ function TimeSlotsTab({ academicYearId }: { academicYearId: string }) {
             type="button"
             onClick={() => {
               setCreateOpen(true);
+              setExtraDays([]);
               setReviseSlot(null);
               setRetireSlot(null);
               setErrorNotice(null);
@@ -1893,14 +1932,14 @@ function TimeSlotsTab({ academicYearId }: { academicYearId: string }) {
         >
           <h3>Tạo khung tiết mới</h3>
           <p>
-            Chỉ tạo mới khi tọa độ (Thứ, Buổi, Tiết số) chưa từng tồn tại trong niên khóa này. Nếu tọa độ đã có lịch sử, hãy chỉnh sửa phiên bản thay vì tạo mới.
+            Nhập giờ của một tiết; có thể dùng cùng khung giờ cho nhiều ngày. Hệ thống không ghi đè tiết đã thiết lập.
           </p>
           <div className="form-grid">
             <SelectField
               id="new-slot-weekday"
               label="Thứ trong tuần"
               value={slotWeekday}
-              onChange={(e) => setSlotWeekday(e.target.value as AcademicWeekday)}
+              onChange={(e) => { const day = e.target.value as AcademicWeekday; setExtraDays(previous => previous.filter(value => value !== day)); setSlotWeekday(day); }}
               required
             >
               {WEEKDAYS.map((d) => (
@@ -1927,7 +1966,7 @@ function TimeSlotsTab({ academicYearId }: { academicYearId: string }) {
               type="number"
               min={1}
               value={String(slotOrdinal)}
-              onChange={(e) => setSlotOrdinal(Number(e.target.value))}
+              onChange={(e) => { const ordinal = Number(e.target.value); if (slotLabel === `Tiết ${slotOrdinal}`) setSlotLabel(`Tiết ${ordinal}`); setSlotOrdinal(ordinal); }}
               required
             />
 
@@ -1962,6 +2001,10 @@ function TimeSlotsTab({ academicYearId }: { academicYearId: string }) {
             />
           </div>
 
+          <fieldset className="checkbox-register" disabled={createMutation.isPending}>
+            <legend>Dùng cùng giờ cho các ngày khác (tùy chọn)</legend>
+            {WEEKDAYS.filter(day => day.value !== slotWeekday).map(day => <label key={day.value} className="check-field"><input type="checkbox" checked={extraDays.includes(day.value)} onChange={e => setExtraDays(previous => e.target.checked ? [...new Set([...previous, day.value])] : previous.filter(value => value !== day.value))} />{day.label}</label>)}
+          </fieldset>
           <fieldset className="checkbox-register">
             <legend>Mục đích sử dụng cho phép</legend>
             <label className="check-field">

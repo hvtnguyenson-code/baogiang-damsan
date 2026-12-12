@@ -58,7 +58,7 @@ export function DutyAssignmentsPage() {
   const staffNames = useMemo(() => new Map(users.data?.items.map(person => [person.id, person.displayName])), [users.data]);
   const dutyNames = useMemo(() => {
     const definitions: Array<Pick<AdditionalDutyDefinitionRecord, 'id' | 'code' | 'name'>> = [...(options.data?.items ?? []), ...(definitionHistory.data?.items ?? [])];
-    return new Map(definitions.map((definition) => [definition.id, `${definition.code} — ${definition.name}`]));
+    return new Map(definitions.map((definition) => [definition.id, definition.code.startsWith('KN-') ? definition.name : `${definition.code} — ${definition.name}`]));
   }, [definitionHistory.data, options.data]);
   const groupNames = useMemo(() => new Map(groups.data?.items.map((group) => [group.id, `${group.code} — ${group.name}`])), [groups.data]);
   const permittedGroups = (groups.data?.items ?? []).filter((group) => schoolWide || exactGroups.includes(group.id));

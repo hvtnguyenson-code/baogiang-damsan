@@ -42,13 +42,29 @@ integration('time-slot control plane integration', () => {
     const academicYear = await year();
     const actor = await manager();
     const created = await actor.agent.post(`/api/academic-years/${academicYear.id}/time-slots`)
-      .set('Origin', testOrigin).set('X-Request-Id', 'slot-create').send(baseSlot());
+      .set('Origin', testOrigin).set('X-Request-Id', 'slot-create').send(baseSlot({ startTime: '07:00', endTime: '07:45' }));
     expect(created.status).toBe(201);
     expect(created.body).toMatchObject({ revision: 1, isActive: true, startTime: '07:00:00', endTime: '07:45:00' });
 
     const listed = await actor.agent.get(`/api/academic-years/${academicYear.id}/time-slots`);
     expect(listed.status).toBe(200);
     expect(listed.body).toMatchObject({ page: 1, pageSize: 20, total: 1 });
+  });
+
+  it('copies a period across selected weekdays in one atomic command', async () => {
+    const y = await year(), actor = await manager();
+    const path = '/api/academic-years/' + y.id + '/time-slots/batch';
+    const items = [baseSlot({ startTime: '07:00', endTime: '07:45' }), baseSlot({ weekday: 'TUESDAY' }), baseSlot({ weekday: 'FRIDAY' })];
+    expect((await (await harness.actor()).agent.post(path).set('Origin', testOrigin).send({ items })).status).toBe(403);
+    expect((await actor.agent.post(path).send({ items })).status).toBe(403);
+    const res = await actor.agent.post(path).set('Origin', testOrigin).send({ items });
+    expect(res.status).toBe(201);
+    expect(res.body.items.map((row: { weekday: string }) => row.weekday)).toEqual(['MONDAY','TUESDAY','FRIDAY']);
+    expect(res.body.items[0]).toMatchObject({ startTime: '07:00:00', endTime: '07:45:00' });
+    expect((await actor.agent.post(path).set('Origin', testOrigin).send({ items: [baseSlot({weekday:'WEDNESDAY'}),baseSlot()] })).status).toBe(409);
+    expect((await actor.agent.post(path).set('Origin', testOrigin).send({ items: [baseSlot({weekday:'THURSDAY',startTime:'09:00:00',endTime:'08:00:00'})] })).status).toBe(400);
+    expect(await harness.prisma.timeSlotDefinition.count({ where: { academicYearId: y.id } })).toBe(3);
+    expect(await harness.prisma.auditEvent.count({where:{action:'TIME_SLOT_CREATED'}})).toBe(3);
   });
 
   it.each([

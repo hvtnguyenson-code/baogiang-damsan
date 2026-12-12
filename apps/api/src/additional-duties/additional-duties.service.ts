@@ -111,7 +111,7 @@ export class AdditionalDutiesService {
     try {
       return await this.prisma.$transaction(async (tx) => {
         const row = await tx.additionalDutyDefinition.create({
-          data: { code: dto.code, name: dto.name, ...(dto.description !== undefined ? { description: dto.description } : {}), category: dto.category, sortOrder: dto.sortOrder ?? 0, ...window },
+          data: { code: dto.code ?? `KN-${crypto.randomUUID().toUpperCase()}`, name: dto.name, ...(dto.description !== undefined ? { description: dto.description } : {}), category: dto.category ?? 'Kiêm nhiệm', sortOrder: dto.sortOrder ?? 0, ...window },
         });
         await this.audit.write({ actorUserId: actor, action: 'ADDITIONAL_DUTY_DEFINITION_CREATED', entityType: 'AdditionalDutyDefinition', entityId: row.id, requestId: meta.requestId, result: AuditResult.SUCCESS, metadata: { code: row.code, category: row.category } }, tx);
         return toDefinitionRecord(row);

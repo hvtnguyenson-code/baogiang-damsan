@@ -265,6 +265,21 @@ integration('Academic structure control plane (isolated PostgreSQL integration)'
     expect(await h.prisma.auditEvent.count({ where: { requestId: 'corrupt-activate', action: 'ACADEMIC_CALENDAR_VERSION_ACTIVATED', result: 'SUCCESS' } })).toBe(0);
   });
 
+  it('creates class lists with derived names and grades, rejects duplicates atomically', async () => {
+    const actor = await manager(), y = await createYear(actor.agent);
+    const path = '/api/academic-years/' + y.id + '/classes/batch';
+    expect((await (await h.actor()).agent.post(path).set(origin).send({ codes: ['10A1'] })).status).toBe(403);
+    expect((await actor.agent.post(path).send({ codes: ['10A1'] })).status).toBe(403);
+    const created = await actor.agent.post(path).set(origin).send({ codes: [' 10a1 ', '11A2', '12A3'] });
+    expect(created.status).toBe(201);
+    expect(created.body.items).toMatchObject([{code:'10A1',name:'10A1',gradeLevel:10},{code:'11A2',name:'11A2',gradeLevel:11},{code:'12A3',name:'12A3',gradeLevel:12}]);
+    expect((await actor.agent.post(path).set(origin).send({ codes: ['10A2','10A1'] })).status).toBe(409);
+    expect((await actor.agent.post(path).set(origin).send({ codes: ['10A3','10a3'] })).status).toBe(400);
+    expect((await actor.agent.post(path).set(origin).send({ codes: ['9A1'] })).status).toBe(400);
+    expect(await h.prisma.schoolClass.count({ where: { academicYearId: y.id } })).toBe(3);
+    expect(await h.prisma.auditEvent.count({ where: { action: 'SCHOOL_CLASS_CREATED' } })).toBe(3);
+  });
+
   it('manages year-scoped classes with filters, uniqueness, strict updates and idempotent status audits', async () => {
     const { agent } = await manager(); const firstYear = await createYear(agent, 'Y1'); const secondYear = await createYear(agent, 'Y2');
     const first = await agent.post(`/api/academic-years/${firstYear.id}/classes`).set(origin).send({ code: ' 10a1 ', name: ' Lớp 10A1 ', gradeLevel: 10 });

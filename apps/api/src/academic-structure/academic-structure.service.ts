@@ -15,7 +15,7 @@ import { ensureCalendarActivationCompatibility } from '../teaching-assignments/t
 import { ensureHomeroomCalendarActivationCompatibility } from '../homeroom-assignments/homeroom-assignment-policy';
 import { CalendarAggregateInput, validateCalendarAggregate } from './calendar-invariants';
 import {
-  CreateAcademicYearDto, CreateCalendarVersionDto, CreateSchoolClassDto, ListSchoolClassesDto,
+  CreateAcademicYearDto, CreateCalendarVersionDto, CreateSchoolClassDto, CreateSchoolClassListDto, ListSchoolClassesDto,
   PageDto, UpdateAcademicYearDto, UpdateSchoolClassDto,
 } from './dto';
 
@@ -221,6 +221,23 @@ export class AcademicStructureService {
         await this.writeAudit(tx, actor, meta, 'SCHOOL_CLASS_CREATED', 'SchoolClass', row.id, { academicYearId });
         return schoolClassRecord(row);
       });
+    } catch (error) { this.rethrowConflict(error, 'Mã lớp đã tồn tại trong năm học.'); }
+  }
+
+  async createSchoolClassList(academicYearId: string, dto: CreateSchoolClassListDto, actor: string, meta: RequestMeta): Promise<{ items: SchoolClassRecord[] }> {
+    try {
+      return await this.prisma.$transaction(async tx => {
+        if (!await tx.academicYear.findUnique({ where: { id: academicYearId }, select: { id: true } })) throw new NotFoundException('Không tìm thấy năm học.');
+        const duplicates = await tx.schoolClass.findMany({ where: { academicYearId, code: { in: dto.codes } }, select: { code: true } });
+        if (duplicates.length) throw new ConflictException('Lớp đã tồn tại: ' + duplicates.map(row => row.code).join(', '));
+        const items: SchoolClassRecord[] = [];
+        for (const code of dto.codes) {
+          const row = await tx.schoolClass.create({ data: { academicYearId, code, name: code, gradeLevel: Number(code.slice(0, 2)) } });
+          await this.writeAudit(tx, actor, meta, 'SCHOOL_CLASS_CREATED', 'SchoolClass', row.id, { academicYearId });
+          items.push(schoolClassRecord(row));
+        }
+        return { items };
+      }, { timeout: 30000 });
     } catch (error) { this.rethrowConflict(error, 'Mã lớp đã tồn tại trong năm học.'); }
   }
 
