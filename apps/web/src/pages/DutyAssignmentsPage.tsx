@@ -19,6 +19,7 @@ export function DutyAssignmentsPage() {
   const capabilities = auth?.capabilities ?? [];
   const schoolWide = hasSchoolCapability(capabilities, 'ADDITIONAL_DUTY_ASSIGNMENT_MANAGE');
   const canUsers = hasSchoolCapability(capabilities, 'USER_MANAGE');
+  const canLookupStaff = schoolWide || canUsers;
   const canGroups = hasSchoolCapability(capabilities, 'SUBJECT_GROUP_MANAGE');
   const canDutyCatalog = hasSchoolCapability(capabilities, 'ADDITIONAL_DUTY_CATALOG_MANAGE');
   const exactGroups = subjectGroupResources(capabilities, 'ADDITIONAL_DUTY_ASSIGNMENT_MANAGE');
@@ -34,7 +35,7 @@ export function DutyAssignmentsPage() {
     queryFn: () => dutyAssignmentsApi.list({
       page,
       pageSize: 20,
-      staffProfileId: canUsers ? filters.staffProfileId : undefined,
+      staffProfileId: canLookupStaff ? filters.staffProfileId : undefined,
       dutyDefinitionId: filters.dutyDefinitionId || undefined,
       scopeType: filters.scopeType || undefined,
       scopeResourceId: canGroups && filters.scopeType === 'SUBJECT_GROUP' ? filters.scopeResourceId || undefined : undefined,
@@ -43,9 +44,18 @@ export function DutyAssignmentsPage() {
   });
   const options = useQuery({ queryKey: ['duty-definitions', 'options'], queryFn: () => dutyDefinitionsApi.options({ page: 1, pageSize: 100 }) });
   const definitionHistory = useQuery({ queryKey: ['duty-definitions', 'history-lookup'], queryFn: () => dutyDefinitionsApi.list({ page: 1, pageSize: 100 }), enabled: canDutyCatalog });
-  const users = useQuery({ queryKey: ['users', 'duty-lookup'], queryFn: () => usersApi.list({ page: 1, pageSize: 100 }), enabled: canUsers });
+  const users = useQuery({
+    queryKey: ['duty-personnel-options', schoolWide, auth?.user.id],
+    queryFn: async () => {
+      if (schoolWide) return dutyAssignmentsApi.personnelOptions();
+      const result = await usersApi.list({ page: 1, pageSize: 100 });
+      return { items: result.items.flatMap(user => user.profile ? [{ id: user.profile.id, displayName: user.profile.displayName,
+        label: user.profile.displayName + ' — ' + (user.profile.staffCode ?? user.username) }] : []) };
+    },
+    enabled: canLookupStaff,
+  });
   const groups = useQuery({ queryKey: ['catalog', 'groups', 'duty-history-lookup'], queryFn: () => catalogApi('subject-groups').list({ page: 1, pageSize: 100 }), enabled: canGroups });
-  const staffNames = useMemo(() => new Map(users.data?.items.filter((user) => user.profile).map((user) => [user.profile!.id, `${user.profile!.displayName}${user.profile!.staffCode ? ` — ${user.profile!.staffCode}` : ''}`])), [users.data]);
+  const staffNames = useMemo(() => new Map(users.data?.items.map(person => [person.id, person.displayName])), [users.data]);
   const dutyNames = useMemo(() => {
     const definitions: Array<Pick<AdditionalDutyDefinitionRecord, 'id' | 'code' | 'name'>> = [...(options.data?.items ?? []), ...(definitionHistory.data?.items ?? [])];
     return new Map(definitions.map((definition) => [definition.id, `${definition.code} — ${definition.name}`]));
@@ -54,7 +64,7 @@ export function DutyAssignmentsPage() {
   const permittedGroups = (groups.data?.items ?? []).filter((group) => schoolWide || exactGroups.includes(group.id));
   const activePermittedGroups = permittedGroups.filter((group) => group.status === 'ACTIVE');
   const definitionFilters = mergeDefinitions(options.data?.items ?? [], definitionHistory.data?.items ?? []);
-  const canCreate = canUsers && (schoolWide || (exactGroups.length > 0 && canGroups));
+  const canCreate = schoolWide || (canUsers && exactGroups.length > 0 && canGroups);
   const filtered = Object.values(filters).some(Boolean);
   const save = useMutation({
     mutationFn: (variables: SaveVariables) => variables.operation === 'update'
@@ -85,8 +95,8 @@ export function DutyAssignmentsPage() {
     <PageHeader eyebrow="Phân công kiêm nhiệm" title="Kiêm nhiệm nhân sự" action={<Button type="button" disabled={!canCreate} onClick={() => { setSuccess(''); setDraft({ staffProfileId: '', dutyDefinitionId: '', scopeType: schoolWide ? 'SCHOOL_WIDE' : 'SUBJECT_GROUP', scopeResourceId: exactGroups[0] ?? '', validFrom: '', validUntil: '', note: '' }); }}>Tạo phân công</Button>}>Danh sách được máy chủ giới hạn theo đúng phạm vi được giao. Kiêm nhiệm không tự cấp quyền hệ thống.</PageHeader>
     {!canCreate && <div className="limitation-note"><strong>Chưa thể tạo phân công mới.</strong> Cần quyền tra cứu nhân sự; nếu được giao theo tổ, cần thêm quyền tra cứu danh mục tổ tương ứng. Liên hệ cán bộ quản trị để kiểm tra phân quyền.</div>}
     <MutationNotice error={save.error ?? end.error} success={success} />
-    {canUsers && users.isFetching && <p role="status">Đang tra cứu tên nhân sự…</p>}
-    {canUsers && users.isError && <QueryFailure error={users.error} retry={() => void users.refetch()} />}
+    {canLookupStaff && users.isFetching && <p role="status">Đang tra cứu tên nhân sự…</p>}
+    {canLookupStaff && users.isError && <QueryFailure error={users.error} retry={() => void users.refetch()} />}
     {canGroups && groups.isFetching && <p role="status">Đang tra cứu tổ chuyên môn…</p>}
     {canGroups && groups.isError && <QueryFailure error={groups.error} retry={() => void groups.refetch()} />}
     {canDutyCatalog && definitionHistory.isError && <QueryFailure error={definitionHistory.error} retry={() => void definitionHistory.refetch()} />}
@@ -94,7 +104,7 @@ export function DutyAssignmentsPage() {
     {options.isError && <QueryFailure error={options.error} retry={() => void options.refetch()} />}
     {options.isSuccess && options.data.items.length === 0 && <p>Chưa có loại kiêm nhiệm có thể phân công. Liên hệ người quản lý danh mục kiêm nhiệm.</p>}
     {draft && <form className="long-form" onSubmit={submit}><h2>{draft.id ? 'Điều chỉnh phân công' : 'Tạo phân công kiêm nhiệm'}</h2><div className="form-grid">
-      {draft.id ? <p><strong>Nhân sự:</strong> {staffNames.get(draft.staffProfileId) ?? 'Không tra cứu được tên'}</p> : <SelectField label="Nhân sự" id="duty-staff" value={draft.staffProfileId} onChange={(event) => setDraft({ ...draft, staffProfileId: event.target.value })} required><option value="">Chọn nhân sự</option>{users.data?.items.filter((user) => user.profile).map((user) => <option key={user.profile!.id} value={user.profile!.id}>{user.profile!.displayName} — {user.profile!.staffCode ?? user.username}</option>)}</SelectField>}
+      {draft.id ? <p><strong>Nhân sự:</strong> {staffNames.get(draft.staffProfileId) ?? 'Không tra cứu được tên'}</p> : <SelectField label="Nhân sự" id="duty-staff" value={draft.staffProfileId} onChange={(event) => setDraft({ ...draft, staffProfileId: event.target.value })} required><option value="">Chọn nhân sự</option>{users.data?.items.map(person => <option key={person.id} value={person.id}>{person.label}</option>)}</SelectField>}
       {draft.id ? <p><strong>Loại kiêm nhiệm:</strong> {dutyNames.get(draft.dutyDefinitionId) ?? 'Chưa tra cứu được tên loại kiêm nhiệm'}</p> : <SelectField label="Loại kiêm nhiệm" id="duty-definition" value={draft.dutyDefinitionId} onChange={(event) => setDraft({ ...draft, dutyDefinitionId: event.target.value })} required><option value="">Chọn loại</option>{options.data?.items.map((definition) => <option key={definition.id} value={definition.id}>{definition.code} — {definition.name}</option>)}</SelectField>}
       {!draft.id && <SelectField label="Phạm vi" id="duty-scope" value={draft.scopeType} onChange={(event) => setDraft({ ...draft, scopeType: event.target.value as Draft['scopeType'], scopeResourceId: '' })}><option value="SCHOOL_WIDE" disabled={!schoolWide}>Toàn trường</option><option value="SUBJECT_GROUP">Tổ chuyên môn</option></SelectField>}
       {draft.scopeType === 'SUBJECT_GROUP' && (draft.id ? <p><strong>Tổ:</strong> {groupNames.get(draft.scopeResourceId) ?? 'Chưa tra cứu được tên tổ'}</p> : <SelectField label="Tổ chuyên môn" id="duty-group" value={draft.scopeResourceId} onChange={(event) => setDraft({ ...draft, scopeResourceId: event.target.value })} required><option value="">Chọn tổ</option>{activePermittedGroups.map((group) => <option key={group.id} value={group.id}>{group.code} — {group.name}</option>)}</SelectField>)}
@@ -102,7 +112,7 @@ export function DutyAssignmentsPage() {
       <FormField label="Có hiệu lực đến" name="duty-assignment-until" type="datetime-local" value={draft.validUntil} onChange={(event) => setDraft({ ...draft, validUntil: event.target.value })} />
     </div><TextareaField label="Ghi chú" id="duty-assignment-note" rows={3} value={draft.note} onChange={(event) => setDraft({ ...draft, note: event.target.value })} /><div className="form-actions"><Button type="submit" loading={save.isPending}>Lưu phân công</Button><Button type="button" variant="quiet" onClick={() => setDraft(null)}>Hủy</Button></div></form>}
     <div className="filter-bar">
-      {canUsers && <SelectField label="Nhân sự" id="duty-filter-staff" value={filters.staffProfileId} onChange={(event) => updateFilter('staffProfileId', event.target.value)}><option value="">Tất cả</option>{users.data?.items.filter((user) => user.profile).map((user) => <option key={user.profile!.id} value={user.profile!.id}>{user.profile!.displayName} — {user.profile!.staffCode ?? user.username}</option>)}</SelectField>}
+      {canLookupStaff && <SelectField label="Nhân sự" id="duty-filter-staff" value={filters.staffProfileId} onChange={(event) => updateFilter('staffProfileId', event.target.value)}><option value="">Tất cả</option>{users.data?.items.map(person => <option key={person.id} value={person.id}>{person.label}</option>)}</SelectField>}
       <SelectField label="Loại kiêm nhiệm" id="duty-filter-definition" value={filters.dutyDefinitionId} onChange={(event) => updateFilter('dutyDefinitionId', event.target.value)}><option value="">Tất cả</option>{definitionFilters.map((definition) => <option key={definition.id} value={definition.id}>{definition.code} — {definition.name}</option>)}</SelectField>
       <SelectField label="Phạm vi" id="duty-filter-scope" value={filters.scopeType} onChange={(event) => updateFilter('scopeType', event.target.value)}><option value="">Tất cả</option>{schoolWide && <option value="SCHOOL_WIDE">Toàn trường</option>}<option value="SUBJECT_GROUP">Tổ chuyên môn</option></SelectField>
       {canGroups && filters.scopeType === 'SUBJECT_GROUP' && <SelectField label="Tổ chuyên môn" id="duty-filter-group" value={filters.scopeResourceId} onChange={(event) => updateFilter('scopeResourceId', event.target.value)}><option value="">Tất cả tổ được phép</option>{permittedGroups.map((group) => <option key={group.id} value={group.id}>{group.code} — {group.name}</option>)}</SelectField>}

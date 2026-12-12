@@ -156,6 +156,56 @@ integration('Programme Coordinator Authorization (PostgreSQL integration)', () =
     return { year, bgh, teacher, master, plan, topic, occ, occSlot, staffing };
   }
 
+  it('PHT directly assigns and ends exact coordinator duties without account administration', async () => {
+    const year = await setupYear();
+    const admin = await h.actor({ grants: [{ capabilityKey: 'CAPABILITY_GRANT' }] });
+    const deputy = await h.actor({ grants: [{ capabilityKey: 'APPROVAL_VICE_PRINCIPAL' }] });
+    const teacher = await h.actor();
+    const principal = await h.actor({ grants: [{ capabilityKey: 'APPROVAL_PRINCIPAL' }] });
+    const legacyDeputy = await h.actor({ grants: [{ capabilityKey: 'APPROVAL_VICE_PRINCIPAL' }] });
+    const createdAt = new Date(Date.now() - 1000);
+    const command = await h.prisma.accessCommand.create({ data: {
+      actorUserId: admin.id, targetUserId: deputy.id, commandType: 'SCHOOL_ROLE_ASSIGN',
+      requestKey: crypto.randomUUID(), fingerprint: 'a'.repeat(64), effectiveAt: createdAt, result: {},
+    } });
+    await h.prisma.roleAppointment.create({ data: {
+      userId: deputy.id, templateKey: 'SCHOOL_ACCOUNT_ROLE', templateVersion: 'school-role-v1',
+      templateSnapshot: { role: 'VICE_PRINCIPAL_ACADEMIC', teaches: false, ownedGrantIds: [] },
+      validFrom: createdAt, createdCommandId: command.id,
+    } });
+    const master = await createMasterDirect(year.id, 'GDDP', 10, deputy.id);
+    const other = await createMasterDirect(year.id, 'HDTN_HN', 10, deputy.id);
+    const path = '/api/programme-planning/masters/' + master.id + '/coordinators';
+    const otherPath = '/api/programme-planning/masters/' + other.id + '/coordinators';
+    for (const actor of [admin, teacher, principal, legacyDeputy]) {
+      expect((await actor.agent.get(path)).status).toBe(403);
+      expect((await actor.agent.post(path).set('Origin', testOrigin).send({ userId: teacher.id })).status).toBe(403);
+    }
+    const options = await deputy.agent.get(path);
+    expect(options.status).toBe(200);
+    expect(options.body.candidates.map((person: { id: string }) => person.id)).toContain(teacher.id);
+    expect(options.body.candidates.map((person: { id: string }) => person.id)).not.toContain(deputy.id);
+    expect(options.body.assignments).toEqual([]);
+    expect((await deputy.agent.post(path).set('Origin', testOrigin).send({ userId: deputy.id.toUpperCase() })).status).toBe(403);
+    expect((await deputy.agent.post(path).set('Origin', testOrigin).send({ userId: teacher.id, capabilityKey: 'CAPABILITY_GRANT' })).status).toBe(400);
+    const grant = await deputy.agent.post(path).set('Origin', testOrigin).send({ userId: teacher.id });
+    expect(grant.status).toBe(200);
+    expect((await deputy.agent.post(path).set('Origin', testOrigin).send({ userId: teacher.id })).body).toEqual(grant.body);
+    expect((await teacher.agent.get('/api/programme-planning/masters/' + master.id)).status).toBe(200);
+    expect((await teacher.agent.get('/api/programme-planning/masters/' + other.id)).status).toBe(403);
+    expect((await teacher.agent.get(path)).status).toBe(403);
+    const otherGrant = await deputy.agent.post(otherPath).set('Origin', testOrigin).send({ userId: teacher.id });
+    expect(otherGrant.status).toBe(200);
+    expect((await deputy.agent.post(otherPath).set('Origin', testOrigin).send({ userId: teacher.id, removeGrantId: grant.body.id })).status).toBe(409);
+    expect((await deputy.agent.get(path)).body.assignments).toEqual([expect.objectContaining({ id: grant.body.id, userId: teacher.id, removable: true })]);
+    expect((await deputy.agent.post(path).set('Origin', testOrigin).send({ userId: teacher.id, removeGrantId: grant.body.id })).status).toBe(200);
+    expect((await teacher.agent.get('/api/programme-planning/masters/' + master.id)).status).toBe(403);
+    expect((await teacher.agent.get('/api/programme-planning/masters/' + other.id)).status).toBe(200);
+    expect((await deputy.agent.get(path)).body.assignments).toEqual([]);
+    expect(await h.prisma.capabilityGrant.count({ where: { id: grant.body.id, revokedAt: { not: null } } })).toBe(1);
+    expect(await h.prisma.auditEvent.count({ where: { actorUserId: deputy.id, entityType: 'CapabilityGrant', entityId: grant.body.id, result: 'SUCCESS' } })).toBe(2);
+  }, 30000);
+
   it('End-to-End Flow: BGH creates master -> grant coordinator -> coordinator mutates -> wrong actor denied -> revoke -> coordinator denied', async () => {
     const year = await setupYear();
 

@@ -30,10 +30,11 @@ describe('P5-052: Task-Oriented Workspace & Information Architecture', () => {
   });
 
   describe('Registry Invariants', () => {
-    it('contains exactly 5 defined families in authoritative order', () => {
+    it('contains exactly 6 defined families in authoritative order', () => {
       expect(NAVIGATION_FAMILIES.map((f) => f.id)).toEqual([
         'my-work',
         'academic-data',
+        'assignments',
         'teaching-operations',
         'reporting-approval',
         'administration',
@@ -90,10 +91,11 @@ describe('P5-052: Task-Oriented Workspace & Information Architecture', () => {
         familyCounts[item.familyId] = (familyCounts[item.familyId] ?? 0) + 1;
       }
       expect(familyCounts['my-work']).toBe(2);
-      expect(familyCounts['academic-data']).toBe(13);
-      expect(familyCounts['teaching-operations']).toBe(4);
+      expect(familyCounts['academic-data']).toBe(5);
+      expect(familyCounts['assignments']).toBe(5);
+      expect(familyCounts['teaching-operations']).toBe(8);
       expect(familyCounts['reporting-approval']).toBe(3);
-      expect(familyCounts['administration']).toBe(4);
+      expect(familyCounts['administration']).toBe(3);
     });
   });
 
@@ -130,7 +132,7 @@ describe('P5-052: Task-Oriented Workspace & Information Architecture', () => {
       // Top nav chỉ có family 'Công việc của tôi'
       expect(screen.getByRole('button', { name: /công việc của tôi/i })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /quản trị/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /dữ liệu năm học/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /thiết lập năm học/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /báo cáo và phê duyệt/i })).not.toBeInTheDocument();
 
       // Home Work Queue có lịch dạy và báo cáo cá nhân
@@ -171,9 +173,10 @@ describe('P5-052: Task-Oriented Workspace & Information Architecture', () => {
 
       // Thấy Dữ liệu năm học (với các route được cấp thực tế: Phân công kiêm nhiệm, Nhập PPCT, Áp dụng chuyên đề)
       const nav = screen.getByRole('navigation', { name: /điều hướng chính/i });
-      expect(within(nav).getByRole('button', { name: /dữ liệu năm học/i })).toBeInTheDocument();
-      fireEvent.click(within(nav).getByRole('button', { name: /dữ liệu năm học/i }));
+      expect(within(nav).getByRole('button', { name: /phân công chuyên môn/i })).toBeInTheDocument();
+      fireEvent.click(within(nav).getByRole('button', { name: /phân công chuyên môn/i }));
       expect(within(nav).getByRole('link', { name: 'Phân công kiêm nhiệm' })).toBeInTheDocument();
+      fireEvent.click(within(nav).getByRole('button', { name: /điều hành chuyên môn/i }));
       expect(within(nav).getByRole('link', { name: 'Nhập phân phối chương trình (PPCT)' })).toBeInTheDocument();
       expect(within(nav).getByRole('link', { name: 'Áp dụng chuyên đề' })).toBeInTheDocument();
       expect(within(nav).queryByRole('link', { name: 'Cấu trúc năm học' })).not.toBeInTheDocument();
@@ -219,7 +222,7 @@ describe('P5-052: Task-Oriented Workspace & Information Architecture', () => {
 
       // Hiển thị số lượng thật
       expect(await screen.findByText(/có 5 báo cáo chờ phê duyệt chuyên môn/i)).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /mở hàng đợi phê duyệt/i })).toHaveAttribute('href', '/phe-duyet-bao-cao');
+      expect(screen.getByRole('link', { name: /phê duyệt báo cáo/i })).toHaveAttribute('href', '/phe-duyet-bao-cao');
     });
 
     it('4. PHT / BGH: when pending approval total === 0, shows exact zero copy', async () => {
@@ -284,7 +287,7 @@ describe('P5-052: Task-Oriented Workspace & Information Architecture', () => {
       // Không có bất kỳ family nào
       expect(screen.queryByRole('button', { name: /quản trị/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /công việc của tôi/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /dữ liệu năm học/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /thiết lập năm học/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /điều hành chuyên môn/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /báo cáo và phê duyệt/i })).not.toBeInTheDocument();
 
@@ -377,7 +380,7 @@ describe('P5-052: Task-Oriented Workspace & Information Architecture', () => {
       expect(calledUrls.some((u) => u.includes('/reporting-statements/mine'))).toBe(false);
 
       // Nút liên kết tới /bao-cao-ke-khai
-      const openBtn = screen.getByRole('link', { name: /mở báo cáo kê khai/i });
+      const openBtn = screen.getByRole('link', { name: /báo cáo kê khai/i });
       expect(openBtn).toHaveAttribute('href', '/bao-cao-ke-khai');
     });
 

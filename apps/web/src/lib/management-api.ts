@@ -168,6 +168,7 @@ export function buildDutyAssignmentUpdate(values: DutyAssignmentFormValues, orig
   };
 }
 export const dutyAssignmentsApi = {
+  personnelOptions: () => apiFetch<{ items: { id: string; displayName: string; label: string }[] }>('/staff-additional-duty-assignments/personnel-options', { notifyUnauthorized: true }),
   list: (q: Record<string, QueryValue>) => apiFetch<StaffAdditionalDutyAssignmentListResponse>(`/staff-additional-duty-assignments${queryString(q)}`, { notifyUnauthorized: true }),
   create: (input: DutyAssignmentInput) => apiFetch<StaffAdditionalDutyAssignmentRecord>('/staff-additional-duty-assignments', json('POST', input)),
   update: (id: string, input: DutyAssignmentUpdate) => apiFetch<StaffAdditionalDutyAssignmentRecord>(`/staff-additional-duty-assignments/${id}`, json('PATCH', input)),

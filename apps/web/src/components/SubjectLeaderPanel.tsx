@@ -42,7 +42,7 @@ export function SubjectLeaderPanel({ groups, actorId }: {
       subjects.length <= 20 && subjects.every((id) => data.subjects.some((subject) => subject.id === id))
   ));
   const submit = async () => {
-    if (!data || !valid || !confirmed || lock.current || command.isPending) return;
+    if (!data || !valid || (holder && !confirmed) || lock.current || command.isPending) return;
     lock.current = true;
     const payload: SubjectLeaderCommand = {
       operation: holder ? 'DISMISS' : 'APPOINT', subjectGroupId: data.group.id,
@@ -54,7 +54,7 @@ export function SubjectLeaderPanel({ groups, actorId }: {
     finally { lock.current = false; }
   };
   return <section className="form-card form-card-body" aria-labelledby="subject-leader-heading">
-    <h2 id="subject-leader-heading">Giao chức trách tổ trưởng chuyên môn</h2>
+    <h2 id="subject-leader-heading">Bổ nhiệm tổ trưởng chuyên môn</h2>
     <p>PHT chọn tổ, thành viên và các môn được giao phụ trách. Chức trách có hiệu lực ngay khi xác nhận; quyền giáo viên cá nhân không bị thu hồi khi miễn nhiệm.</p>
     <SelectField label="Tổ cần giao chức trách" id="leader-group" value={groupId} disabled={command.isPending}
       onChange={(event) => {
@@ -94,14 +94,14 @@ export function SubjectLeaderPanel({ groups, actorId }: {
           </div>
         </fieldset>
       </>}
-      {valid && <label className="check-field">
+      {valid && holder && <label className="check-field">
         <input type="checkbox" checked={confirmed} disabled={command.isPending} onChange={(event) => setConfirmed(event.target.checked)} />
-        {holder ? 'Xác nhận miễn nhiệm theo quyết định nhân sự.' : 'Xác nhận bổ nhiệm theo quyết định nhân sự và phạm vi tổ, môn đã chọn.'}
+        Xác nhận miễn nhiệm tổ trưởng hiện tại.
       </label>}
       <MutationNotice error={command.error} success={success} />
       <div className="form-actions">
-        <Button type="button" disabled={!valid || !confirmed} loading={command.isPending} onClick={() => void submit()}>
-          {holder ? 'Xác nhận miễn nhiệm tổ trưởng' : 'Xác nhận bổ nhiệm tổ trưởng'}
+        <Button type="button" disabled={!valid || Boolean(holder && !confirmed)} loading={command.isPending} onClick={() => void submit()}>
+          {holder ? 'Xác nhận miễn nhiệm tổ trưởng' : 'Bổ nhiệm tổ trưởng'}
         </Button>
       </div>
     </>}

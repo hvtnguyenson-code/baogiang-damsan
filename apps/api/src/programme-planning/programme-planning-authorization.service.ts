@@ -1,5 +1,6 @@
-import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
-import { ProgrammeKind } from '@prisma/client';
+import { ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Prisma, ProgrammeKind } from '@prisma/client';
+import { isSchoolAcademicDeputy } from '../users/school-subject-leader';
 import { AuditService } from '../audit/audit.service';
 import { CapabilityAuthorizationService } from '../authorization/capability-authorization.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -29,6 +30,87 @@ export class ProgrammePlanningAuthorizationService {
     private readonly authorization: CapabilityAuthorizationService,
     private readonly audit: AuditService,
   ) {}
+
+  // Direct school workflow: the PHT assigns only the coordinator authority for
+  // this existing programme. No generic account/grant management access.
+  async coordinatorOptions(actorId: string, masterId: string) {
+    return this.prisma.$transaction(async tx => {
+      if (!await isSchoolAcademicDeputy(tx, actorId)) throw new ForbiddenException('Chỉ PHT chuyên môn được phân công điều phối.');
+      const master = await tx.programmeMaster.findUnique({ where: { id: masterId }, select: { id: true, kind: true } });
+      if (!master) throw new NotFoundException('Không tìm thấy chương trình.');
+      const key = master.kind === 'GDDP' ? 'GDDP_COORDINATOR' : 'HĐTN_COORDINATOR';
+      const now = new Date();
+      const [users, grants] = await Promise.all([
+        tx.user.findMany({ where: { id: { not: actorId }, status: 'ACTIVE', profile: { isTeachingStaff: true } },
+          select: { id: true, username: true, profile: { select: { displayName: true } } },
+          orderBy: [{ profile: { displayName: 'asc' } }, { username: 'asc' }] }),
+        tx.capabilityGrant.findMany({ where: { capabilityKey: key, scopeType: 'ACTIVITY', scopeResourceId: master.id,
+          revokedAt: null, OR: [{ validUntil: null }, { validUntil: { gt: now } }] },
+          select: { id: true, userId: true, validFrom: true, validUntil: true, coordinateId: true,
+            _count: { select: { legacySources: true } },
+            user: { select: { username: true, profile: { select: { displayName: true } } } } },
+          orderBy: [{ validFrom: 'asc' }, { id: 'asc' }] }),
+      ]);
+      return {
+        candidates: users.map(user => ({ id: user.id, username: user.username, displayName: user.profile?.displayName ?? user.username })),
+        assignments: grants.map(grant => ({
+          id: grant.id, userId: grant.userId, displayName: grant.user.profile?.displayName ?? grant.user.username,
+          username: grant.user.username, validFrom: grant.validFrom.toISOString(), validUntil: grant.validUntil?.toISOString() ?? null,
+          removable: grant.userId !== actorId && !grant.coordinateId && grant._count.legacySources === 0,
+        })),
+      };
+    });
+  }
+
+  async changeCoordinator(actorId: string, masterId: string, userId: string, removeGrantId?: string) {
+    actorId = actorId.toLowerCase();
+    userId = userId.toLowerCase();
+    masterId = masterId.toLowerCase();
+    if (actorId === userId) throw new ForbiddenException('Không tự giao hoặc thu hồi nhiệm vụ của mình.');
+    try {
+      return await this.prisma.$transaction(async tx => {
+        await tx.$queryRaw`SELECT id FROM users WHERE id IN (${Prisma.join([actorId, userId].sort().map(id => Prisma.sql`${id}::uuid`))}) ORDER BY id FOR UPDATE`;
+        if (!await isSchoolAcademicDeputy(tx, actorId)) throw new ForbiddenException('Chỉ PHT chuyên môn được phân công điều phối.');
+        const master = await tx.programmeMaster.findUnique({ where: { id: masterId }, select: { id: true, kind: true } });
+        if (!master) throw new NotFoundException('Không tìm thấy chương trình.');
+        const key = master.kind === 'GDDP' ? 'GDDP_COORDINATOR' : 'HĐTN_COORDINATOR';
+        const now = new Date();
+        const scope = { userId, capabilityKey: key, scopeType: 'ACTIVITY', scopeResourceId: master.id };
+        const rows = await tx.capabilityGrant.findMany({ where: { ...scope, revokedAt: null,
+          OR: [{ validUntil: null }, { validUntil: { gt: now } }] },
+          select: { id: true, validFrom: true, validUntil: true, coordinateId: true, _count: { select: { legacySources: true } } } });
+        let id: string;
+        if (removeGrantId) {
+          const grant = rows.find(row => row.id === removeGrantId.toLowerCase());
+          if (!grant) throw new ConflictException('Phân công đã thay đổi. Tải lại danh sách.');
+          if (grant.coordinateId || grant._count.legacySources) throw new ConflictException('Phân công thuộc nguồn quyền cũ cần được xử lý tại chức năng quản trị nâng cao.');
+          await tx.capabilityGrant.update({ where: { id: grant.id }, data: {
+            revokedAt: now, revokedByUserId: actorId, revokeReason: 'Kết thúc phân công điều phối',
+          } });
+          id = grant.id;
+        } else {
+          const user = await tx.user.findUnique({ where: { id: userId }, select: { status: true, profile: { select: { isTeachingStaff: true } } } });
+          if (user?.status !== 'ACTIVE' || !user.profile?.isTeachingStaff) throw new ConflictException('Chọn giáo viên đang hoạt động.');
+          if (rows.some(row => row.validFrom <= now && !row.validUntil)) return { id: rows.find(row => row.validFrom <= now && !row.validUntil)!.id };
+          if (rows.length) throw new ConflictException('Giáo viên đã có phân công có thời hạn. Kiểm tra danh sách trước khi giao lại.');
+          if (await tx.accessCoordinate.findFirst({ where: scope, select: { id: true } })) throw new ConflictException('Phân công thuộc nguồn quyền cũ cần được giữ nguyên.');
+          const definition = await tx.capabilityDefinition.findUnique({ where: { key } });
+          if (!definition?.isActive || !definition.allowedScopeTypes.includes('ACTIVITY')) throw new ConflictException('Chưa có cấu hình quyền điều phối.');
+          id = (await tx.capabilityGrant.create({ data: { ...scope, validFrom: now, grantedByUserId: actorId } })).id;
+        }
+        await this.audit.write({ actorUserId: actorId, action: removeGrantId ? 'CAPABILITY_REVOKED' : 'CAPABILITY_GRANTED',
+          entityType: 'CapabilityGrant', entityId: id, result: 'SUCCESS',
+          metadata: { targetUserId: userId, capabilityKey: key, scopeType: 'ACTIVITY', scopeResourceId: master.id, workflow: 'PROGRAMME_COORDINATOR' } }, tx);
+        return { id };
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError &&
+          (error.code === 'P2002' || (error.code === 'P2004' && JSON.stringify(error.meta ?? {}).includes('capability_grants_no_active_overlap')))) {
+        throw new ConflictException('Phân công đã thay đổi. Tải lại danh sách.');
+      }
+      throw error;
+    }
+  }
 
   /**
    * Deterministic resolution of programme authority for an exact ProgrammeMaster.

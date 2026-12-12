@@ -1,3 +1,4 @@
+import { pickWorkingYear, useWorkingYear } from '../lib/working-year';
 import type { CivilDateString, ReportingStatementPreviewResponse, ReportingStatementSubmitRequest } from '@baogiang/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
@@ -34,6 +35,7 @@ export function ReportingStatementsPage() {
   const canSubmit = canSubmitPersonalReporting(capabilities);
   const canReadMine = canReadPersonalReporting(capabilities);
   const queryClient = useQueryClient();
+  const working = useWorkingYear();
   const [academicYearId, setAcademicYearId] = useState('');
   const [fromCivilDate, setFromCivilDate] = useState('');
   const [toCivilDate, setToCivilDate] = useState('');
@@ -45,8 +47,11 @@ export function ReportingStatementsPage() {
 
   const contextQuery = useQuery({ queryKey: ['reporting-workspace-context'], queryFn: () => reportingStatementsApi.workspaceContext() });
   useEffect(() => {
-    if (!academicYearId && contextQuery.data?.academicYears.length === 1) setAcademicYearId(contextQuery.data.academicYears[0].id);
-  }, [academicYearId, contextQuery.data]);
+    if (!academicYearId && contextQuery.data) {
+      const years = contextQuery.data.academicYears;
+      setAcademicYearId(pickWorkingYear(years, working, years.length === 1 ? years[0].id : ''));
+    }
+  }, [academicYearId, contextQuery.data, working]);
 
   const selectedContextQuery = useQuery({
     queryKey: ['reporting-workspace-context', academicYearId],
@@ -124,7 +129,7 @@ export function ReportingStatementsPage() {
     {canSubmit && <section className="reporting-form" aria-labelledby="reporting-range-heading">
       <div className="reporting-section-heading"><div className="margin-rail" aria-hidden="true" /><div><h2 id="reporting-range-heading">01 · Chọn phạm vi báo cáo</h2><p>Bản xem trước chỉ được lập khi bạn yêu cầu và không tự cập nhật theo từng lần đổi ngày.</p></div></div>
       <div className="reporting-form__fields">
-        <SelectField label="Năm học" id="reporting-academic-year" value={academicYearId} onChange={(event) => { setAcademicYearId(event.target.value); setFromCivilDate(''); setToCivilDate(''); invalidateCommandState(); }}>
+        <SelectField label="Năm học" id="reporting-academic-year" value={academicYearId} onChange={(event) => { working.selectYear(event.target.value); setAcademicYearId(event.target.value); setFromCivilDate(''); setToCivilDate(''); invalidateCommandState(); }}>
           <option value="">Chọn năm học</option>
           {(contextQuery.data?.academicYears ?? []).map((year) => <option key={year.id} value={year.id}>{year.name} ({year.code})</option>)}
         </SelectField>

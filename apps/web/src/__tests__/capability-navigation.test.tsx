@@ -20,6 +20,8 @@ describe('capability-aware navigation', () => {
   ] as const)('shows %s only when effective school-wide', async (key, label) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(authWith(key))));
     renderApp('/');
+    await screen.findByRole('heading', { name: /chào/i });
+    if (key === 'CAPABILITY_GRANT') fireEvent.click(screen.getByText('Quản trị nâng cao'));
     expect((await screen.findAllByRole('link', { name: label })).length).toBeGreaterThanOrEqual(1);
   });
 
@@ -42,7 +44,7 @@ describe('capability-aware navigation', () => {
     vi.stubGlobal('fetch', fetchMock);
     renderApp('/quan-tri/phan-cong-giang-day');
     expect(await screen.findByRole('heading', { name: 'Phân công giảng dạy' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /dữ liệu năm học/i }));
+    fireEvent.click(screen.getByRole('button', { name: /phân công chuyên môn/i }));
     expect(screen.getByRole('link', { name: 'Phân công môn học' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Phân công giảng dạy' })).toBeInTheDocument();
   });
@@ -74,7 +76,7 @@ describe('capability-aware navigation', () => {
     vi.stubGlobal('fetch', fetchMock);
     renderApp('/quan-tri/phan-cong-chu-nhiem');
     expect(await screen.findByRole('heading', { name: 'Phân công chủ nhiệm' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /dữ liệu năm học/i }));
+    fireEvent.click(screen.getByRole('button', { name: /phân công chuyên môn/i }));
     expect(screen.getByRole('link', { name: 'Phân công chủ nhiệm' })).toBeInTheDocument();
   });
 
@@ -92,7 +94,7 @@ describe('capability-aware navigation', () => {
     vi.stubGlobal('fetch', fetchMock);
     renderApp('/quan-tri/cau-truc-nam-hoc');
     expect(await screen.findByRole('heading', { name: 'Cấu trúc năm học' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /dữ liệu năm học/i }));
+    fireEvent.click(screen.getByRole('button', { name: /thiết lập năm học/i }));
     expect(screen.getByRole('link', { name: 'Cấu trúc năm học' })).toBeInTheDocument();
   });
 
@@ -116,7 +118,7 @@ describe('capability-aware navigation', () => {
     vi.stubGlobal('fetch', fetchMock);
     renderApp('/quan-tri/kiem-nhiem/phan-cong');
     expect(await screen.findByRole('heading', { name: 'Kiêm nhiệm nhân sự' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /dữ liệu năm học/i }));
+    fireEvent.click(screen.getByRole('button', { name: /phân công chuyên môn/i }));
     expect((await screen.findAllByRole('link', { name: 'Phân công kiêm nhiệm' })).length).toBeGreaterThanOrEqual(1);
   });
 
@@ -171,7 +173,7 @@ describe('capability-aware navigation', () => {
     vi.stubGlobal('fetch', fetchMock);
     renderApp('/quan-tri/ppct/ap-dung-chuyen-de');
     expect(await screen.findByRole('heading', { name: 'Áp dụng chuyên đề' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /dữ liệu năm học/i }));
+    fireEvent.click(screen.getByRole('button', { name: /điều hành chuyên môn/i }));
     expect(screen.getByRole('link', { name: 'Áp dụng chuyên đề' })).toBeInTheDocument();
   });
 });

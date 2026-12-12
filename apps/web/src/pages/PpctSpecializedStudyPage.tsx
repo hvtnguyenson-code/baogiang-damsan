@@ -1,3 +1,4 @@
+import { pickWorkingYear, useWorkingYear } from '../lib/working-year';
 import type {
   CivilDateString,
   PpctClassAssociationRecord,
@@ -28,6 +29,7 @@ function isCivilDate(value: string): value is CivilDateString {
 export function PpctSpecializedStudyPage() {
   const queryClient = useQueryClient();
 
+  const working = useWorkingYear();
   const [selectedYearId, setSelectedYearId] = useState('');
   const [selectedClassId, setSelectedClassId] = useState('');
   const [selectedSubjectId, setSelectedSubjectId] = useState('');
@@ -48,10 +50,10 @@ export function PpctSpecializedStudyPage() {
 
   // Auto-select deterministic first year
   useEffect(() => {
-    if (!selectedYearId && years.data?.items[0]) {
-      setSelectedYearId(years.data.items[0].id);
+    if (years.data && !years.data.items.some(year => year.id === selectedYearId)) {
+      setSelectedYearId(pickWorkingYear(years.data.items, working, years.data.items[0]?.id));
     }
-  }, [selectedYearId, years.data]);
+  }, [selectedYearId, years.data, working]);
 
   // 2. Workspace options (classes, subjects)
   const workspace = useQuery({
@@ -170,6 +172,7 @@ export function PpctSpecializedStudyPage() {
 
   // Event handlers
   function handleYearChange(yearId: string) {
+    working.selectYear(yearId);
     setSelectedYearId(yearId);
     setSelectedClassId('');
     setSelectedSubjectId('');
@@ -299,6 +302,7 @@ export function PpctSpecializedStudyPage() {
             value={selectedYearId}
             onChange={(e) => handleYearChange(e.target.value)}
           >
+            <option value="">Chọn năm học</option>
             {years.data.items.map((y) => (
               <option key={y.id} value={y.id}>
                 {y.code} — {y.name}
@@ -306,7 +310,7 @@ export function PpctSpecializedStudyPage() {
             ))}
           </SelectField>
 
-          {workspace.isPending ? (
+          {!selectedYearId ? <p>Chọn năm học để áp dụng chuyên đề.</p> : workspace.isPending ? (
             <PageLoading />
           ) : workspace.isError ? (
             <QueryFailure error={workspace.error} retry={() => void workspace.refetch()} />

@@ -7,9 +7,7 @@ import type {
 } from '@baogiang/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
 import { useAuth } from '../auth/auth-context';
-import { NAVIGATION_REGISTRY } from '../lib/navigation-registry';
 import { SchoolWorkloadConfiguration } from '../components/SchoolWorkloadConfiguration';
 import type { ScopedCapability } from '@baogiang/contracts';
 import { Button } from '../components/ui/button';
@@ -137,11 +135,7 @@ export function BusinessConfigurationPage({
   adapters = PRODUCTION_BUSINESS_POLICY_UI_ADAPTERS, setupCapabilities,
 }: BusinessConfigurationPageProps) {
   const queryClient = useQueryClient();
-  const setupLinks = NAVIGATION_REGISTRY.filter(route => [
-    '/quan-tri/cau-truc-nam-hoc', '/quan-tri/thoi-khoa-bieu', '/quan-tri/to-chuyen-mon', '/quan-tri/mon-hoc',
-    '/quan-tri/phan-cong-to', '/quan-tri/phan-cong-mon', '/quan-tri/phan-cong-giang-day', '/quan-tri/phan-cong-chu-nhiem',
-    '/quan-tri/kiem-nhiem/danh-muc', '/quan-tri/kiem-nhiem/phan-cong',
-  ].includes(route.to) && route.isVisible(setupCapabilities ?? []));
+
 
   const [page, setPage] = useState(1);
   const pageSize = 20;
@@ -750,11 +744,7 @@ export function BusinessConfigurationPage({
       <PageHeader eyebrow="Quản trị cấu hình" title="Chính sách nghiệp vụ">
         Thiết lập chuyên môn: các cấu hình và danh mục áp dụng cho báo giảng, định mức và thống kê theo thời gian.
       </PageHeader>
-      {setupLinks.length > 0 && <section className="form-card form-card-body" aria-labelledby="professional-setup-heading">
-        <h2 id="professional-setup-heading">Thiết lập chuyên môn</h2>
-        <p>Định mức tiết dạy và quy tắc tính được lưu trong chính sách bên dưới. Chọn các mục để cập nhật dữ liệu dùng chung của nhà trường.</p>
-        <div className="form-grid">{setupLinks.map(route => <div key={route.to}><Link to={route.to}>{route.label}</Link><p className="muted-copy">{route.actionHint}</p></div>)}</div>
-      </section>}
+
 
       {simpleWorkload && <SchoolWorkloadConfiguration />}
 

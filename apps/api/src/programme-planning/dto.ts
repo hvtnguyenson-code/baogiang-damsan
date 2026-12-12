@@ -14,6 +14,15 @@ import {
 } from 'class-validator';
 import { ProgrammeKind, ProgrammeOccurrenceMode, ProgrammeOccurrenceStatus, ProgrammePlanVersionStatus } from '@prisma/client';
 
+export class ChangeProgrammeCoordinatorDto {
+  @IsUUID()
+  userId!: string;
+
+  @IsOptional()
+  @IsUUID()
+  removeGrantId?: string;
+}
+
 export class ProgrammeTopicItemInputDto {
   @IsInt()
   @Min(1)

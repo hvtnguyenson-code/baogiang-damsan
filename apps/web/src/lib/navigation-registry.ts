@@ -17,6 +17,7 @@ import {
 export type NavigationFamilyId =
   | 'my-work'
   | 'academic-data'
+  | 'assignments'
   | 'teaching-operations'
   | 'reporting-approval'
   | 'administration';
@@ -61,7 +62,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
   {
     to: '/quan-tri/san-sang-du-lieu',
     label: 'Trung tâm sẵn sàng dữ liệu',
-    familyId: 'academic-data',
+    familyId: 'teaching-operations',
     actionHint: 'Kiểm tra mức độ sẵn sàng và hướng dẫn nhập dữ liệu tập trung (TKB, PPCT, Lịch sử, GDĐP, HĐTN-HN)',
     isVisible: canAccessDataReadinessCenter,
     isMatchActive: (pathname) => pathname.startsWith('/quan-tri/san-sang-du-lieu'),
@@ -77,7 +78,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
   {
     to: '/quan-tri/thoi-khoa-bieu',
     label: 'Thời khóa biểu và khung tiết',
-    familyId: 'academic-data',
+    familyId: 'teaching-operations',
     actionHint: 'Quản lý khung tiết, nhập thời khóa biểu Đam San và phê duyệt phiên bản',
     isVisible: (c) => hasSchoolCapability(c, 'TIMETABLE_MANAGE'),
     isMatchActive: (pathname) => pathname.startsWith('/quan-tri/thoi-khoa-bieu'),
@@ -99,28 +100,28 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
   {
     to: '/quan-tri/phan-cong-to',
     label: 'Phân công tổ chuyên môn',
-    familyId: 'academic-data',
-    actionHint: 'Phân công nhân sự giáo viên vào từng tổ chuyên môn',
+    familyId: 'assignments',
+    actionHint: 'Phân công thành viên và bổ nhiệm tổ trưởng',
     isVisible: (c) => hasSchoolCapability(c, 'SUBJECT_GROUP_MANAGE'),
   },
   {
     to: '/quan-tri/phan-cong-mon',
     label: 'Phân công môn học',
-    familyId: 'academic-data',
+    familyId: 'assignments',
     actionHint: 'Phân công nhân sự giảng dạy các môn học',
     isVisible: (c) => hasSchoolCapability(c, 'SUBJECT_MANAGE'),
   },
   {
     to: '/quan-tri/phan-cong-giang-day',
     label: 'Phân công giảng dạy',
-    familyId: 'academic-data',
+    familyId: 'assignments',
     actionHint: 'Phân công cụ thể giáo viên phụ trách lớp và môn',
     isVisible: (c) => hasSchoolCapability(c, 'SUBJECT_MANAGE'),
   },
   {
     to: '/quan-tri/phan-cong-chu-nhiem',
     label: 'Phân công chủ nhiệm',
-    familyId: 'academic-data',
+    familyId: 'assignments',
     actionHint: 'Phân công giáo viên chủ nhiệm từng lớp trong năm học',
     isVisible: (c) => hasSchoolCapability(c, 'HOMEROOM_ASSIGNMENT_MANAGE'),
   },
@@ -134,21 +135,21 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
   {
     to: '/quan-tri/kiem-nhiem/phan-cong',
     label: 'Phân công kiêm nhiệm',
-    familyId: 'academic-data',
+    familyId: 'assignments',
     actionHint: 'Phân công nhiệm vụ kiêm nhiệm theo trường hoặc theo tổ',
     isVisible: canManageDutyAssignments,
   },
   {
     to: '/quan-tri/ppct/nhap',
     label: 'Nhập phân phối chương trình (PPCT)',
-    familyId: 'academic-data',
+    familyId: 'teaching-operations',
     actionHint: 'Nhập và quản lý phân phối chương trình môn học',
     isVisible: canManagePpct,
   },
   {
     to: '/quan-tri/ppct/ap-dung-chuyen-de',
     label: 'Áp dụng chuyên đề',
-    familyId: 'academic-data',
+    familyId: 'teaching-operations',
     actionHint: 'Áp dụng kế hoạch chuyên đề dạy học cho các lớp',
     isVisible: canManagePpct,
   },
@@ -221,7 +222,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
   {
     to: '/quan-tri/chinh-sach-nghiep-vu',
     label: 'Thiết lập chuyên môn',
-    familyId: 'administration',
+    familyId: 'academic-data',
     actionHint: 'Thiết lập tham số và chính sách vận hành của nhà trường',
     isVisible: (c) => hasSchoolCapability(c, 'BUSINESS_CONFIGURATION_MANAGE'),
   },
@@ -248,15 +249,21 @@ export const NAVIGATION_FAMILIES: readonly {
   },
   {
     id: 'academic-data',
-    title: 'Dữ liệu năm học',
-    shortTitle: 'Dữ liệu năm học',
-    description: 'Cấu trúc năm học, danh mục, phân công và kế hoạch dạy học',
+    title: 'Thiết lập năm học',
+    shortTitle: 'Thiết lập',
+    description: 'Lịch, lớp, danh mục và định mức tiết dạy',
+  },
+  {
+    id: 'assignments',
+    title: 'Phân công chuyên môn',
+    shortTitle: 'Phân công',
+    description: 'Tổ trưởng, tổ, môn, lớp, chủ nhiệm và kiêm nhiệm',
   },
   {
     id: 'teaching-operations',
     title: 'Điều hành chuyên môn',
     shortTitle: 'Điều hành',
-    description: 'Lịch dạy bù, nạp lịch sử giảng dạy và chương trình đặc thù',
+    description: 'Thời khóa biểu, PPCT, chương trình và điều chỉnh lịch dạy',
   },
   {
     id: 'reporting-approval',
@@ -268,7 +275,7 @@ export const NAVIGATION_FAMILIES: readonly {
     id: 'administration',
     title: 'Quản trị',
     shortTitle: 'Quản trị',
-    description: 'Quản lý người dùng, cấp quyền, chính sách và nhật ký',
+    description: 'Tài khoản, nhật ký và quyền nâng cao',
   },
 ];
 
@@ -281,10 +288,15 @@ export interface AccessibleFamily {
 }
 
 export function getAccessibleNavigationFamilies(capabilities: ScopedCapability[]): readonly AccessibleFamily[] {
+  const canAdminister = hasSchoolCapability(capabilities, 'USER_MANAGE');
+  const hasAcademicWork = NAVIGATION_REGISTRY.some(item => item.to !== '/quan-tri/san-sang-du-lieu' &&
+    ['academic-data', 'assignments', 'teaching-operations', 'reporting-approval'].includes(item.familyId) && item.isVisible(capabilities));
   return NAVIGATION_FAMILIES.map((family) => {
-    const familyItems = NAVIGATION_REGISTRY.filter(
-      (item) => item.familyId === family.id && item.isVisible(capabilities),
-    );
+    const familyItems = NAVIGATION_REGISTRY.filter((item) => {
+      const familyId = item.to === '/quan-tri/san-sang-du-lieu' && canAdminister && !hasAcademicWork
+        ? 'administration' : item.familyId;
+      return familyId === family.id && item.isVisible(capabilities);
+    });
     return {
       ...family,
       items: familyItems,

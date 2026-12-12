@@ -1,3 +1,4 @@
+import { useWorkingYear } from '../lib/working-year';
 import type {
   DataReadinessDomainItem,
   DataReadinessDomainKey,
@@ -123,6 +124,7 @@ const WORKFLOW_CONTRACT_STEPS = [
 ];
 
 export function DataReadinessPage() {
+  const working = useWorkingYear();
   const [summary, setSummary] = useState<DataReadinessSummaryResponse | null>(null);
   const [selectedAcademicYearId, setSelectedAcademicYearId] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
@@ -152,12 +154,13 @@ export function DataReadinessPage() {
   }, []);
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    void loadData(working.yearId || undefined);
+  }, [loadData, working.yearId]);
 
   const handleYearChange = (newYearId: string) => {
     setSelectedAcademicYearId(newYearId);
-    void loadData(newYearId);
+    if (working.enabled) working.selectYear(newYearId);
+    else void loadData(newYearId);
   };
 
   const handleRefresh = () => {

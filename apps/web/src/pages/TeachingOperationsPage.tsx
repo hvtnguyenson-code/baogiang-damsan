@@ -1,3 +1,4 @@
+import { pickWorkingYear, useWorkingYear } from '../lib/working-year';
 import { WorkflowError } from '../components/ui/workflow-error';
 import { ApiError } from '../lib/api-client';
 import { transportError } from '../lib/teaching-workflow-presentation';
@@ -32,6 +33,8 @@ function hasCalendarClearance(result: CalendarExceptionPreviewResult | null): bo
 
 export function TeachingOperationsPage() {
   const [context, setContext] = useState<OperationalWorkspaceContext | null>(null);
+  const working = useWorkingYear();
+  const initialWorking = useRef(working).current;
   const [yearId, setYearId] = useState('');
   const [subjectId, setSubjectId] = useState('');
   const [civilDate, setCivilDate] = useState('');
@@ -61,7 +64,7 @@ export function TeachingOperationsPage() {
     operationalOverlaysApi.getWorkspaceContext().then((data) => {
       if (!active) return;
       setContext(data);
-      setYearId(data.years[0]?.id ?? '');
+      setYearId(pickWorkingYear(data.years, initialWorking, data.years[0]?.id));
       if (!data.permissions.teachingSchoolWide && !data.permissions.calendarSchoolWide) {
         setSubjectId(data.permissions.teachingSubjectIds[0] ?? '');
       }
@@ -71,7 +74,7 @@ export function TeachingOperationsPage() {
       if (active) setLoadingContext(false);
     });
     return () => { active = false; };
-  }, []);
+  }, [initialWorking]);
 
   function resetSource() {
     calendarCommand.current = null;
@@ -203,7 +206,8 @@ export function TeachingOperationsPage() {
           <section className="management-panel form-section">
             <h2>Chọn tiết dạy gốc</h2>
             <div className="form-grid">
-              <SelectField label="Năm học" id="operation-year" value={yearId} onChange={(event) => { setYearId(event.target.value); resetSource(); }}>
+              <SelectField label="Năm học" id="operation-year" value={yearId} onChange={(event) => { working.selectYear(event.target.value); setYearId(event.target.value); resetSource(); }}>
+                <option value="">Chọn năm học</option>
                 {context.years.map((year) => <option key={year.id} value={year.id}>{year.name}</option>)}
               </SelectField>
               <div className="form-field">

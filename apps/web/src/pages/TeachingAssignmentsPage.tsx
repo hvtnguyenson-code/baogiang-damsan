@@ -5,6 +5,7 @@ import type {
 } from '@baogiang/contracts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { pickWorkingYear, useWorkingYear } from '../lib/working-year';
 import { Button } from '../components/ui/button';
 import { FormField } from '../components/ui/form-field';
 import {
@@ -53,6 +54,7 @@ const emptyFilters: Filters = { schoolClassId: '', subjectId: '', teacherUserId:
 
 export function TeachingAssignmentsPage() {
   const client = useQueryClient();
+  const working = useWorkingYear();
   const [selectedYearId, setSelectedYearId] = useState('');
   const [page, setPage] = useState(1);
   const [filters, setFilters] = useState<Filters>(emptyFilters);
@@ -65,8 +67,10 @@ export function TeachingAssignmentsPage() {
     queryFn: () => teachingAssignmentApi.years({ page: 1, pageSize: 100 }),
   });
   useEffect(() => {
-    if (!selectedYearId && years.data?.items[0]) setSelectedYearId(years.data.items[0].id);
-  }, [selectedYearId, years.data]);
+    if (years.data && !years.data.items.some(year => year.id === selectedYearId)) {
+      setSelectedYearId(pickWorkingYear(years.data.items, working, years.data.items[0]?.id));
+    }
+  }, [selectedYearId, years.data, working]);
 
   const workspace = useQuery({
     queryKey: ['teaching-assignment-workspace', selectedYearId],
@@ -166,6 +170,7 @@ export function TeachingAssignmentsPage() {
   }
 
   function changeYear(id: string) {
+    working.selectYear(id);
     setSelectedYearId(id);
     setPage(1);
     setFilters(emptyFilters);
@@ -205,9 +210,10 @@ export function TeachingAssignmentsPage() {
       <div>
         <h2 id="year-context-heading">Năm học đang xem</h2>
         <SelectField label="Năm học" id="teaching-assignment-year" value={selectedYearId} onChange={(event) => changeYear(event.target.value)}>
+          <option value="">Chọn năm học</option>
           {years.data.items.map((year) => <option key={year.id} value={year.id}>{year.code} — {year.name}</option>)}
         </SelectField>
-        {workspace.isPending ? <PageLoading /> : workspace.isError ? <QueryFailure error={workspace.error} retry={() => void workspace.refetch()} /> : activeCalendar ?
+        {!selectedYearId ? <p>Chọn năm học để thực hiện phân công.</p> : workspace.isPending ? <PageLoading /> : workspace.isError ? <QueryFailure error={workspace.error} retry={() => void workspace.refetch()} /> : activeCalendar ?
           <p className="calendar-envelope"><strong>Phiên lịch đang áp dụng:</strong> <span className="technical-value">{formatCivilDate(activeCalendar.startDate)} – {formatCivilDate(activeCalendar.endDate)}</span></p> :
           <p className="limitation-note"><strong>Năm học này chưa có phiên lịch đang áp dụng.</strong> Bạn vẫn có thể xem lịch sử phân công, nhưng chưa thể tạo, kết thúc hoặc đổi giáo viên.</p>}
       </div>
@@ -285,7 +291,7 @@ export function TeachingAssignmentsPage() {
       {filtered && <Button type="button" variant="quiet" onClick={() => { setFilters(emptyFilters); setPage(1); }}>Xóa bộ lọc</Button>}
     </div>}
 
-    {assignments.isPending ? <PageLoading /> : assignments.isError ? <QueryFailure error={assignments.error} retry={() => void assignments.refetch()} /> : assignments.data.items.length === 0 ?
+    {!selectedYearId ? null : assignments.isPending ? <PageLoading /> : assignments.isError ? <QueryFailure error={assignments.error} retry={() => void assignments.refetch()} /> : assignments.data.items.length === 0 ?
       <EmptyState filtered={filtered} title={filtered ? 'Không có phân công phù hợp bộ lọc' : 'Chưa có lịch sử phân công giảng dạy'} message={filtered ? 'Điều chỉnh lớp, môn học, giáo viên hoặc ngày hiệu lực rồi thử lại.' : 'Phân công mới và các lần thay đổi giáo viên sẽ được ghi tại đây.'} /> :
       <><DataTable label="Sổ phân công giảng dạy" headings={['Lớp', 'Môn học', 'Giáo viên', 'Hiệu lực', 'Ghi chú', 'Thao tác']}>
         {assignments.data.items.map((row) => {

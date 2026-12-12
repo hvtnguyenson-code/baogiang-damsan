@@ -1,5 +1,6 @@
+import { pickWorkingYear, useWorkingYear } from '../lib/working-year';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import type {
   GddpWorkbookInspectionResponse,
   GddpWorkbookPreviewResponse,
@@ -9,6 +10,7 @@ import type {
   ProgrammeWorkspaceOccurrence,
 } from '@baogiang/contracts';
 import { Button } from '../components/ui/button';
+import { ProgrammeCoordinatorPanel } from '../components/ProgrammeCoordinatorPanel';
 import { ErrorFeedback, InlineAlert } from '../components/ui/feedback';
 import {
   DataTable,
@@ -24,7 +26,7 @@ import {
   programmePlanningApi,
 } from '../lib/programme-planning-api';
 
-type WorkflowTab = 'hdtn' | 'gddp' | 'review';
+type WorkflowTab = 'hdtn' | 'gddp' | 'review' | 'coordinators';
 
 function formatCivilDate(value?: string | null): string {
   if (!value) return '—';
@@ -74,9 +76,10 @@ function occurrenceStatusLabel(status: string): string {
   }
 }
 
-export function SpecialProgrammeWorkspacePage() {
+export function SpecialProgrammeWorkspacePage({ canAssignCoordinators: canAssign = false }: { canAssignCoordinators?: boolean } = {}) {
   const queryClient = useQueryClient();
 
+  const working = useWorkingYear();
   const [selectedAcademicYearId, setSelectedAcademicYearId] = useState<string>('');
   const [activeTab, setActiveTab] = useState<WorkflowTab>('hdtn');
   const [selectedMasterId, setSelectedMasterId] = useState<string | null>(null);
@@ -129,7 +132,10 @@ export function SpecialProgrammeWorkspacePage() {
   const masters = optionsQuery.data?.masters ?? [];
 
   // Effective year
-  const effectiveYearId = selectedAcademicYearId || (academicYears.length > 0 ? academicYears[0].id : '');
+  const effectiveYearId = academicYears.some(year => year.id === selectedAcademicYearId) ? selectedAcademicYearId : pickWorkingYear(academicYears, working, academicYears[0]?.id);
+  useEffect(() => {
+    if (working.enabled && working.yearId && effectiveYearId && effectiveYearId !== selectedAcademicYearId) setSelectedAcademicYearId(effectiveYearId);
+  }, [effectiveYearId, selectedAcademicYearId, working.enabled, working.yearId]);
 
   // Filter masters by effective year
   const visibleMasters = effectiveYearId
@@ -389,7 +395,7 @@ export function SpecialProgrammeWorkspacePage() {
     setGddpFile(file);
   };
 
-  if (optionsQuery.isPending) {
+  if (optionsQuery.isPending || (working.enabled && working.yearId && Boolean(effectiveYearId) && effectiveYearId !== selectedAcademicYearId)) {
     return <PageLoading />;
   }
 
@@ -428,6 +434,7 @@ export function SpecialProgrammeWorkspacePage() {
           value={effectiveYearId}
           onChange={(e) => {
             const nextYear = e.target.value;
+            working.selectYear(nextYear);
             setSelectedAcademicYearId(nextYear);
             setSelectedMasterId(null);
             setHdtnInspectResult(null);
@@ -445,6 +452,7 @@ export function SpecialProgrammeWorkspacePage() {
             setWorkflowSuccess(null);
           }}
         >
+          <option value="">Chọn năm học</option>
           {academicYears.map((year) => (
             <option key={year.id} value={year.id}>
               {year.name} ({year.code})
@@ -485,7 +493,18 @@ export function SpecialProgrammeWorkspacePage() {
         >
           Rà soát và vận hành kế hoạch {selectedMasterId ? '★' : ''}
         </button>
+        {canAssign && <button type="button" className={activeTab === 'coordinators' ? 'active' : ''} onClick={() => { setActiveTab('coordinators'); setWorkflowError(null); }}>Phân công điều phối</button>}
       </nav>
+
+      {canAssign && activeTab === 'coordinators' && <section className="workspace-section">
+        <h2>Phân công điều phối GDĐP, HĐTN-HN</h2>
+        <SelectField label="Chương trình cần phân công" id="coordinator-master" value={visibleMasters.some(master => master.id === selectedMasterId) ? selectedMasterId ?? '' : ''} onChange={event => setSelectedMasterId(event.target.value || null)}>
+          <option value="">Chọn chương trình</option>
+          {visibleMasters.map(master => <option key={master.id} value={master.id}>{master.label}</option>)}
+        </SelectField>
+        {!effectiveYearId ? <p>Chọn năm học làm việc trước.</p> : visibleMasters.length === 0 ? <p>Nhập kế hoạch chương trình trước khi phân công giáo viên điều phối.</p> : null}
+        {selectedMasterId && visibleMasters.some(master => master.id === selectedMasterId) && <ProgrammeCoordinatorPanel key={selectedMasterId} masterId={selectedMasterId} />}
+      </section>}
 
       {/* TAB 1: HĐTN-HN */}
       {activeTab === 'hdtn' && (
@@ -527,7 +546,7 @@ export function SpecialProgrammeWorkspacePage() {
                 type="button"
                 variant="primary"
                 disabled={
-                  !hdtnFile ||
+                  !effectiveYearId || !hdtnFile ||
                   previewMutation.isPending ||
                   (hdtnInspectResult && !hdtnInspectResult.dataSheetFound) ||
                   (hdtnInspectResult?.issues.some((i) => i.severity === 'BLOCKER') ?? false)
@@ -712,7 +731,7 @@ export function SpecialProgrammeWorkspacePage() {
         <div className="workspace-section">
           <h2>Nhập kế hoạch Giáo dục địa phương</h2>
           <p className="muted-copy">
-            Tải tệp bảng tính Excel (.xlsx) chuẩn quy cách GDĐP để kiểm tra cấu trúc và tạo bản nháp kế hoạch theo khối.
+            Chọn tệp Excel (.xlsx) kế hoạch GDĐP theo khối. Cột Giáo viên dạy nhận họ tên, tên đăng nhập hoặc mã nhân sự nếu có. Nếu nhiều giáo viên, phân cách bằng dấu chấm phẩy.
           </p>
 
           <div className="form-section">
@@ -771,7 +790,7 @@ export function SpecialProgrammeWorkspacePage() {
                 type="button"
                 variant="primary"
                 disabled={
-                  !gddpFile ||
+                  !effectiveYearId || !gddpFile ||
                   previewMutation.isPending ||
                   (gddpInspectResult && !gddpInspectResult.dataSheetFound) ||
                   (gddpInspectResult?.issues.some((i) => i.severity === 'BLOCKER') ?? false)
@@ -1053,14 +1072,14 @@ const programmeIssueLabels: Record<string, string> = {
   TOPIC_TITLE_REQUIRED: 'Bổ sung tên chủ đề.',
   TEACHER_TEXT_REQUIRED: 'Bổ sung thông tin giáo viên phân công.',
   TEACHER_NAME_REQUIRED: 'Bổ sung tên giáo viên.',
-  TEACHER_STAFF_CODE_REQUIRED: 'Bổ sung mã nhân sự của giáo viên.',
+  TEACHER_STAFF_CODE_REQUIRED: 'Nhập họ tên, tên đăng nhập hoặc mã nhân sự của giáo viên.',
   TEACHER_NOT_FOUND: 'Chưa tìm thấy giáo viên. Kiểm tra lại thông tin nhân sự.',
-  TEACHER_STAFF_CODE_NOT_FOUND: 'Chưa tìm thấy mã nhân sự. Kiểm tra lại danh sách nhân sự.',
+  TEACHER_STAFF_CODE_NOT_FOUND: 'Chưa tìm thấy giáo viên. Kiểm tra họ tên, tên đăng nhập hoặc mã nhân sự.',
   TEACHER_NAME_AMBIGUOUS: 'Tên giáo viên trùng nhiều người. Kiểm tra lại phân công.',
-  TEACHER_STAFF_CODE_AMBIGUOUS: 'Mã nhân sự trùng nhiều người. Liên hệ cán bộ quản trị.',
+  TEACHER_STAFF_CODE_AMBIGUOUS: 'Có nhiều giáo viên trùng thông tin. Dùng tên đăng nhập hoặc mã nhân sự để phân biệt.',
   TEACHER_INACTIVE_OR_INELIGIBLE: 'Giáo viên chưa đủ điều kiện nhận phân công. Kiểm tra trạng thái và tư cách giảng dạy.',
   HOMEROOM_TEACHER_INELIGIBLE: 'Giáo viên chủ nhiệm chưa đủ điều kiện nhận phân công.',
-  DUPLICATE_TEACHER_STAFF_CODE: 'Mã nhân sự giáo viên bị lặp trong phân công.',
+  DUPLICATE_TEACHER_STAFF_CODE: 'Giáo viên bị lặp trong phân công.',
   DUPLICATE_TEACHER_TOKEN: 'Thông tin giáo viên bị lặp trong phân công.',
   DUPLICATE_RESOLVED_TEACHER: 'Một giáo viên được nhận diện nhiều lần. Kiểm tra lại phân công.',
   CLASS_GVCN_SENTINEL_REQUIRED: 'Phân công theo lớp cần dùng ký hiệu giáo viên chủ nhiệm đúng mẫu.',

@@ -1,10 +1,11 @@
+import { pickWorkingYear, useWorkingYear } from '../lib/working-year';
 import { curricularComponentLabel, historicalIssueLabel, sessionLabel } from '../lib/teaching-workflow-presentation';
 import type {
   HistoricalTeachingOptionsResponse,
   HistoricalTeachingPreviewResponse,
   HistoricalTeachingReconciliationResponse,
 } from '@baogiang/contracts/historical-teaching';
-import { useEffect, useMemo, useState } from 'react';
+import { useRef, useEffect, useMemo, useState } from 'react';
 import { Button } from '../components/ui/button';
 import { InlineAlert } from '../components/ui/feedback';
 import { DataTable, EmptyState, PageHeader, SelectField } from '../components/ui/management';
@@ -31,6 +32,8 @@ function statusLabel(status: 'CONFIRMED' | 'UNCONFIRMED' | 'CONFLICT'): string {
 
 export function HistoricalTeachingPage() {
   const [options, setOptions] = useState<HistoricalTeachingOptionsResponse | null>(null);
+  const working = useWorkingYear();
+  const initialWorking = useRef(working).current;
   const [academicYearId, setAcademicYearId] = useState('');
   const [sourceText, setSourceText] = useState(CSV_HEADER);
   const [preview, setPreview] = useState<HistoricalTeachingPreviewResponse | null>(null);
@@ -52,13 +55,15 @@ export function HistoricalTeachingPage() {
     let active = true;
     setBusy('options');
     historicalTeachingApi.options()
-      .then((result) => {
+      .then(async (initial) => {
+        if (!active) return;
+        const yearId = pickWorkingYear(initial.academicYears, initialWorking, initial.selectedAcademicYearId ?? '');
+        const result = yearId && yearId !== initial.selectedAcademicYearId ? await historicalTeachingApi.options(yearId) : initial;
         if (!active) return;
         setOptions(result);
-        const yearId = result.selectedAcademicYearId ?? '';
         setAcademicYearId(yearId);
-        setClassCode(result.classes[0]?.code ?? '');
-        setSubjectCode(result.subjects[0]?.code ?? '');
+        setClassCode(yearId ? result.classes[0]?.code ?? '' : '');
+        setSubjectCode(yearId ? result.subjects[0]?.code ?? '' : '');
       })
       .catch((caught) => {
         if (active) setError(transportError(caught));
@@ -67,9 +72,10 @@ export function HistoricalTeachingPage() {
         if (active) setBusy(null);
       });
     return () => { active = false; };
-  }, []);
+  }, [initialWorking]);
 
   async function changeYear(nextYearId: string) {
+    working.selectYear(nextYearId);
     setAcademicYearId(nextYearId);
     setPreview(null);
     setReconciliation(null);

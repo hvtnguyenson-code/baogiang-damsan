@@ -14,6 +14,12 @@ Starting repository baseline: `main@4bcf2e7fb2104304fd044693a0bf8838f6038d85`.
 
 Business principles accepted by PO: (G1) technical Admin records Principal appointment/dismissal/handover upon competent external decision, never self-appoints; (G3) Principal and technical Admin may hold independent authorized AUDIT_VIEW sources, each source's removal preserves coverage of the other; (G4) academic Vice Principal manages the additional-duty catalog, and technical Admin retains independently authorized operational assistance. Five Phase-11 AI governance capabilities remain OFF. See `docs/requirements/P5-057-WS1-PO-THREE-GATES-DECISION-PACKET-20261121.md`. Authority to bootstrap an initial technical Admin, issue/revoke the independent technical sources, reconcile legacy grants, change production flags or deploy is not conferred by this approval. Implementation remains under P5-057/T56 and separate cutover approval.
 
+
+## P5-057 / T56 — quyết định PO 12/12/2026: cải tổ theo nghiệp vụ nội bộ
+
+**IN_PROGRESS.** PO yêu cầu ưu tiên cao nhất là đủ dùng, dễ dùng và ổn định trong nội bộ nhà trường; không thiết kế cấp doanh nghiệp, không thêm ràng buộc cứng nhắc thiếu nhu cầu. Baseline `main@9f678ff238d031a50e191f44b30e21fa9f3f976e` (PR #292 đã merge; CI #991, tương thích #160 xanh; production SHA và health đã kiểm tra, tài khoản PHT ACTIVE và đã đăng nhập). Chưa nghiệm thu sử dụng; không đóng T56 hoặc mở P6-050. Yêu cầu đầy đủ về vai trò, cấu trúc giao diện, ngữ cảnh năm học, toàn bộ nghiệp vụ PHT, giữ lõi và dữ liệu, kiểm thử end-to-end: [P5-057 — Cải tổ nghiệp vụ nội bộ 12/12/2026](../requirements/P5-057-INTERNAL-SCHOOL-OPERABILITY-20261212.md). Tiếp tục chính task P5-057 trên nhánh `feat/p5-057-internal-school-operability-20261212`; ChatGPT trực tiếp code/test, Codex review độc lập read-only xhigh. Không đổi schema/CI/CD, không mở B1 cutover hoặc quyền kỹ thuật, không merge/deploy khi chưa có thẩm quyền riêng. Tài liệu 12/12 thay thế cách tổ chức luồng vận hành thường ngày cũ khi mâu thuẫn, giữ các bảo vệ dữ liệu/quyền cần thiết. Chưa có thay đổi runtime.
+
+
 ## 1. Purpose
 
 The repository already contains a strong retained-history backend foundation. The pre-pilot problem is not a full-code failure. It is a product-completeness and governance problem: several minimum-core/deferred decisions were never re-entered, while some mutable status documents later became stale.

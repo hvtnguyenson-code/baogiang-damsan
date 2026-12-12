@@ -4,11 +4,11 @@ import { canAccessDataReadinessCenter } from '../lib/capabilities';
 import { NAVIGATION_REGISTRY } from '../lib/navigation-registry';
 
 describe('P5-055 Data Readiness Center Navigation & Capability Gating', () => {
-  it('registers /quan-tri/san-sang-du-lieu in NAVIGATION_REGISTRY under academic-data', () => {
+  it('registers /quan-tri/san-sang-du-lieu in NAVIGATION_REGISTRY under teaching-operations', () => {
     const item = NAVIGATION_REGISTRY.find((nav) => nav.to === '/quan-tri/san-sang-du-lieu');
     expect(item).toBeDefined();
     expect(item?.label).toBe('Trung tâm sẵn sàng dữ liệu');
-    expect(item?.familyId).toBe('academic-data');
+    expect(item?.familyId).toBe('teaching-operations');
     expect(item?.isMatchActive?.('/quan-tri/san-sang-du-lieu')).toBe(true);
     expect(item?.isMatchActive?.('/quan-tri/san-sang-du-lieu/chi-tiet')).toBe(true);
     expect(item?.isMatchActive?.('/quan-tri/khac')).toBe(false);

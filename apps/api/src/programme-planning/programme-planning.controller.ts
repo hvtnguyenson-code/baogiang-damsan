@@ -34,6 +34,7 @@ import { MAX_XLSX_BYTES } from '../timetable-import/workbook-limits';
 import { AuthorizedProgrammePlanningService } from './authorized-programme-planning.service';
 import {
   AttestOccurrenceDto,
+  ChangeProgrammeCoordinatorDto,
   ConfirmGddpWorkbookDto,
   ConfirmHdtnWorkbookDto,
   CreateDraftOccurrenceDto,
@@ -132,6 +133,18 @@ export class ProgrammePlanningController {
   // =========================================================================
   // PLAN VERSIONS
   // =========================================================================
+
+  @Get('masters/:masterId/coordinators')
+  coordinatorOptions(@Param('masterId', ParseUUIDPipe) masterId: string, @Req() req: AuthenticatedRequest) {
+    return this.service.coordinatorOptions(req.auth!.user.id, masterId);
+  }
+
+  @Post('masters/:masterId/coordinators')
+  @UseGuards(CsrfOriginGuard)
+  @HttpCode(HttpStatus.OK)
+  changeCoordinator(@Param('masterId', ParseUUIDPipe) masterId: string, @Body() dto: ChangeProgrammeCoordinatorDto, @Req() req: AuthenticatedRequest) {
+    return this.service.changeCoordinator(req.auth!.user.id, masterId, dto.userId, dto.removeGrantId);
+  }
 
   @Post('masters/:masterId/plan-versions')
   @UseGuards(CsrfOriginGuard)

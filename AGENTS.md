@@ -1,5 +1,9 @@
 # Repository Agent Rules
 
+## Product Owner override — P5-057 / T56 (12/12/2026)
+
+Báo giảng is a single-school internal tool. Highest product priority: sufficient real school workflows, simplicity, usability and stability; no enterprise architecture or rigid ceremony without a demonstrated business/safety need. For this task, read and implement `docs/requirements/P5-057-INTERNAL-SCHOOL-OPERABILITY-20261212.md` before applying older conflicting ordinary-workflow instructions. PO explicitly directs ChatGPT to implement and test directly and Codex to independently review read-only at xhigh (task-specific exception to default agent execution rules below). Keep one existing business core and capability store; do not introduce a parallel system, schema, unnecessary gates or production cutover. Existing security, data/history integrity, unrelated system boundaries, release/CI requirements and separate production authorization remain mandatory. Use the existing P5-057 task and one branch/PR. Do not declare completion without practical Admin/PHT and persona evidence.
+
 ## Authority and assignment
 
 Every execution prompt must begin with exactly one of these lines:

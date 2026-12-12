@@ -2593,7 +2593,7 @@ export interface GddpWorkbookPreviewIssue {
 }
 
 export interface GddpWorkbookResolvedTeacherSummary {
-  staffCode: string;
+  staffCode: string | null;
   matchedUserId: string;
   displayName: string;
 }

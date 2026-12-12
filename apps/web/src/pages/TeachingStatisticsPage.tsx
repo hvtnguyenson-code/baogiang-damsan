@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { pickWorkingYear, useWorkingYear } from '../lib/working-year';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '../auth/auth-context';
 import { Button } from '../components/ui/button';
@@ -26,6 +27,7 @@ function exportCsv(data: TeachingStatisticsResponse) {
 
 export function TeachingStatisticsPage() {
   const auth = useAuth();
+  const working = useWorkingYear();
   const [yearId, setYearId] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -33,6 +35,16 @@ export function TeachingStatisticsPage() {
   const context = useQuery({ queryKey: ['teaching-statistics-years', auth.auth?.user.id], queryFn: () => reportingStatementsApi.workspaceContext() });
   const years = context.data?.academicYears ?? [];
   const selected = years.find(y => y.id === yearId);
+  useEffect(() => {
+    if (yearId || !working.enabled || !context.data) return;
+    const id = pickWorkingYear(context.data.academicYears, working);
+    const year = context.data.academicYears.find(y => y.id === id);
+    if (!year) return;
+    const active = year.activeCalendar;
+    const end = active ? [today(), active.endDate].sort()[0] : today();
+    const start = active ? [end.slice(0, 7) + '-01', active.startDate].sort()[1] : end.slice(0, 7) + '-01';
+    setYearId(id); setFrom(start); setTo(end);
+  }, [yearId, working, context.data]);
   const calendar = selected?.activeCalendar;
   const valid = Boolean(yearId && from && to && from <= to && to <= today() &&
     (!calendar || (from >= calendar.startDate && to <= calendar.endDate)));
@@ -60,7 +72,7 @@ export function TeachingStatisticsPage() {
           const active = year?.activeCalendar;
           const end = active ? [today(), active.endDate].sort()[0] : today();
           const start = active ? [end.slice(0, 7) + '-01', active.startDate].sort()[1] : end.slice(0, 7) + '-01';
-          setYearId(event.target.value); setFrom(start); setTo(end); reset();
+          working.selectYear(event.target.value); setYearId(event.target.value); setFrom(start); setTo(end); reset();
         }}>
           <option value="">Chọn năm học</option>
           {years.map(year => <option key={year.id} value={year.id}>{year.name}</option>)}

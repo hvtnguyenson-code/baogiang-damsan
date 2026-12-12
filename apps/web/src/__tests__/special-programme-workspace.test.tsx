@@ -269,6 +269,53 @@ describe('SpecialProgrammeWorkspacePage (P4-074B Section 21 & 22)', () => {
     vi.unstubAllGlobals();
   });
 
+  it('PHT assigns and ends coordinator duties from the programme workspace', async () => {
+    const user = userEvent.setup();
+    const candidate = { id: 'teacher-1', username: 'gv01', displayName: 'Giáo viên thử' };
+    const assignment = { id: 'grant-1', userId: candidate.id, username: candidate.username, displayName: candidate.displayName,
+      validFrom: '2026-01-01T00:00:00.000Z', validUntil: null, removable: true };
+    let assigned = false;
+    const writes: unknown[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/workspace/options')) return jsonResponse(mockOptions);
+      if (url.includes('/masters/master-hdtn-1/coordinators')) {
+        if (init?.method === 'POST') {
+          const body = JSON.parse(String(init.body));
+          writes.push(body);
+          assigned = !body.removeGrantId;
+          return jsonResponse({ id: assignment.id });
+        }
+        return jsonResponse({ candidates: [candidate], assignments: assigned ? [assignment] : [] });
+      }
+      return jsonResponse({});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderWithQuery(<SpecialProgrammeWorkspacePage canAssignCoordinators />);
+    await user.click(await screen.findByRole('button', { name: 'Phân công điều phối' }));
+    await user.selectOptions(screen.getByLabelText('Chương trình cần phân công'), 'master-hdtn-1');
+    await user.selectOptions(await screen.findByLabelText('Chọn giáo viên điều phối'), candidate.id);
+    await user.click(screen.getByRole('button', { name: 'Lưu phân công' }));
+    await screen.findByText('Đã lưu phân công điều phối.');
+    expect(await screen.findByRole('button', { name: 'Kết thúc phân công' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Kết thúc phân công' }));
+    expect(writes).toEqual([{ userId: candidate.id }]);
+    await user.click(screen.getByRole('button', { name: 'Xác nhận' }));
+    await screen.findByText('Đã kết thúc phân công điều phối.');
+    expect(await screen.findByText('Chưa phân công giáo viên điều phối.')).toBeInTheDocument();
+    expect(writes).toEqual([{ userId: candidate.id }, { userId: candidate.id, removeGrantId: assignment.id }]);
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes('/api/users'))).toBe(false);
+  });
+
+  it('does not expose coordinator assignment to ordinary programme operators', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(mockOptions));
+    vi.stubGlobal('fetch', fetchMock);
+    renderWithQuery(<SpecialProgrammeWorkspacePage />);
+    await screen.findByRole('heading', { name: 'Kế hoạch HĐTN-HN và GDĐP' });
+    expect(screen.queryByRole('button', { name: 'Phân công điều phối' })).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls).toHaveLength(1);
+  });
+
   describe('HĐTN Import Flow (Section 21)', () => {
     it('executes full HĐTN import flow: select file, inspect, preview, confirm draft, loads durable review', async () => {
       const user = userEvent.setup();
