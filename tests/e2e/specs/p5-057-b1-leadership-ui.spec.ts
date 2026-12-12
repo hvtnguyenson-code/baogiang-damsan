@@ -91,6 +91,15 @@ for (const persona of personas) test(fixtures + ': navigation ' + persona.label,
   } : { items: [], page: 1, pageSize: 20, total: 0 } }));
   await page.goto('/');
   await expect(page.getByRole('heading', { name: /Vai trò kiểm thử/i })).toBeVisible();
+  if (persona.admin) {
+    const advanced = page.locator('main details').filter({ has: page.getByText('Quản trị nâng cao', { exact: true }) });
+    const permissions = advanced.locator('a[href="/quan-tri/quyen"]');
+    await expect(advanced).toBeVisible();
+    await expect(permissions).toHaveCount(1);
+    await expect(permissions).toBeHidden();
+    await advanced.locator('summary').click();
+    await expect(permissions).toBeVisible();
+  }
   for (const target of persona.routes) await expect(page.locator('main a[href="' + target + '"]').first()).toBeVisible();
   if (!persona.admin) {
     await expect(page.locator('main a[href="/quan-tri/nguoi-dung"]')).toHaveCount(0);
