@@ -643,7 +643,7 @@ BEGIN
             "normalized_entry_count", "created_by_user_id"
         ) VALUES (
             '67000000-0000-0000-0000-000000000004', '66000000-0000-0000-0000-000000000003',
-            'SHA-256', 'semantic-v3', 'bad-serialization.xlsx', 'TKB', 1, 1, 1,
+            'SHA-256', 'semantic-v2', 'bad-serialization.xlsx', 'TKB', 1, 1, 1,
             '55000000-0000-0000-0000-000000000001'
         );
         RAISE EXCEPTION 'Expected serialization version rejection';
@@ -729,7 +729,7 @@ INSERT INTO "timetable_import_receipts" (
     (
         '68000000-0000-0000-0000-000000000002',
         '67000000-0000-0000-0000-000000000002', '66000000-0000-0000-0000-000000000003',
-        'SHA-256', 'semantic-v2', 'week-two.xlsx', 'TKB', 1, 1, 1,
+        'SHA-256', 'semantic-v1', 'week-two.xlsx', 'TKB', 1, 1, 1,
         '55000000-0000-0000-0000-000000000001'
     ),
     (
