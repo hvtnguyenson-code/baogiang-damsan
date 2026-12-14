@@ -14,6 +14,13 @@
       "category": "QUIESCED_ADDITIVE",
       "review": "2026-11-13 WS1 independent source/DDL review; PostgreSQL 17 33 migrations and 2 writer integration tests PASS; exact-head PostgreSQL16 CI required prior to PR #285 merge; PO technical delegation with controlled maintenance.",
       "scope": "Semantically additive VP capacity only: PostgreSQL transaction replaces old global seat exclusion with exclusive non-VP seat and VP (seat,user) exclusion. No data row mutation. Requires quiescence, verified backup, pg16 compatibility, post-DDL checks. DDL is constraint replacement, not online ADD-only; never restart Noi Tru."
+    },
+    {
+      "path": "prisma/migrations/20261213090000_timetable_native_semantic_v2_receipts/migration.sql",
+      "sha256": "d37f90b186ebadb28a9d7e18514e515278e747d41ecff9d74e734a0d04b7963d",
+      "category": "QUIESCED_ADDITIVE",
+      "review": "PR #295 exact head 7d00e9941dae8e310a19197288fc6a86b5981227; ChatGPT DDL and regression review; CI #999, PG16 #165, main CI #1000 green. Production read-only constraint verification and deployed baseline 4f58db2. Separate policy release must be verified before reintroducing SQL.",
+      "scope": "Semantically additive CHECK replacement for timetable import receipt serialization versions v1/v2 only. Transactional; no row rewrite, table removal, privilege change or history modification. Retains other constraints. Require verified backup, BaoGiang-only quiescence and post-migration schema/health checks; no automatic rollback after migration."
     }
   ]
 }
