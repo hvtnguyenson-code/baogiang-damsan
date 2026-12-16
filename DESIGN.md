@@ -1,5 +1,13 @@
 # Báo giảng Đam San — UI design authority
 
+## Ưu tiên thiết kế hiện hành — 16/12/2026
+Prototype [ui-reference-phuong-an-b.html](docs/prototypes/ui-reference-phuong-an-b.html) là căn cứ chính thức về bố cục, điều hướng và luồng công việc; học Quản lí nội trú về tính trực quan và đơn giản. Không sao chép dữ liệu giả, JavaScript, role selector hoặc logic phân quyền giả; dùng dữ liệu/API thật và các quyết định PO hiện hành. Mục này thay thế hướng thiết kế KTNB_Auto V3 ở phần dưới khi mâu thuẫn về trải nghiệm; các token/style hiện có là baseline kỹ thuật, không phải lý do thay bố cục gốc. Chưa phê duyệt một palette mới cụ thể; đối chiếu prototype và Nội trú trước khi thay đổi.
+- Tab nghiệp vụ trực tiếp, mở đúng công việc; không biến trang chủ thành danh mục link. Ưu tiên lịch dạy + báo giảng + PPCT trong cùng workspace, cảnh báo gắn nút xử lý. GV có tab khai báo bù/thay, hoạt động, bảng kê theo quyền.
+- Admin: danh sách tài khoản, tạo/gán vai trò đơn giản, nhật ký, hệ thống. PHT: thiết lập, phân công, điều hành, thống kê; chọn năm học một lần; cấu hình tập trung và điều chỉnh tại dữ liệu. TTCM/HT/điều phối theo đúng phạm vi.
+- Form thường: ít trường, chọn theo tên, lưu trực tiếp; import một preview và một xác nhận theo thẩm quyền. Không trình bày trạng thái kỹ thuật thành từng bước bấm. Chỉ hiển thị ngoại lệ khi cần; không ẩn lỗi nghiệp vụ có thật.
+- Bố cục desktop/mobile phải được đối chiếu bằng ảnh hoặc chạy thật với prototype và Nội trú khi có quyền đọc. Nếu nguồn Nội trú chưa truy cập được, báo giới hạn; không bịa đã đối chiếu. Không tự đổi đặc tả, không V2/engine thứ hai.
+- Giữ accessibility, keyboard, trạng thái tải/lỗi, font và component đang dùng nếu phù hợp. Các quy định cũ dưới đây bổ trợ kỹ thuật; phần nào mâu thuẫn với luồng/prototype hiện hành không được áp đặt.
+
 ## Product, audience, and job
 
 Báo giảng Đam San is an operational service for Vietnamese teachers and school managers. Its interface must help people complete dense weekly, daily, period, approval, and long-form work accurately on Windows laptops and Android phones, including on slow or unreliable networks. It is not a marketing site or a generic SaaS dashboard.

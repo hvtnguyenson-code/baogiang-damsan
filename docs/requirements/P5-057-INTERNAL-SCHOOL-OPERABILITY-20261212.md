@@ -1,5 +1,7 @@
 # P5-057 / T56 — Cải tổ Báo giảng theo nghiệp vụ nội bộ nhà trường
 
+> **Điểm đọc 16/12/2026:** định hướng nghiệp vụ tiếp tục có hiệu lực, cô đọng tại [PRODUCT.md](../../PRODUCT.md), [DESIGN.md](../../DESIGN.md), [AGENTS.md](../../AGENTS.md). Baseline/nhánh/tiến độ ghi tại thời điểm 12/12 không phải trạng thái hiện tại; xem [CURRENT-PROJECT-STATUS.md](../governance/CURRENT-PROJECT-STATUS.md). Không mở thêm chương trình hoặc bỏ yêu cầu nghiệp vụ.
+
 **Quyết định PO ngày 12/12/2026. Trạng thái: IN_PROGRESS — yêu cầu thiết kế đã chốt, chưa triển khai bản cải tổ.** Baseline khảo sát: `main@9f678ff238d031a50e191f44b30e21fa9f3f976e`, PR #292, CI #991 và tương thích #160 SUCCESS; release này đã được kiểm tra trên VPS, API live/ready HTTP 200. Tài khoản PHT chuyên môn đã ACTIVE, đăng nhập/đổi mật khẩu thành công; có 20 capability hiệu lực. Điều đó không đồng nghĩa với nghiệm thu khả năng sử dụng. PO phản hồi giao diện và nghiệp vụ vẫn quá phức tạp.
 
 ## 1. Triết lý bắt buộc, ưu tiên cao nhất

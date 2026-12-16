@@ -1,5 +1,7 @@
 # Pre-Pilot Traceability Matrix
 
+> **Cách đọc 16/12/2026:** tra đúng requirement/task, bảo toàn phạm vi nghiệp vụ và công thức. Không dùng trạng thái kỹ thuật/closure trong matrix thay bằng chứng người dùng thật; P5-057/T56 đang mở. Nguồn điều hành: [AGENTS.md](../../AGENTS.md), [PRODUCT.md](../../PRODUCT.md), [CURRENT-PROJECT-STATUS.md](CURRENT-PROJECT-STATUS.md).
+
 ## Status
 
 **ACCEPTED / MANDATORY CURRENT TRACEABILITY AUTHORITY.**
