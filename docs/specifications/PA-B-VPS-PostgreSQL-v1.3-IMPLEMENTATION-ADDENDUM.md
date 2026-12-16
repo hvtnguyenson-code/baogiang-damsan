@@ -1,5 +1,7 @@
 # Phương án B v1.3 — Implementation Addendum
 
+> **Lưu ý hiệu lực 16/12/2026:** phần E (phân công agent) được thay thế bởi [AGENTS.md](../../AGENTS.md); UI theo [DESIGN.md](../../DESIGN.md) và prototype gốc. Các yêu cầu hạ tầng, DB, bảo mật, delivery, cô lập Nội trú và phê duyệt production vẫn giữ.
+
 **Trạng thái:** Có hiệu lực
 **Phạm vi:** Hạ tầng chính thức, delivery, database, agent workflow và UI/UX gate
 **Bổ sung cho:** `PA-B-VPS-PostgreSQL-v1.2-AI-governance.docx`

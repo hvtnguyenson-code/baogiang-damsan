@@ -1,5 +1,7 @@
 # Bối cảnh Dự án — Hệ thống Báo giảng Đam San
 
+> **Hồ sơ bối cảnh/lịch sử, không phải chỉ dẫn mặc định (16/12/2026).** Agent phải đọc [AGENTS.md](../AGENTS.md), [PRODUCT.md](../PRODUCT.md), [ARCHITECTURE.md](../ARCHITECTURE.md) và [trạng thái hiện hành](governance/CURRENT-PROJECT-STATUS.md). Những vai trò agent, baseline, thủ tục và trạng thái cũ bên dưới chỉ được tra cứu theo phạm vi; không ghi đè nguồn hiện hành.
+
 ## Current-state authority
 
 Tài liệu này chỉ giữ **bối cảnh bền vững**. Trạng thái task/PR/CI hiện hành không còn được duy trì thủ công theo từng phase tại đây vì cách đó đã gây stale chronology.

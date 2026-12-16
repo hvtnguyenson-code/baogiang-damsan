@@ -1,5 +1,7 @@
 # P5-050 Execution Protocol — Antigravity Primary, ChatGPT Review, Codex Escalation
 
+> **Lịch sử điều phối:** kể từ 16/12/2026 quy tắc phân công agent và luồng thực thi hiện hành nằm duy nhất trong [AGENTS.md](../../AGENTS.md). ChatGPT trực tiếp code/test, Codex review độc lập read-only xhigh. Phần dưới là hồ sơ P5-050, không tái áp dụng mô hình điều phối cũ; bảo toàn CI policy và closure protocol.
+
 **Status:** ACTIVE GOVERNANCE FOR P5-050 PROGRAMME  
 **Applies to:** P5-051..P5-057 and registered corrections/re-entry tasks  
 **Primary implementer:** Antigravity IDE  

@@ -1,5 +1,7 @@
 # Pre-Pilot Product Baseline
 
+> **Ưu tiên 16/12/2026:** [PRODUCT.md](../../PRODUCT.md) là bản điều hành yêu cầu hiện hành, [DESIGN.md](../../DESIGN.md) là căn cứ UX. Baseline chi tiết này giữ phạm vi và bất biến nghiệp vụ; không dùng mô tả luồng cũ để thêm thủ tục thường ngày trái quyết định PO mới. Đọc theo miền qua [AGENTS.md](../../AGENTS.md).
+
 ## Status and authority
 
 **ACCEPTED NORMATIVE BASELINE.**

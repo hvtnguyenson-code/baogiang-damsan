@@ -1,5 +1,7 @@
 # Pre-Pilot Task Register
 
+> **Điểm đọc hiện hành (16/12/2026):** [AGENTS.md](../../AGENTS.md) và [CURRENT-PROJECT-STATUS.md](CURRENT-PROJECT-STATUS.md). P5-057/T56 tiếp tục IN_PROGRESS: ưu tiên tái tổ chức tài liệu và tinh giản vận hành theo PRODUCT/DESIGN, prototype và Nội trú; không tạo task sản phẩm mới, P6-050 chưa mở. Các checkpoint cũ bên dưới là evidence theo thời điểm, tra đúng mục; không phải lệnh triển khai hiện tại.
+
 ## Status
 
 **CANONICAL PRE-PILOT WORK REGISTER — ACCEPTED.**

@@ -2,10 +2,9 @@
 
 **Đơn vị sử dụng:** Trường PTDTNT THPT Đam San
 
-> **Trạng thái hiện hành (2026-10-16):** backend/domain foundation và GitHub→VPS code-only CD đã hoạt động trên domain chính thức, nhưng hệ thống **chưa sẵn sàng cho teacher pilot** vì live PHT review xác nhận khoảng trống product-operability/UX. `P5-050` đã CLOSED và đăng ký chuỗi `P5-051..P5-057`: quyền nền + responsibility templates + safe user lifecycle, workspace/navigation theo công việc, UI TKB/khung tiết, điều hành chuyên môn, data-readiness/import center, notification/Web Push và persona E2E freeze. Không suy ra pilot-readiness chỉ từ backend/CI/deploy xanh.
+**Bắt buộc với agent:** đọc [AGENTS.md](AGENTS.md) trước mọi nhiệm vụ. Yêu cầu hiện hành: [PRODUCT.md](PRODUCT.md); kiến trúc: [ARCHITECTURE.md](ARCHITECTURE.md); UI: [DESIGN.md](DESIGN.md); [bản đồ tài liệu](docs/README.md).
 
-**Current-state authority:** `docs/governance/CURRENT-PROJECT-STATUS.md`  
-**Canonical work register:** `docs/governance/PRE-PILOT-TASK-REGISTER.md`
+**Trạng thái:** P5-057/T56 đang cải tổ vận hành, chưa nghiệm thu pilot. Xem [trạng thái hiện hành](docs/governance/CURRENT-PROJECT-STATUS.md) và tra task trong [register](docs/governance/PRE-PILOT-TASK-REGISTER.md).
 
 ---
 
@@ -148,7 +147,7 @@ Current `main` đã có các foundation chính:
 - progress/debt/late projection;
 - reporting projection, Personal Reporting Projection và Reporting Statement lifecycle/UI work;
 - hardened Windows production deployment control plane;
-- P5-050 product-operability governance: Antigravity là implementer mặc định, ChatGPT điều phối/review độc lập, Codex được escalation cho phần khó/rủi ro cao.
+- Quy trình agent hiện hành duy nhất nằm trong `AGENTS.md`; quy định điều phối P5-050 cũ là hồ sơ lịch sử.
 
 Các foundation này **không đồng nghĩa** mọi yêu cầu sản phẩm đã khép kín. Danh sách gap/re-entry hiện hành nằm trong:
 
@@ -160,17 +159,7 @@ Các foundation này **không đồng nghĩa** mọi yêu cầu sản phẩm đ�
 
 ## Quy tắc phát triển bắt buộc
 
-- Mỗi task dùng một branch riêng.
-- Trước major task phải đọc `AGENTS.md` và toàn bộ current governance authority.
-- Major task phải có Task ID trong `PRE-PILOT-TASK-REGISTER.md` trước khi code.
-- Không để requirement ở trạng thái `deferred/later` chỉ trong prose; phải có task re-entry và trigger.
-- Merge **không** tự động đồng nghĩa task `CLOSED`; post-merge SHA/CI và tài liệu current-state phải được sync trước khi task phụ thuộc tiếp theo bắt đầu.
-- Không reset/clean/stash/rebase/amend/squash/force-push theo workflow repository.
-- Database chính thức không dùng cho destructive automated tests.
-- Không tác động hệ thống Quản lí nội trú/DamSanV5 ngoài task hạ tầng được phê duyệt riêng.
-- AI mặc định tắt theo ADR-002/004.
-
-Quy tắc đầy đủ: `AGENTS.md` và `docs/governance/MAJOR-TASK-DOCUMENTATION-SYNC-PROTOCOL.md`.
+Đọc và làm theo [AGENTS.md](AGENTS.md). Không dùng README hoặc hồ sơ phase cũ làm bộ quy tắc thứ hai.
 
 ---
 

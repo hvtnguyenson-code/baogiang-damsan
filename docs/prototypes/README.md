@@ -1,25 +1,5 @@
-# Tài liệu tham khảo UI/UX
+# Prototype giao diện Báo giảng
 
-## File tham khảo
+[ui-reference-phuong-an-b.html](ui-reference-phuong-an-b.html) là căn cứ chính thức về bố cục, điều hướng và luồng công việc theo quyết định PO 16/12/2026; đọc cùng [DESIGN.md](../../DESIGN.md) và [PRODUCT.md](../../PRODUCT.md). Không chỉ là minh họa tùy ý.
 
-`ui-reference-phuong-an-b.html`
-
-## Mục đích
-
-File HTML này chỉ dùng để tham khảo:
-
-- bố cục tổng thể;
-- cách phân nhóm chức năng;
-- cách trình bày bảng, biểu mẫu và trạng thái;
-- màu sắc và phong cách giao diện;
-- một số ý tưởng về luồng thao tác.
-
-## Nguyên tắc sử dụng
-
-- Không sử dụng trực tiếp file HTML này làm mã nguồn production.
-- Không sao chép nguyên trạng JavaScript hoặc logic phân quyền trong file.
-- Không xây database hoặc backend dựa riêng trên cấu trúc của prototype.
-- Thiết kế UI/UX chính thức phải được phân tích lại về kỹ thuật, khả năng sử dụng và responsive.
-- Khi prototype mâu thuẫn với đặc tả hệ thống, đặc tả phiên bản hiện hành là nguồn đúng.
-- Logic nghiệp vụ, phân quyền, PPCT, bảng kê và phê duyệt phải tuân theo đặc tả.
-- Prototype chỉ là một nguồn tham khảo, không phải thiết kế bắt buộc.
+Giữ nguyên tệp nguồn để đối chiếu. Không dùng trực tiếp HTML/JavaScript giả lập, dữ liệu tĩnh, đăng nhập giả hoặc đổi role trong production. Điều chỉnh những nghiệp vụ đã được PO sửa sau prototype (quyền, PPCT/công nợ, thẩm quyền) theo đặc tả hiện hành; không sao chép logic lỗi thời. Lấy Nội trú làm chuẩn về thao tác trực quan và đơn giản, không tự ý đổi thiết kế. Kiểm tra bố cục và luồng thật trước nghiệm thu.
