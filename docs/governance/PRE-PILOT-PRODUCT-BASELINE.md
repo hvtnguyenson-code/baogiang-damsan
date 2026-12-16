@@ -39,7 +39,11 @@ For product/business semantics, every future task must read, in order:
 3. accepted ADRs that are not marked for re-entry or supersession by the traceability matrix;
 4. `PA-B-VPS-PostgreSQL-v1.2-AI-governance.docx` and reviewed audits that extracted it;
 5. current implementation as evidence of what exists, never as proof that the product requirement is complete;
-6. prototype material only for presentation reference.
+6. prototype material is the binding layout/navigation/workflow reference under DESIGN.md and the PO direction of 16/12/2026; never copy mock authorization/data or superseded business logic.
+
+For all tasks, AGENTS.md is the mandatory entry point. Its current agent assignment replaces section E (agent workflow) of the unchanged v1.3 addendum. Use the reading order in AGENTS.md; the list above identifies detailed source authority by scope, not a second mandatory reading sequence. Infrastructure/delivery, security, authorization and business formulas remain intact.
+
+The 16/12 documentation consolidation records the PO's existing 12/12 ordinary-workflow simplification and 16/12 prototype/layout direction. It does not change pinned source blobs, business semantics, or security/deployment constraints; it does not itself reopen P0-900. The source-change/contradictory-business-decision trigger in §2.1 remains mandatory if such a change actually occurs.
 
 A later minimum-core ADR must never silently erase a broader product requirement. If a task intentionally defers a requirement, the parent task cannot close until the deferred item has a row in `PRE-PILOT-TASK-REGISTER.md` with an explicit re-entry trigger.
 

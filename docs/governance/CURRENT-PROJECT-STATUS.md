@@ -7,6 +7,9 @@ PO yêu cầu giảm độ phức tạp, đơn giản và linh hoạt trong vậ
 
 Baseline kiểm kê: main ed013fd584a835cf4d1fd1f78e0bccb91f5c5e01 (merge PR #297), xác nhận qua Git ngày 16/12; không khẳng định đây là SHA production. API live/ready trả OK, DB health 87 ms tại lần kiểm tra 20:54 ngày 16/12 giờ VN. Đã kiểm kê 85 model Prisma, 41 API controller, 38 trang UI, 285 tệp docs trước tái tổ chức. Prototype gốc vẫn còn; UI hiện hành chưa tái hiện đầy đủ luồng.
 
+## Mốc đóng nhiệm vụ chính thức gần nhất
+P5-056 (T55, thông báo và Web Push): CLOSED theo register/SYNC-P5-056, nghiệm thu kỹ thuật 01/11/2026. PR #257 merge `62b6ffb85602f2be5f2d54b7ed16ad6a6fb05029`; CI main #858 (run [41264933440](https://github.com/hvtnguyenson-code/baogiang-damsan/actions/runs/41264933440)) SUCCESS, đối chiếu trực tiếp GitHub ngày 16/12. Các bản sửa phát hành #258–260 và bằng chứng production cũ nằm trong register/hồ sơ lịch sử. Không suy ra UAT thiết bị thật, P5-057 closure hoặc pilot-readiness từ mốc này.
+
 ## Việc đang làm
 Tái tổ chức tài liệu dưới P5-057/T56 trước khi cải tổ runtime. Bộ điều hành gốc AGENTS/PRODUCT/ARCHITECTURE/DESIGN, bản đồ docs, trạng thái rút gọn, lịch sử giữ nguyên để tra cứu. Nhánh tài liệu riêng vì các nhánh thực thi trước đã merge; không mở task sản phẩm mới. Chưa thay đổi runtime/schema/CI/CD/production.
 
