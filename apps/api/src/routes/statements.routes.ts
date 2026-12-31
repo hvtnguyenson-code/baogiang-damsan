@@ -202,7 +202,26 @@ async function computeTeacherStatement(
   ]);
 
   // 1. Tiết tiêu chuẩn/tuần & hệ số GDĐP/HĐTN từ bảng cấu hình PHT (giữ nguyên theo tuần, không chia ngày)
-  const activeRule = workloadRules[0] ?? null;
+  // Nếu chưa có bản ghi với effectiveFrom <= toDate (VD: xem tháng đầu năm trước ngày tạo rule),
+  // fallback lấy bản ghi WorkloadRule sớm nhất của đúng vai trò trong năm học đó.
+  let activeRule = workloadRules[0] ?? null;
+  if (!activeRule) {
+    const fallbackRoles =
+      effectiveRole === UserRole.SUBJECT_HEAD
+        ? [UserRole.SUBJECT_HEAD, UserRole.TEACHER]
+        : [effectiveRole];
+    const earliestRules = await prisma.workloadRule.findMany({
+      where: {
+        academicYearId: yearId,
+        role: { in: fallbackRoles },
+      },
+      orderBy: { effectiveFrom: 'asc' },
+    });
+    activeRule =
+      earliestRules.find((r) => r.role === effectiveRole) ??
+      earliestRules[0] ??
+      null;
+  }
   const standardPeriodsPerWeek = activeRule ? activeRule.standardPeriods : 0;
   const gddpCoefficient = activeRule ? activeRule.gddpCoefficient : 1;
   const hdtnCoefficient = activeRule ? activeRule.hdtnCoefficient : 1;

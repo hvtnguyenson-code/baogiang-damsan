@@ -99,7 +99,15 @@ export function PhtAssignmentsPage() {
   const [classId, setClassId] = useState('');
   const [subjectId, setSubjectId] = useState('');
   const [periodsPerWeek, setPeriodsPerWeek] = useState(2);
-  const [effectiveFrom, setEffectiveFrom] = useState(new Date().toISOString().slice(0, 10));
+  const [effectiveFrom, setEffectiveFrom] = useState(
+    selectedYear?.startDate ? selectedYear.startDate.slice(0, 10) : new Date().toISOString().slice(0, 10),
+  );
+
+  useEffect(() => {
+    if (selectedYear?.startDate) {
+      setEffectiveFrom(selectedYear.startDate.slice(0, 10));
+    }
+  }, [selectedYear?.startDate]);
 
   // Form thêm kiêm nhiệm tính tiết
   const [dutyUserId, setDutyUserId] = useState('');

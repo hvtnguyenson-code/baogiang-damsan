@@ -5,6 +5,7 @@ import { Calendar, Plus, Trash2, Search, CheckCircle2, AlertCircle, Save } from 
 import { apiRequest, ApiError } from '../lib/api';
 import { matchesVi } from '../lib/search';
 import { useWorkingYear } from '../context/WorkingYearContext';
+import { useAuth } from '../context/AuthContext';
 import { ROLE_LABELS } from '../lib/roles';
 import type { UserRole } from '../types';
 
@@ -67,6 +68,9 @@ interface WorkloadRule {
 
 export function PhtSetupPage() {
   const { years, selectedYearId, selectedYear, refreshYears } = useWorkingYear();
+  const { user } = useAuth();
+  const canSyncYearStart =
+    user?.role === 'ADMIN' || user?.role === 'PRINCIPAL' || user?.role === 'DEPUTY_PRINCIPAL';
   const [tab, setTab] = useState<SubTab>('years');
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -114,8 +118,16 @@ export function PhtSetupPage() {
   
   const [ruleRole, setRuleRole] = useState<UserRole>('TEACHER');
   const [rulePeriods, setRulePeriods] = useState(17);
-  const [ruleDate, setRuleDate] = useState(new Date().toISOString().slice(0, 10));
+  const [ruleDate, setRuleDate] = useState(
+    selectedYear?.startDate ? selectedYear.startDate.slice(0, 10) : new Date().toISOString().slice(0, 10),
+  );
   const [ruleNote, setRuleNote] = useState('');
+
+  useEffect(() => {
+    if (selectedYear?.startDate) {
+      setRuleDate(selectedYear.startDate.slice(0, 10));
+    }
+  }, [selectedYear?.startDate]);
 
   // Hệ số quy đổi 2 mức GDĐP & HĐTN-HN
   const [gddpClassCoef, setGddpClassCoef] = useState(1.0);
@@ -1092,7 +1104,51 @@ export function PhtSetupPage() {
             </form>
 
             <div className="ds-card overflow-hidden">
-              <div className="bg-[#1e293b] text-white px-4 py-3 font-bold text-sm">Định mức đã lưu</div>
+              <div className="bg-[#1e293b] text-white px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                <span className="font-bold text-sm">Định mức đã lưu</span>
+                {canSyncYearStart && selectedYearId && selectedYear?.startDate && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={async () => {
+                      const startVi = formatDateVi(selectedYear.startDate);
+                      if (
+                        !window.confirm(
+                          `Đưa ngày hiệu lực của các Định mức & Kiêm nhiệm (đang hoạt động, 1 mốc duy nhất) về đầu năm học (${startVi})?`,
+                        )
+                      ) {
+                        return;
+                      }
+                      setNotice(null);
+                      setSaving(true);
+                      try {
+                        const res = await apiRequest<{
+                          updatedWorkloadRules: number;
+                          updatedDutyAssignments: number;
+                          startDate: string;
+                        }>(`/api/setup/years/${selectedYearId}/sync-effective-from-year-start`, {
+                          method: 'POST',
+                        });
+                        setNotice({
+                          type: 'success',
+                          text: `Đã đưa ngày hiệu lực về ${formatDateVi(res.startDate)}: ${res.updatedWorkloadRules} định mức và ${res.updatedDutyAssignments} kiêm nhiệm.`,
+                        });
+                        await loadAll();
+                      } catch (err) {
+                        setNotice({
+                          type: 'error',
+                          text: err instanceof ApiError ? err.message : 'Đồng bộ không thành công.',
+                        });
+                      } finally {
+                        setSaving(false);
+                      }
+                    }}
+                    className="text-xs font-semibold px-2.5 py-1 rounded bg-[#0f766e] hover:bg-[#0d9488] text-white"
+                  >
+                    Đưa ngày hiệu lực Định mức &amp; Kiêm nhiệm về đầu năm học
+                  </button>
+                )}
+              </div>
               <div className="divide-y divide-[#cbd5e1]">
                 {rules.length === 0 ? (
                   <div className="px-4 py-4 text-xs text-[#64748b] italic">Chưa có quy tắc định mức nào.</div>

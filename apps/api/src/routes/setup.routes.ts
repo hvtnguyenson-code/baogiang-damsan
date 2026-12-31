@@ -51,6 +51,120 @@ setupRouter.get('/years/:yearId/special-coefficients', requireAuth, async (req, 
   }
 });
 
+// Đồng bộ ngày hiệu lực Định mức & Kiêm nhiệm về đầu năm học (cho dữ liệu lỡ nhập giữa năm)
+setupRouter.post(
+  '/years/:yearId/sync-effective-from-year-start',
+  requireAuth,
+  requireRoles(UserRole.ADMIN, UserRole.PRINCIPAL, UserRole.DEPUTY_PRINCIPAL),
+  async (req, res, next) => {
+    try {
+      const yearId = String(req.params.yearId);
+      const year = await prisma.academicYear.findUnique({
+        where: { id: yearId },
+        select: { id: true, name: true, startDate: true },
+      });
+      if (!year) {
+        res.status(404).json({ error: 'Không tìm thấy năm học.' });
+        return;
+      }
+
+      const yearStart = year.startDate;
+      const [openRules, openDuties] = await Promise.all([
+        prisma.workloadRule.findMany({
+          where: { academicYearId: yearId, effectiveTo: null },
+          select: { id: true, role: true, effectiveFrom: true },
+        }),
+        prisma.dutyAssignment.findMany({
+          where: { academicYearId: yearId, effectiveTo: null },
+          select: { id: true, userId: true, dutyId: true, effectiveFrom: true },
+        }),
+      ]);
+
+      const rulesByRole = new Map<string, typeof openRules>();
+      for (const r of openRules) {
+        const list = rulesByRole.get(r.role) ?? [];
+        list.push(r);
+        rulesByRole.set(r.role, list);
+      }
+
+      const ruleIdsToUpdate: string[] = [];
+      let skippedRules = 0;
+      for (const list of rulesByRole.values()) {
+        if (list.length === 1 && list[0].effectiveFrom.getTime() > yearStart.getTime()) {
+          ruleIdsToUpdate.push(list[0].id);
+        } else if (list.length > 1) {
+          skippedRules += list.length;
+        }
+      }
+
+      const dutiesByUserDuty = new Map<string, typeof openDuties>();
+      for (const d of openDuties) {
+        const key = `${d.userId}:${d.dutyId}`;
+        const list = dutiesByUserDuty.get(key) ?? [];
+        list.push(d);
+        dutiesByUserDuty.set(key, list);
+      }
+
+      const dutyIdsToUpdate: string[] = [];
+      let skippedDuties = 0;
+      for (const list of dutiesByUserDuty.values()) {
+        if (list.length === 1 && list[0].effectiveFrom.getTime() > yearStart.getTime()) {
+          dutyIdsToUpdate.push(list[0].id);
+        } else if (list.length > 1) {
+          skippedDuties += list.length;
+        }
+      }
+
+      await prisma.$transaction([
+        ...(ruleIdsToUpdate.length > 0
+          ? [
+              prisma.workloadRule.updateMany({
+                where: { id: { in: ruleIdsToUpdate } },
+                data: { effectiveFrom: yearStart },
+              }),
+            ]
+          : []),
+        ...(dutyIdsToUpdate.length > 0
+          ? [
+              prisma.dutyAssignment.updateMany({
+                where: { id: { in: dutyIdsToUpdate } },
+                data: { effectiveFrom: yearStart },
+              }),
+            ]
+          : []),
+      ]);
+
+      const yearStartIso = yearStart.toISOString().slice(0, 10);
+      await recordAudit({
+        actorId: req.user!.id,
+        action: 'SYNC_EFFECTIVE_FROM_YEAR_START',
+        entityType: 'AcademicYear',
+        entityId: yearId,
+        summary: `Đưa ngày hiệu lực về đầu năm học ${year.name} (${yearStartIso}): ${ruleIdsToUpdate.length} định mức, ${dutyIdsToUpdate.length} kiêm nhiệm`,
+        metadata: {
+          yearStartIso,
+          updatedWorkloadRules: ruleIdsToUpdate.length,
+          updatedDutyAssignments: dutyIdsToUpdate.length,
+          skippedRules,
+          skippedDuties,
+        },
+        req,
+      });
+
+      res.json({
+        ok: true,
+        startDate: yearStartIso,
+        updatedWorkloadRules: ruleIdsToUpdate.length,
+        updatedDutyAssignments: dutyIdsToUpdate.length,
+        skippedRules,
+        skippedDuties,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
 // Các thao tác thiết lập: dành cho PHT chuyên môn và Admin (hỗ trợ PHT)
 setupRouter.use(requireAuth, requireRoles(UserRole.DEPUTY_PRINCIPAL, UserRole.ADMIN));
 
