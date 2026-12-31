@@ -1,123 +1,124 @@
-# Repository Agent Rules
+# AGENTS.md — Quy tắc chuẩn cho mọi AI làm việc trên Báo giảng Đam San (V2)
 
-## Product Owner override — P5-057 / T56 (12/12/2026)
+> Áp dụng bắt buộc cho mọi công cụ AI (ChatGPT/Codex, Antigravity IDE, Gemini, Claude) khi đọc, sửa, kiểm thử hoặc phát hành trên repo `hvtnguyenson-code/baogiang-damsan`.
 
-Báo giảng is a single-school internal tool. Highest product priority: sufficient real school workflows, simplicity, usability and stability; no enterprise architecture or rigid ceremony without a demonstrated business/safety need. For this task, read and implement `docs/requirements/P5-057-INTERNAL-SCHOOL-OPERABILITY-20261212.md` before applying older conflicting ordinary-workflow instructions. PO explicitly directs ChatGPT to implement and test directly and Codex to independently review read-only at xhigh (task-specific exception to default agent execution rules below). Keep one existing business core and capability store; do not introduce a parallel system, schema, unnecessary gates or production cutover. Existing security, data/history integrity, unrelated system boundaries, release/CI requirements and separate production authorization remain mandatory. Use the existing P5-057 task and one branch/PR. Do not declare completion without practical Admin/PHT and persona evidence.
+---
 
-## Authority and assignment
+## 1. Tổng quan & Kiến trúc V2 đang chạy Production
 
-Every execution prompt must begin with exactly one of these lines:
+- **Tên miền Production:** `https://baogiang.dtnt-damsan.edu.vn`
+- **Repository duy nhất:** `hvtnguyenson-code/baogiang-damsan`
+- **Thư mục local chuẩn:** `D:\baogiang-damsan` (nhánh chính `main`; bản V1 cũ đã lưu trữ tại Git tag `v1-final`)
+- **Công nghệ V2 tinh gọn:**
+  - Backend: **Express 4** (`^4.21.2`) + TypeScript (`^5.6.3`) + Zod + ExcelJS + Multer
+  - Database & ORM: **PostgreSQL 17** + **Prisma 5** (`^5.22.0`)
+  - Frontend: **React 18** (`^18.3.1`) + **Vite 5** (`^5.4.11`) + **Tailwind CSS 3** (`^3.4.15`) + React Router 6 + Lucide React
+- **Workspaces (`package.json` gốc):** đúng 2 workspace:
+  - `@baogiang/api` (`apps/api`, entry point `src/index.ts` → build `dist/index.js`; kèm shim tương thích VPS `apps/api/dist/apps/api/src/main.js` được tạo trong `scripts/deploy/windows/install-release.ps1`)
+  - `@baogiang/web` (`apps/web`, dev server `http://127.0.0.1:5173`)
+- **Xác thực & Runtime:** dùng **`bcryptjs`** (`^2.4.3`) và biến môi trường **`SESSION_SECRET`**.
+  - **KHÔNG** dùng NestJS, **KHÔNG** dùng `argon2`, **KHÔNG** dùng `packages/contracts`, **KHÔNG** dùng `prisma/migrations/` (V2 quản lý schema bằng `prisma db push`).
+- **Đúng 19 model Prisma lõi (`prisma/schema.prisma`, schema `public`, không dùng `@@map`):**
+  1. `User`
+  2. `SubjectGroup`
+  3. `Subject`
+  4. `DutyCatalog`
+  5. `AuditLog`
+  6. `AcademicYear`
+  7. `AcademicWeek`
+  8. `SchoolClass`
+  9. `TimeSlot`
+  10. `TeachingAssignment`
+  11. `DutyAssignment`
+  12. `TimetableVersion`
+  13. `TimetableEntry`
+  14. `PpctLesson`
+  15. `ScheduleChange`
+  16. `SpecialActivity`
+  17. `WorkloadRule`
+  18. `ReportingStatement`
+  19. `Notification`
 
-```text
-CÔNG CỤ THỰC THI: CODEX
-CÔNG CỤ THỰC THI: ANTIGRAVITY IDE
-```
+---
 
-- ChatGPT is the task orchestrator and independent reviewer: it audits the exact current repository state, chooses the next registered task, writes the execution prompt, reviews the resulting GitHub diff/CI evidence, and decides whether correction or merge is justified. It must never accept an implementation agent's PASS claim without direct evidence.
-- **Antigravity IDE is the default implementation tool for the P5-050 operability programme and subsequent registered product tasks.** It may change backend, Web UI, tests and documentation only inside the exact scope granted by the task prompt. It must not broaden scope from titles, issue labels or nearby code.
-- Codex is an optional escalation tool chosen by ChatGPT for unusually complex/high-risk work, especially schema/migration, authentication/session/authorization, capability/scope, security, CI/CD, broad cross-domain refactors, concurrency, recovery, or difficult integration/E2E defects.
-- Schema/migration, authentication/authorization, capability, security, deployment or CI/CD work always requires an execution prompt that explicitly names the allowed surface, invariants, tests, rollback/compatibility requirements and forbidden changes, regardless of whether Antigravity or Codex executes it.
-- The implementation agent never merges or deploys on its own. ChatGPT reviews first; merge/deploy follow the repository gates and explicit production authority.
+## 2. Nguồn sự thật & Quy tắc nghiệp vụ BẮT BUỘC (cấm làm sai lệch)
 
-## Current product authority and task registration
+1. **Một nguồn sự thật tính tiết (`apps/api/src/lib/teaching-engine.ts` — `buildYearTeachingLedger`):**
+   - Mọi màn hình và báo cáo phải đi theo đúng một dòng dữ liệu duy nhất:
+     `TKB + PPCT (CORE + SPECIALIZED Chuyên đề) + Biến động → Tiết thực dạy → Lịch báo giảng & Bảng kê`.
+   - Không tự viết lại công thức tính tiết song song ở route khác hoặc ở frontend.
+2. **Chuyên đề học tập & quy tắc môn đặc thù:**
+   - Hỗ trợ `PpctType.SPECIALIZED` (**35 tiết/năm**) tách bạch với `CORE`.
+   - Ma trận phân lớp chuyên đề 3 trạng thái **`AUTO` / `✓ Bật CĐ` / `✕ Tắt CĐ`** lưu trong `AuditLog`.
+   - Quy tắc môn **Lịch sử**: **`1,5 tiết/tuần`** (52 tiết/năm).
+   - Áp trần PPCT theo năm học (`ppctCapped`) và hỗ trợ gối đầu giữa năm **HK2 (Tuần 19)**.
+3. **Bảng kê, ngày tháng, in ấn & xuất Excel:**
+   - **Bảng kê** gom theo **tuần nguyên** (quy tắc thứ Năm, **không** chẻ tuần qua 2 tháng).
+   - **Ngày tháng chuẩn Việt Nam:** `dd/mm/yyyy` (component `apps/web/src/components/DateInputVi.tsx`).
+   - **In ấn chuẩn:**
+     - **1 trang A4 dọc** cho Lịch báo giảng VT-SMAS eDoc (có Họ tên + Tổ chuyên môn + khu vực Chữ ký).
+     - **1 trang A4 ngang** cho Bảng kê / Thống kê.
+   - **Xuất Excel** đầy đủ trên 5 phân hệ (Lịch báo giảng, Bảng kê giáo viên, Duyệt/Thống kê, Biến động/Dạy bù, Hoạt động đặc thù).
+4. **Hoạt động đặc thù (GDĐP & HĐTN-HN):**
+   - **Theo lớp:** hệ số **`×1,0`**, cho phép chọn nhiều lớp và tự gán GVCN.
+   - **Theo khối / Toàn trường:** hệ số **`×1,5`**, **không** nhân theo số lớp.
+5. **Chính sách xóa ở trang Admin / Thiết lập:**
+   - Xóa cứng (**hard delete**) bọc trong `prisma.$transaction`, tự gỡ liên kết khóa ngoại (FK) sạch sẽ, **không** để lại bản ghi ma hoặc dữ liệu mồ côi.
 
-Before any major task, read these current-state authorities in addition to the applicable specification/ADRs:
+---
 
-1. `docs/governance/CURRENT-PROJECT-STATUS.md`;
-2. `docs/governance/PRE-PILOT-PRODUCT-BASELINE.md`;
-3. `docs/governance/PRE-PILOT-TRACEABILITY-MATRIX.md`;
-4. `docs/governance/PRE-PILOT-TASK-REGISTER.md`;
-5. `docs/governance/MAJOR-TASK-DOCUMENTATION-SYNC-PROTOCOL.md`.
+## 3. Tài liệu tham chiếu & Chuẩn dữ liệu đầu vào
 
-A major task must already have a stable ID in `PRE-PILOT-TASK-REGISTER.md` before implementation begins. Its execution prompt must state that ID, exact dependencies, relevant traceability row IDs, exact canonical main SHA, allowed/forbidden scope, required tests/evidence and required documentation synchronization.
+- Thiết kế giao diện: **`DESIGN.md`** (giữ nhất quán bảng màu, typography và bố cục đã duyệt).
+- Tài liệu dự án: **`docs/`**, đặc biệt hướng dẫn triển khai VPS tại **`docs/HUONG-DAN-TRIEN-KHAI-VPS.md`**.
+- Chuẩn file Excel PPCT **3 sheet**:
+  - `THONG_TIN` (ô **`B4`** = tên môn chuẩn)
+  - `PPCT` (chương trình chính khóa — `CORE`)
+  - `CHUYEN_DE` (chuyên đề học tập — `SPECIALIZED`)
 
-**Exact current Git state must always be read directly from Git/GitHub at task start.** A SHA copied into `CURRENT-PROJECT-STATUS.md` is evidence for the last closed major task, not authority for the latest docs-only `main` commit.
+---
 
-If the work is not registered, stop and register/audit it first. Do not implement first and document it later.
+## 4. Rào chắn an toàn VPS & Vùng CẤM ĐỤNG
 
-Plain untracked `deferred`, `later`, `future slice`, `not assessed` or equivalent language is prohibited for current-product/pilot requirements. A deferred item must have a registered `DEFERRED_WITH_TRIGGER` task with an explicit re-entry trigger.
+- Máy chủ **VPS Windows Server 2022** chạy **dùng chung** với hệ thống **Quản lí nội trú** (`https://dtnt-damsan.edu.vn`, PostgreSQL cổng **`5433`**).
+- **Báo giảng Đam San V2** chạy cô lập hoàn toàn trên:
+  - API: `http://127.0.0.1:3100` (Scheduled Task `BaoGiangBackendPreDomain`, tài khoản dịch vụ `bg_api`)
+  - PostgreSQL riêng: `127.0.0.1:5434/baogiang`
+- **TUYỆT ĐỐI CẤM ĐỤNG** (trừ khi chủ dự án yêu cầu rõ bằng văn bản):
+  - Hệ thống Quản lí nội trú (`dtnt-damsan.edu.vn`), mã nguồn, tiến trình và DB cổng **`5433`**.
+  - Các workflow triển khai: `.github/workflows/deploy-vps.yml`, `.github/workflows/auto-deploy-production.yml`, `.github/workflows/deploy-production.yml`, `.github/workflows/p6-021-offhost-compatibility.yml`.
+  - Toàn bộ `scripts/deploy/windows/*` (chỉ sửa tối thiểu khi chủ dự án yêu cầu).
+  - Trên VPS: `C:\baogiang\shared\*`, `C:\ProgramData\BaoGiangDeploy\*`, cơ chế bảo vệ `neighbor_pid`, Nginx, TLS, cấu hình Telegram bot.
+- **CẤM:** tạo repository mới, tạo service PostgreSQL mới, chạy lệnh xóa/reset DB thật (`prisma migrate reset`, `prisma db push --force-reset`, `DROP DATABASE`, `TRUNCATE`).
 
-Current implementation proves what exists; it does not, by itself, prove that the broader product requirement is complete. A minimum-core ADR must not be extended into broader product semantics when the traceability matrix marks that area `RESTORE`, `REALIGN` or `NEW_PRODUCT_AUTHORITY`.
+---
 
-## Branch and scope discipline
+## 5. Quy trình phát triển, Git & Phát hành (1 chiều: Local → GitHub `main` → VPS)
 
-- One task uses one dedicated branch. Do not mix unrelated work into it.
-- Read the task's allowed and forbidden scope before editing. Preserve user changes and stop if ownership of an overlapping change cannot be determined safely.
-- Do not read or print `.env` content, credentials, tokens, database dumps, or SSH keys. Never commit secrets.
-- Do not modify the folders, services, processes, databases, Nginx configuration, or ports of DamSanV5 or the boarding-management system.
-- Do not reset, clean, stash, rebase, amend, squash, or force-push.
-- Do not merge, deploy, or run a production migration without a separate explicit authorization.
+- **Phát triển tính năng mới** (ví dụ phân hệ Tổ chuyên môn `tcm` trên nhánh `feat/tcm-module`):
+  - Tách nhánh riêng từ `main`.
+  - Tổ chức thành module riêng (`apps/api/src/modules/<ten>/`), **không** sửa lõi `apps/api/src/lib/teaching-engine.ts` nếu không thực sự cần.
+- **Kiểm tra bắt buộc trước mọi lần commit/push:**
+  ```bash
+  npx prisma generate --schema=prisma/schema.prisma && npm run typecheck && npm run build
+  ```
+- **Vệ sinh Git & encoding:**
+  - Tuyệt đối **KHÔNG** dùng `git add -A` bừa bãi; chỉ stage đúng file thuộc task.
+  - **KHÔNG** commit `.env`, bí mật/token/mật khẩu, hoặc file rác untracked (`DAMSAN_CODEX_*.md`, `.tmp/`, `.worktrees/`, `test-results/`, `*.log`).
+  - **KHÔNG** thêm UTF-8 BOM vào các file `.ps1`.
+- **Luồng phát hành tự động (code-only):**
+  - Push code-only vào `main` → `CI` (run `npm ci`, `prisma generate`, `typecheck`, `build`) → `auto-deploy-production.yml` → `deploy-vps.yml` triển khai lên VPS.
+  - Luôn giữ đúng `name: CI` trong `.github/workflows/ci.yml` để các workflow deploy nhận diện.
+- **Khi cần thêm bảng mới trong `prisma/schema.prisma`:**
+  - **CHỈ thêm bảng mới**, không xóa/đổi cấu trúc 19 bảng lõi.
+  - Luôn backup `pg_dump` DB `127.0.0.1:5434/baogiang` trước khi thao tác.
+  - Áp `prisma db push` trên VPS trước khi phát hành code sử dụng bảng mới.
+  - Cập nhật danh sách bảng kiểm tra trong `scripts/deploy/node/verify-release-schema.cjs` (hiện đang kiểm tra `READ ONLY` đủ 19 bảng lõi; `scripts/deploy/node/sync-capability-catalog.cjs` là no-op V2 trả `{"state":"completed","mode":"v2-no-catalog"}`).
 
-## Branch and CI hygiene
+---
 
-- A task gets **one active branch**. Keep review corrections, CI fixes, and documentation adjustments for that unmerged task on the same branch; never create a new branch merely because CI failed or review found a defect.
-- Create a follow-up branch only after the previous task branch has been merged/closed and the follow-up is a genuinely separate registered task or production defect. Do not create throwaway, experiment, retry, or "correction-N" branches when the existing task branch can be repaired safely.
-- Batch related edits into the smallest reviewable set before pushing. Run applicable local/static checks first; do not use GitHub Actions as an interactive debugger for one-line trial-and-error commits.
-- A failed CI run must be diagnosed from its complete logs before the next push. Consolidate all identified fixes into one push whenever practical instead of serial single-file pushes.
-- Do not create no-op commits, empty commits, force reruns, or branch churn merely to trigger CI. Re-run an unchanged SHA only when there is evidence of runner/infrastructure/transient failure, and record that reason in the task/PR.
-- Expected PR automation is one `CI` run per pushed review checkpoint, plus `P6-021 off-host compatibility` only when compatibility-sensitive paths change. Newer pushes may cancel stale in-progress PR runs. A merge to `main` may legitimately produce the authoritative main CI followed by auto-CD and the deployment workflow; those are the only normal post-merge production runs.
-- Before creating a branch, search existing open branches/PRs for the same task or scope. Reuse the existing branch when ownership is clear. After merge, delete the remote task branch unless it is an explicitly documented archive branch.
-- Do not create a separate `SYNC-*` branch unless the mandatory governance closure protocol actually requires that distinct post-merge authority; minor evidence/copy corrections that belong to an open task stay on its existing branch.
+## 6. Nguyên tắc cộng tác & Báo cáo
 
-## UI authority
-
-- Before every UI task, read `.codex/skills/damsan-ui/SKILL.md` and root `DESIGN.md` completely.
-- `DESIGN.md` is the project visual authority. Do not choose a different theme, token palette, font, or primitive system without an explicitly approved design decision.
-- Antigravity IDE may implement registered UI tasks inside the approved system, including multi-page/product-integration work when the execution prompt explicitly grants that scope. It must not redefine the design system or introduce another primitive library without an approved design decision.
-
-## Required workflow
-
-1. Verify repository path, branch, exact HEAD, canonical `origin/main` fetched directly from Git/GitHub, `git status -sb`, remote divergence, and untracked files.
-2. Verify the task exists in `PRE-PILOT-TASK-REGISTER.md`, all dependencies are `CLOSED`, and no required predecessor is `MERGED_AWAITING_DOC_SYNC`.
-3. Read the current product/status/traceability authorities plus the applicable specification, addendum, ADRs and handover before implementation.
-4. Move the registered task to `IN_PROGRESS` on its task branch and keep the branch scoped to that task.
-5. Make only task-scoped changes. Use Prisma Migrate for schema changes and commit migrations; never use `prisma db push` as the official migration path.
-6. Run the checks required by the task, plus proportionate lint/type/test checks. Inspect `git diff --check`, the final diff, and the staged file list.
-7. Before review, synchronize the task branch's intended current state: task register -> `IN_REVIEW`, current project status, traceability and all other applicable summary/authority documents.
-8. Commit only files belonging to the task. Before the first remote push, run the prompt-required local checks and inspect the complete diff. Push only a meaningful review checkpoint; batch all known corrections before the next push so GitHub Actions is not used as an interactive debugger. A push is an input to CI; deployment occurs only through an authorized CD path.
-9. Obtain an independent GitHub review before merge. Agent self-review is supporting evidence, not approval.
-10. After merge, the task is `MERGED_AWAITING_DOC_SYNC`, not `CLOSED`. Record the major-task merge SHA and authoritative post-merge CI through the non-recursive `SYNC-<task-id>` closure procedure before any dependent major task starts.
-
-## Major-task documentation closure
-
-`docs/governance/MAJOR-TASK-DOCUMENTATION-SYNC-PROTOCOL.md` is mandatory.
-
-For every major task:
-
-- merge alone is not closure;
-- exact major-task post-merge evidence must be recorded;
-- `PRE-PILOT-TASK-REGISTER.md` and `CURRENT-PROJECT-STATUS.md` must always be synchronized;
-- traceability/product-baseline/ADR/roadmap/README/project-context must be synchronized when their claims changed;
-- newly deferred work must be registered in the same PR that creates the deferral;
-- a parent task cannot be `CLOSED` while it contains an orphan deferral;
-- a dependent major task cannot start while its predecessor is `MERGED_AWAITING_DOC_SYNC`.
-
-The administrative `SYNC-<parent-task-id>` closure microtask is deliberately non-recursive: it may update only closure/status evidence, does not receive a permanent task-register row, and does not require another `SYNC-SYNC-...` task. If it discovers new business semantics or a runtime defect, stop and register a normal task instead.
-
-## Correction protocol
-
-When a review finds a defect, audit the surrounding feature and all downstream assumptions instead of patching only the reported line. The next execution prompt must consolidate the full correction scope, acceptance evidence, regression checks, and forbidden actions. Corrections remain on a dedicated task branch and repeat the test, commit, push, independent-review and documentation-sync gates.
-
-A failed/corrected task must remain visible in the task register; do not mark it `CLOSED` until the correction and post-merge documentation sync are complete.
-
-## Delivery and infrastructure safety
-
-- CI runs on branches and pull requests. CD normally runs only from a green `main`; controlled `workflow_dispatch` is an exception requiring explicit authorization.
-- VPS source must come from an identified GitHub commit, never from a copied local working tree.
-- A Báo giảng deployment may restart only the process whose command line/entry point belongs to Báo giảng. Never reboot the VPS, restart PostgreSQL, stop DamSanV5, kill all `node.exe` processes, or restart all of Nginx without a separately justified need.
-- Production schema changes use `prisma migrate deploy` after backup/review gates. Never run `prisma migrate reset` against the official database.
-- Green repository CI does not prove VPS readiness. Actual production tasks remain gated by reviewed passive/preflight evidence and explicit mutation authorization.
-
-
-## P5-050 implementation orchestration
-
-For the product-operability programme, follow `docs/governance/P5-050-EXECUTION-PROTOCOL-ANTIGRAVITY-CODEX.md` in addition to this file.
-
-The normal operating model is:
-
-1. ChatGPT audits and issues one exact task prompt.
-2. Antigravity implements the task on the one registered branch and runs local checks.
-3. Antigravity reports exact branch/HEAD, changed files, tests, risks and unresolved items.
-4. ChatGPT independently reviews GitHub and CI; it may issue one consolidated correction prompt.
-5. Codex is used only when ChatGPT explicitly escalates a complex/high-risk slice.
-6. No dependent task starts until the predecessor reaches canonical `CLOSED` state.
+- Giao tiếp bằng **tiếng Việt ngắn gọn, trực diện**.
+- Trung thực tuyệt đối với kết quả chạy thực tế: chỉ báo hoàn thành khi đã kiểm chứng trực tiếp bằng output/log/HTTP thực tế.
+- **Không** đọc/in lộ nội dung `.env`, mật khẩu, token, private key hoặc dữ liệu nhạy cảm.
