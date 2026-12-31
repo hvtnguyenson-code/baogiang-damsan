@@ -108,6 +108,8 @@ scheduleRouter.get('/years/:yearId/weekly', async (req, res, next) => {
     const items = rawEvents
       .filter((ev) => {
         if (requestedClassId) return ev.classId === requestedClassId;
+        // Không bao giờ đưa các ô placeholder GDĐP / HĐTN-HN vào Lịch báo giảng cá nhân của GVCN
+        if (ev.isSpecialMarker) return false;
         if (!targetTeacherId) return true;
         return ev.effectiveTeacherId === targetTeacherId || ev.originalTeacherId === targetTeacherId;
       })
@@ -207,6 +209,8 @@ scheduleRouter.get('/years/:yearId/weekly/export-excel', async (req, res, next) 
     const items = rawEvents
       .filter((ev) => {
         if (requestedClassId) return ev.classId === requestedClassId;
+        // Không bao giờ đưa các ô placeholder GDĐP / HĐTN-HN vào Lịch báo giảng cá nhân của GVCN
+        if (ev.isSpecialMarker) return false;
         if (!targetTeacherId) return true;
         return ev.effectiveTeacherId === targetTeacherId || ev.originalTeacherId === targetTeacherId;
       })

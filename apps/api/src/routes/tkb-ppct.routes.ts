@@ -143,7 +143,7 @@ tkbPpctRouter.get('/years/:yearId/timetable', async (req, res, next) => {
     });
 
     const activeVersion = versions.find((v) => v.isActive) ?? versions[0] ?? null;
-    const entries = activeVersion
+    const rawEntries = activeVersion
       ? await prisma.timetableEntry.findMany({
           where: { timetableVersionId: activeVersion.id },
           include: {
@@ -160,6 +160,12 @@ tkbPpctRouter.get('/years/:yearId/timetable', async (req, res, next) => {
           ],
         })
       : [];
+
+    // Ẩn hoàn toàn thông tin GVCN khỏi các ô GDĐP / HĐTN-HN (placeholder theo kế hoạch tuần)
+    const entries = rawEntries.map((entry) => ({
+      ...entry,
+      teacher: entry.isSpecialMarker ? null : entry.teacher,
+    }));
 
     res.json({ versions, activeVersion, entries });
   } catch (err) {
@@ -705,9 +711,20 @@ tkbPpctRouter.post('/years/:yearId/timetable/apply', upload.single('file'), asyn
     const finalEntries = Array.from(deduped.values());
 
     // Tự động tổng hợp số tiết/tuần từ TKB để đồng bộ sang bảng Phân công chuyên môn
+    // Tuyệt đối không tạo/đồng bộ TeachingAssignment cho ô đặc thù GDĐP / TN-HN / HĐTN-HN
     const syncedAssignmentsMap = new Map<string, { teacherId: string; classId: string; subjectId: string; count: number }>();
     finalEntries.forEach((e) => {
-      if (e.isSpecialMarker) return;
+      const normSubj = normalizeText(e.subjectName);
+      if (
+        e.isSpecialMarker ||
+        normSubj.includes('gddp') ||
+        normSubj.includes('dia phuong') ||
+        normSubj.includes('hdtn') ||
+        normSubj.includes('tn-hn') ||
+        normSubj.includes('trai nghiem')
+      ) {
+        return;
+      }
       const k = `${e.teacherId}-${e.classId}-${e.subjectId}`;
       const existing = syncedAssignmentsMap.get(k);
       if (existing) existing.count++;

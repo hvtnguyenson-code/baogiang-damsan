@@ -20,10 +20,43 @@ interface TimetableVersion {
 
 interface TimetableEntry {
   id: string;
+  isSpecialMarker?: boolean;
   class: { id?: string; name: string; gradeLevel?: number };
   subject: { id?: string; name: string; shortName?: string | null };
-  teacher: { id?: string; fullName: string; username?: string };
+  teacher: { id?: string; fullName: string; username?: string } | null;
   timeSlot: { dayOfWeek: number; shift: 'MORNING' | 'AFTERNOON'; periodNumber: number };
+}
+
+function isSpecialPlaceholder(e: TimetableEntry): boolean {
+  if (e.isSpecialMarker) return true;
+  const norm = (s?: string | null) =>
+    (s ?? '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D')
+      .toLowerCase()
+      .trim();
+  const n = norm(e.subject.name);
+  const sn = norm(e.subject.shortName);
+  return (
+    n.includes('gddp') ||
+    n.includes('dia phuong') ||
+    n.includes('hdtn') ||
+    n.includes('trai nghiem') ||
+    sn === 'gddp' ||
+    sn === 'tn-hn' ||
+    sn === 'hdtn' ||
+    sn === 'hdtn-hn'
+  );
+}
+
+function specialLabel(e: TimetableEntry): string {
+  const sn = (e.subject.shortName ?? '').toUpperCase();
+  const n = e.subject.name.toLowerCase();
+  if (sn === 'GDĐP' || sn === 'GDDP' || n.includes('địa phương')) return 'GDĐP';
+  if (sn === 'TN-HN' || sn === 'HĐTN-HN' || sn === 'HDTN-HN' || n.includes('trải nghiệm') || n.includes('hđtn')) return 'HĐTN-HN';
+  return e.subject.shortName || e.subject.name;
 }
 
 interface PpctLesson {
@@ -634,22 +667,40 @@ export function PhtTkbPpctPage() {
                                   if (items.length === 0) {
                                     return <td key={cls} className="border border-[#e2e8f0] px-1 py-1 text-center text-[#cbd5e1]"></td>;
                                   }
+                                  const allSpecial = items.every(isSpecialPlaceholder);
                                   return (
                                     <td
                                       key={cls}
-                                      title={items.map((it) => `${it.subject.name} — ${it.teacher.fullName}`).join('\n')}
-                                      className="border border-[#cbd5e1] px-1 py-1 text-center align-middle hover:bg-[#dbeafe]"
+                                      title={items
+                                        .map((it) =>
+                                          isSpecialPlaceholder(it)
+                                            ? `${specialLabel(it)} — Theo kế hoạch tuần`
+                                            : `${it.subject.name} — ${it.teacher?.fullName ?? 'Chưa gán GV'}`,
+                                        )
+                                        .join('\n')}
+                                      className={`border border-[#cbd5e1] px-1 py-1 text-center align-middle ${
+                                        allSpecial ? 'bg-[#f1f5f9] hover:bg-[#e2e8f0]' : 'hover:bg-[#dbeafe]'
+                                      }`}
                                     >
-                                      {items.map((it) => (
-                                        <div key={it.id} className="leading-tight">
-                                          <div className="font-bold text-[#1e3a8a]">
-                                            {it.subject.shortName || it.subject.name}
+                                      {items.map((it) =>
+                                        isSpecialPlaceholder(it) ? (
+                                          <div key={it.id} className="leading-tight">
+                                            <div className="font-bold text-[#334155]">{specialLabel(it)}</div>
+                                            <div className="text-[9px] text-[#64748b] italic leading-tight">
+                                              Theo kế hoạch tuần
+                                            </div>
                                           </div>
-                                          <div className="text-[10px] text-[#334155] truncate max-w-[74px] mx-auto">
-                                            {shortTeacher(it.teacher.fullName)}
+                                        ) : (
+                                          <div key={it.id} className="leading-tight">
+                                            <div className="font-bold text-[#1e3a8a]">
+                                              {it.subject.shortName || it.subject.name}
+                                            </div>
+                                            <div className="text-[10px] text-[#334155] truncate max-w-[74px] mx-auto">
+                                              {it.teacher ? shortTeacher(it.teacher.fullName) : '—'}
+                                            </div>
                                           </div>
-                                        </div>
-                                      ))}
+                                        ),
+                                      )}
                                     </td>
                                   );
                                 })}
@@ -663,21 +714,24 @@ export function PhtTkbPpctPage() {
                 );
               }
 
-              // Chế độ Theo Giáo viên (Sáng / Chiều)
-              const allTeachers = Array.from(new Set(entries.map((e) => e.teacher.fullName))).sort((a, b) =>
+              // Chế độ Theo Giáo viên (Sáng / Chiều) — bỏ qua hoàn toàn các ô placeholder GDĐP / HĐTN-HN
+              const teacherEntries = entries.filter((e) => !isSpecialPlaceholder(e) && e.teacher);
+              const shiftTeacherEntries = shiftEntries.filter((e) => !isSpecialPlaceholder(e) && e.teacher);
+              const allTeachers = Array.from(new Set(teacherEntries.map((e) => e.teacher!.fullName))).sort((a, b) =>
                 a.localeCompare(b, 'vi'),
               );
-              const q = teacherSearch.trim();
-              const visibleTeachers = q ? allTeachers.filter((t) => t.toLowerCase().includes(q)) : allTeachers;
+              const q = teacherSearch.trim().toLowerCase();
+              const visibleTeachers = q ? allTeachers.filter((t) => matchesVi(q, t)) : allTeachers;
 
               const tCellMap = new Map<string, TimetableEntry[]>();
               const tCountMap = new Map<string, number>();
-              for (const e of shiftEntries) {
-                const key = `${e.teacher.fullName}-${e.timeSlot.dayOfWeek}-${e.timeSlot.periodNumber}`;
+              for (const e of shiftTeacherEntries) {
+                const tName = e.teacher!.fullName;
+                const key = `${tName}-${e.timeSlot.dayOfWeek}-${e.timeSlot.periodNumber}`;
                 const arr = tCellMap.get(key) ?? [];
                 arr.push(e);
                 tCellMap.set(key, arr);
-                tCountMap.set(e.teacher.fullName, (tCountMap.get(e.teacher.fullName) ?? 0) + 1);
+                tCountMap.set(tName, (tCountMap.get(tName) ?? 0) + 1);
               }
 
               return (
