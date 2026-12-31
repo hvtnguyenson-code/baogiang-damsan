@@ -112,111 +112,262 @@ function formatSlotShort(shift: string, periodNumber: number): string {
   return `${shift === 'MORNING' ? 'Sáng' : 'Chiều'} T${periodNumber}`;
 }
 
+async function loadSharedStatementContext(
+  yearId: string,
+  fromDateStr: string,
+  toDateStr: string,
+  teacherIds: string[],
+) {
+  const fromDate = new Date(fromDateStr);
+  const toDate = new Date(toDateStr);
+  const expandedFromDate = addDays(fromDate, -7);
+  const expandedToDate = addDays(toDate, 7);
+
+  const [weeks, teachers, allWorkloadRules, allDutyAssignments, rawTimetableVersions, changes, allActivities, ledger] =
+    await Promise.all([
+      prisma.academicWeek.findMany({
+        where: {
+          academicYearId: yearId,
+          startDate: { lte: toDate },
+          endDate: { gte: fromDate },
+        },
+        orderBy: { weekNumber: 'asc' },
+      }),
+      teacherIds.length > 0
+        ? prisma.user.findMany({
+            where: { id: { in: teacherIds } },
+            include: {
+              subjectGroup: { select: { name: true } },
+              headedGroups: { select: { id: true, name: true }, take: 1 },
+            },
+          })
+        : Promise.resolve([]),
+      prisma.workloadRule.findMany({
+        where: { academicYearId: yearId },
+        orderBy: { effectiveFrom: 'desc' },
+      }),
+      teacherIds.length > 0
+        ? prisma.dutyAssignment.findMany({
+            where: {
+              academicYearId: yearId,
+              userId: { in: teacherIds },
+            },
+            include: { duty: true },
+          })
+        : Promise.resolve([]),
+      prisma.timetableVersion.findMany({
+        where: { academicYearId: yearId },
+        orderBy: [{ effectiveDate: 'asc' }, { createdAt: 'asc' }],
+        include: {
+          entries: {
+            where: {
+              isSpecialMarker: false,
+              ...(teacherIds.length > 0 ? { teacherId: { in: teacherIds } } : {}),
+            },
+            include: {
+              timeSlot: true,
+              class: { select: { id: true, name: true } },
+            },
+          },
+        },
+      }),
+      prisma.scheduleChange.findMany({
+        where: {
+          academicYearId: yearId,
+          status: ChangeStatus.CONFIRMED,
+          date: { gte: expandedFromDate, lte: expandedToDate },
+        },
+        include: {
+          class: { select: { name: true } },
+          originalTeacher: { select: { fullName: true } },
+        },
+      }),
+      teacherIds.length > 0
+        ? prisma.specialActivity.findMany({
+            where: {
+              academicYearId: yearId,
+              teacherId: { in: teacherIds },
+              status: ChangeStatus.CONFIRMED,
+              date: { gte: expandedFromDate, lte: expandedToDate },
+            },
+          })
+        : Promise.resolve([]),
+      buildYearTeachingLedger(yearId),
+    ]);
+
+  const teacherById = new Map(teachers.map((t) => [t.id, t]));
+
+  const dutyByTeacherId = new Map<string, typeof allDutyAssignments>();
+  for (const da of allDutyAssignments) {
+    const list = dutyByTeacherId.get(da.userId) ?? [];
+    list.push(da);
+    dutyByTeacherId.set(da.userId, list);
+  }
+
+  const activitiesByTeacherId = new Map<string, typeof allActivities>();
+  for (const act of allActivities) {
+    const list = activitiesByTeacherId.get(act.teacherId) ?? [];
+    list.push(act);
+    activitiesByTeacherId.set(act.teacherId, list);
+  }
+
+  const entriesByVersionTeacher = new Map<string, Map<string, (typeof rawTimetableVersions)[0]['entries']>>();
+  for (const ver of rawTimetableVersions) {
+    const byTeacher = new Map<string, typeof ver.entries>();
+    for (const e of ver.entries) {
+      const list = byTeacher.get(e.teacherId) ?? [];
+      list.push(e);
+      byTeacher.set(e.teacherId, list);
+    }
+    entriesByVersionTeacher.set(ver.id, byTeacher);
+  }
+
+  return {
+    weeks,
+    teacherById,
+    allWorkloadRules,
+    dutyByTeacherId,
+    rawTimetableVersions,
+    entriesByVersionTeacher,
+    changes,
+    activitiesByTeacherId,
+    ledger,
+  };
+}
+
+type SharedStatementContext = Awaited<ReturnType<typeof loadSharedStatementContext>>;
+
 async function computeTeacherStatement(
   yearId: string,
   teacherId: string,
   fromDateStr: string,
   toDateStr: string,
+  preloaded?: SharedStatementContext,
 ): Promise<ComputedStatement | null> {
   const fromDate = new Date(fromDateStr);
   const toDate = new Date(toDateStr);
   const expandedFromDate = addDays(fromDate, -7);
   const expandedToDate = addDays(toDate, 7);
 
-  const teacher = await prisma.user.findUnique({
-    where: { id: teacherId },
-    include: {
-      subjectGroup: { select: { name: true } },
-      headedGroups: { select: { id: true, name: true }, take: 1 },
-    },
-  });
+  const teacher = preloaded
+    ? (preloaded.teacherById.get(teacherId) ?? null)
+    : await prisma.user.findUnique({
+        where: { id: teacherId },
+        include: {
+          subjectGroup: { select: { name: true } },
+          headedGroups: { select: { id: true, name: true }, take: 1 },
+        },
+      });
   if (!teacher) return null;
   const headedGroup = teacher.headedGroups[0] ?? null;
   const effectiveRole: UserRole =
     teacher.role === UserRole.TEACHER && headedGroup ? UserRole.SUBJECT_HEAD : teacher.role;
   const effectiveGroupName = teacher.subjectGroup?.name ?? headedGroup?.name ?? null;
 
-  const [weeks, workloadRules, dutyAssignments, timetableVersions, changes, activities, ledger] = await Promise.all([
-    prisma.academicWeek.findMany({
-      where: {
-        academicYearId: yearId,
-        startDate: { lte: toDate },
-        endDate: { gte: fromDate },
-      },
-      orderBy: { weekNumber: 'asc' },
-    }),
-    prisma.workloadRule.findMany({
-      where: {
-        academicYearId: yearId,
-        role: { in: effectiveRole === UserRole.SUBJECT_HEAD ? [UserRole.SUBJECT_HEAD, UserRole.TEACHER] : [effectiveRole] },
-        effectiveFrom: { lte: toDate },
-        OR: [{ effectiveTo: null }, { effectiveTo: { gte: fromDate } }],
-      },
-      orderBy: { effectiveFrom: 'desc' },
-    }),
-    prisma.dutyAssignment.findMany({
-      where: {
-        academicYearId: yearId,
-        userId: teacher.id,
-        effectiveFrom: { lte: toDate },
-        OR: [{ effectiveTo: null }, { effectiveTo: { gte: fromDate } }],
-      },
-      include: { duty: true },
-    }),
-    prisma.timetableVersion.findMany({
-      where: { academicYearId: yearId },
-      orderBy: [{ effectiveDate: 'asc' }, { createdAt: 'asc' }],
-      include: {
-        entries: {
+  const allowedRoles: UserRole[] =
+    effectiveRole === UserRole.SUBJECT_HEAD ? [UserRole.SUBJECT_HEAD, UserRole.TEACHER] : [effectiveRole];
+
+  const [weeks, workloadRules, dutyAssignments, timetableVersions, changes, activities, ledger] = preloaded
+    ? [
+        preloaded.weeks,
+        preloaded.allWorkloadRules.filter(
+          (r) =>
+            allowedRoles.includes(r.role) &&
+            r.effectiveFrom <= toDate &&
+            (!r.effectiveTo || r.effectiveTo >= fromDate),
+        ),
+        (preloaded.dutyByTeacherId.get(teacher.id) ?? []).filter(
+          (da) => da.effectiveFrom <= toDate && (!da.effectiveTo || da.effectiveTo >= fromDate),
+        ),
+        preloaded.rawTimetableVersions.map((ver) => ({
+          ...ver,
+          entries: preloaded.entriesByVersionTeacher.get(ver.id)?.get(teacher.id) ?? [],
+        })),
+        preloaded.changes,
+        preloaded.activitiesByTeacherId.get(teacher.id) ?? [],
+        preloaded.ledger,
+      ]
+    : await Promise.all([
+        prisma.academicWeek.findMany({
           where: {
-            teacherId: teacher.id,
-            isSpecialMarker: false,
+            academicYearId: yearId,
+            startDate: { lte: toDate },
+            endDate: { gte: fromDate },
+          },
+          orderBy: { weekNumber: 'asc' },
+        }),
+        prisma.workloadRule.findMany({
+          where: {
+            academicYearId: yearId,
+            role: { in: allowedRoles },
+            effectiveFrom: { lte: toDate },
+            OR: [{ effectiveTo: null }, { effectiveTo: { gte: fromDate } }],
+          },
+          orderBy: { effectiveFrom: 'desc' },
+        }),
+        prisma.dutyAssignment.findMany({
+          where: {
+            academicYearId: yearId,
+            userId: teacher.id,
+            effectiveFrom: { lte: toDate },
+            OR: [{ effectiveTo: null }, { effectiveTo: { gte: fromDate } }],
+          },
+          include: { duty: true },
+        }),
+        prisma.timetableVersion.findMany({
+          where: { academicYearId: yearId },
+          orderBy: [{ effectiveDate: 'asc' }, { createdAt: 'asc' }],
+          include: {
+            entries: {
+              where: {
+                teacherId: teacher.id,
+                isSpecialMarker: false,
+              },
+              include: {
+                timeSlot: true,
+                class: { select: { id: true, name: true } },
+              },
+            },
+          },
+        }),
+        prisma.scheduleChange.findMany({
+          where: {
+            academicYearId: yearId,
+            status: ChangeStatus.CONFIRMED,
+            date: { gte: expandedFromDate, lte: expandedToDate },
           },
           include: {
-            timeSlot: true,
-            class: { select: { id: true, name: true } },
+            class: { select: { name: true } },
+            originalTeacher: { select: { fullName: true } },
           },
-        },
-      },
-    }),
-    prisma.scheduleChange.findMany({
-      where: {
-        academicYearId: yearId,
-        status: ChangeStatus.CONFIRMED,
-        date: { gte: expandedFromDate, lte: expandedToDate },
-      },
-      include: {
-        class: { select: { name: true } },
-        originalTeacher: { select: { fullName: true } },
-      },
-    }),
-    prisma.specialActivity.findMany({
-      where: {
-        academicYearId: yearId,
-        teacherId: teacher.id,
-        status: ChangeStatus.CONFIRMED,
-        date: { gte: expandedFromDate, lte: expandedToDate },
-      },
-    }),
-    buildYearTeachingLedger(yearId),
-  ]);
+        }),
+        prisma.specialActivity.findMany({
+          where: {
+            academicYearId: yearId,
+            teacherId: teacher.id,
+            status: ChangeStatus.CONFIRMED,
+            date: { gte: expandedFromDate, lte: expandedToDate },
+          },
+        }),
+        buildYearTeachingLedger(yearId),
+      ]);
 
   // 1. Tiết tiêu chuẩn/tuần & hệ số GDĐP/HĐTN từ bảng cấu hình PHT (giữ nguyên theo tuần, không chia ngày)
   // Nếu chưa có bản ghi với effectiveFrom <= toDate (VD: xem tháng đầu năm trước ngày tạo rule),
   // fallback lấy bản ghi WorkloadRule sớm nhất của đúng vai trò trong năm học đó.
   let activeRule = workloadRules[0] ?? null;
   if (!activeRule) {
-    const fallbackRoles =
-      effectiveRole === UserRole.SUBJECT_HEAD
-        ? [UserRole.SUBJECT_HEAD, UserRole.TEACHER]
-        : [effectiveRole];
-    const earliestRules = await prisma.workloadRule.findMany({
-      where: {
-        academicYearId: yearId,
-        role: { in: fallbackRoles },
-      },
-      orderBy: { effectiveFrom: 'asc' },
-    });
+    const earliestRules = preloaded
+      ? preloaded.allWorkloadRules
+          .filter((r) => allowedRoles.includes(r.role))
+          .sort((a, b) => a.effectiveFrom.getTime() - b.effectiveFrom.getTime())
+      : await prisma.workloadRule.findMany({
+          where: {
+            academicYearId: yearId,
+            role: { in: allowedRoles },
+          },
+          orderBy: { effectiveFrom: 'asc' },
+        });
     activeRule =
       earliestRules.find((r) => r.role === effectiveRole) ??
       earliestRules[0] ??
@@ -976,9 +1127,15 @@ statementsRouter.get(
         select: { id: true },
       });
 
+      const preloaded = await loadSharedStatementContext(
+        yearId,
+        fromDate,
+        toDate,
+        teachers.map((t) => t.id),
+      );
       const rows: ComputedStatement[] = [];
       for (const t of teachers) {
-        const calc = await computeTeacherStatement(yearId, t.id, fromDate, toDate);
+        const calc = await computeTeacherStatement(yearId, t.id, fromDate, toDate, preloaded);
         if (calc) rows.push(calc);
       }
 
@@ -1087,8 +1244,14 @@ statementsRouter.get(
       let sumTaught = 0;
       let sumBal = 0;
 
+      const preloaded = await loadSharedStatementContext(
+        yearId,
+        fromDate,
+        toDate,
+        teachers.map((t) => t.id),
+      );
       for (const t of teachers) {
-        const calc = await computeTeacherStatement(yearId, t.id, fromDate, toDate);
+        const calc = await computeTeacherStatement(yearId, t.id, fromDate, toDate, preloaded);
         if (!calc) continue;
         if (groupNameFilter && (calc.teacher.subjectGroupName ?? '') !== groupNameFilter) continue;
 
@@ -1514,8 +1677,14 @@ statementsRouter.get(
       headerRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E3A8A' } };
       headerRow.alignment = { horizontal: 'center', vertical: 'middle' };
 
+      const preloaded = await loadSharedStatementContext(
+        yearId,
+        fromDate,
+        toDate,
+        teachers.map((t) => t.id),
+      );
       const calculated = await Promise.all(
-        teachers.map((t) => computeTeacherStatement(yearId, t.id, fromDate, toDate)),
+        teachers.map((t) => computeTeacherStatement(yearId, t.id, fromDate, toDate, preloaded)),
       );
 
       let stt = 1;
