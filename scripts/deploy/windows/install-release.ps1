@@ -35,11 +35,11 @@ try {
   if (-not (Test-Path (Join-Path $staging 'package-lock.json'))) { throw 'package-lock.json is missing from release package.' }
   Push-Location $staging; $pushed = $true
   Invoke-NativeChecked $NpmExe @('ci') 'npm ci'
-  $argonSmoke = "const argon2 = require('argon2'); if (!argon2 || typeof argon2.hash !== 'function') process.exit(1);"
-  Invoke-NativeChecked $NodeExe @('-e',$argonSmoke) 'argon2 native runtime smoke check'
+  $bcryptSmoke = "const bcrypt = require('bcryptjs'); if (!bcrypt || typeof bcrypt.hash !== 'function') process.exit(1);"
+  Invoke-NativeChecked $NodeExe @('-e',$bcryptSmoke) 'bcryptjs runtime smoke check'
   Invoke-NativeChecked $NpxExe @('prisma','generate','--schema',(Join-Path $staging 'prisma\schema.prisma')) 'prisma generate'
   Invoke-NativeChecked $NpmExe @('run','build') 'npm run build'
-  if (-not (Test-Path (Join-Path $staging 'apps\api\dist\apps\api\src\main.js'))) { throw 'API startup entry point is missing after build.' }
+  if (-not (Test-Path (Join-Path $staging 'apps\api\dist\index.js'))) { throw 'API startup entry point is missing after build.' }
   if (-not (Test-Path (Join-Path $staging 'apps\web\dist') -PathType Container)) { throw 'Frontend static root is missing after build.' }
 } finally { if ($pushed) { Pop-Location } }
 Move-Item -LiteralPath $staging -Destination $release
@@ -65,8 +65,8 @@ $runtimeAcl.AddAccessRule($rxRule)
 Set-Acl -LiteralPath $release -AclObject $runtimeAcl -ErrorAction Stop
 # Verify inheritance on both executable application code and an internal package.
 foreach ($required in @(
-  'apps\api\dist\apps\api\src\main.js',
-  'packages\config\dist\index.js'
+  'apps\api\dist\index.js',
+  'apps\web\dist\index.html'
 )) {
   $runtimeFileAcl = Get-Acl -LiteralPath (Join-Path $release $required) -ErrorAction Stop
   $rx = @($runtimeFileAcl.Access | Where-Object {
@@ -81,9 +81,6 @@ foreach ($required in @(
 # After the atomic move, rebind only reviewed in-release workspace targets.
 $workspaces = [ordered]@{
   api = 'apps\api'
-  config = 'packages\config'
-  contracts = 'packages\contracts'
-  e2e = 'tests\e2e'
   web = 'apps\web'
 }
 foreach ($workspace in $workspaces.Keys) {
@@ -106,7 +103,7 @@ foreach ($workspace in $workspaces.Keys) {
 }
 Push-Location $release
 try {
-  $workspaceSmoke = "for(const name of ['@baogiang/config','@baogiang/contracts']) require.resolve(name);"
+  $workspaceSmoke = "for(const name of ['@baogiang/api/package.json','@baogiang/web/package.json']) require.resolve(name);"
   Invoke-NativeChecked $NodeExe @('-e', $workspaceSmoke) 'release workspace module resolution'
 } finally {
   Pop-Location
