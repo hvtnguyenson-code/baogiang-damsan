@@ -1,104 +1,100 @@
-import type { HealthCheckDetail, HealthLiveResponse, HealthReadyResponse } from '@baogiang/contracts';
-import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Button } from '../components/ui/button';
-import { ErrorFeedback, InlineAlert, LoadingState } from '../components/ui/feedback';
-import { PublicFrame } from '../layouts/AppLayout';
-import { ApiError, fetchHealthLive, fetchHealthReady } from '../lib/api-client';
+import { useEffect, useState } from 'react';
+import { Activity, Database, Users, Calendar, RefreshCw } from 'lucide-react';
+import { apiRequest, ApiError } from '../lib/api';
+import type { SystemStatusData } from '../types';
 
 export function SystemStatusPage() {
-  // A 401 purges session query caches. Preserve its presentation on this public page.
-  const [sessionError, setSessionError] = useState<ApiError | null>(null);
-  async function check<T,>(fetcher: () => Promise<T>): Promise<T> {
-    try { return await fetcher(); }
-    catch (error) {
-      if (error instanceof ApiError && error.statusCode === 401) setSessionError(error);
-      throw error;
+  const [data, setData] = useState<SystemStatusData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await apiRequest<SystemStatusData>('/api/admin/system-status');
+      setData(res);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Không kiểm tra được trạng thái hệ thống.');
+    } finally {
+      setLoading(false);
     }
-  }
-  const liveQuery = useQuery<HealthLiveResponse, Error>({ queryKey: ['health', 'live'], queryFn: () => check(fetchHealthLive), refetchInterval: 30_000 });
-  const readyQuery = useQuery<HealthReadyResponse, Error>({ queryKey: ['health', 'ready'], queryFn: () => check(fetchHealthReady), refetchInterval: 30_000 });
-  const isLoading = !sessionError && (liveQuery.isLoading || readyQuery.isLoading);
-  const hasError = Boolean(sessionError) || liveQuery.isError || readyQuery.isError;
-  const allReady = liveQuery.data?.status === 'ok' && readyQuery.data?.status === 'ok';
-  const retry = () => { setSessionError(null); void liveQuery.refetch(); void readyQuery.refetch(); };
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
 
   return (
-    <PublicFrame>
-      <main id="main-content" className="page-width status-page" tabIndex={-1}>
-        <header className="page-heading page-heading--rail">
-          <div className="margin-rail" aria-hidden="true" />
-          <div>
-            <p className="utility-label">Chẩn đoán công khai</p>
-            <h1>Trạng thái hệ thống</h1>
-            <p>Kiểm tra khả năng phục vụ của dịch vụ và kết nối dữ liệu, không hiển thị thông tin cấu hình nội bộ.</p>
-          </div>
-        </header>
-
-        <div className="status-toolbar">
-          <StatusSummary loading={isLoading} error={hasError} ready={allReady} />
-          {hasError && <ErrorFeedback error={sessionError ?? liveQuery.error ?? readyQuery.error} retry={retry} title="Chưa lấy được trạng thái mới nhất" />}
-          <Button id="btn-retry-status" type="button" variant="secondary" loading={isLoading} onClick={retry}>Tải lại trạng thái</Button>
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold text-[#0f172a]">Trạng thái hệ thống</h1>
+          <p className="text-sm text-[#334155]">
+            Kiểm tra sức khỏe API, kết nối PostgreSQL (cổng 5434) và tổng quan dữ liệu.
+          </p>
         </div>
+        <button type="button" onClick={() => void load()} className="ds-btn-secondary">
+          <RefreshCw className="w-4 h-4" />
+          <span>Kiểm tra lại</span>
+        </button>
+      </div>
 
-        {isLoading && <LoadingState label="Đang kiểm tra trạng thái" />}
-        {!isLoading && (
-          <section className="status-ledger" aria-label="Các thành phần hệ thống">
-            <StatusRow title="Dịch vụ ứng dụng" description="Khả năng tiếp nhận yêu cầu" status={liveQuery.data?.status} error={Boolean(sessionError) || liveQuery.isError} details={!sessionError && !liveQuery.isError && liveQuery.data ? [
-              ['Phiên bản', liveQuery.data.version],
-              ['Thời gian hoạt động', formatUptime(liveQuery.data.uptime)],
-              ['Kiểm tra lúc', formatTimestamp(liveQuery.data.timestamp)],
-            ] : []} />
-            <StatusRow title="Cơ sở dữ liệu" description="Khả năng kết nối dữ liệu" status={readyQuery.data?.checks.database.status} error={Boolean(sessionError) || readyQuery.isError} details={buildDbDetails(sessionError || readyQuery.isError ? undefined : readyQuery.data?.checks.database)} />
-          </section>
-        )}
+      {error && (
+        <div className="p-3.5 rounded bg-[#fff1f2] border border-[#9f1239] text-[#9f1239] text-sm font-medium">
+          {error}
+        </div>
+      )}
 
-        <p className="status-page__back"><Link className="text-link" to="/">Về không gian làm việc</Link></p>
-      </main>
-    </PublicFrame>
+      {loading || !data ? (
+        <div className="ds-card p-6 text-sm text-[#475569]">Đang kiểm tra kết nối...</div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="ds-card p-4 border-l-4 border-l-[#065f46]">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#475569]">
+              <Activity className="w-4 h-4 text-[#065f46]" />
+              MÁY CHỦ API
+            </div>
+            <div className="text-xl font-bold text-[#065f46] mt-1">Hoạt động tốt</div>
+            <div className="text-xs font-mono text-[#475569] mt-1">
+              v{data.version} · Node {data.nodeVersion}
+            </div>
+          </div>
+
+          <div className="ds-card p-4 border-l-4 border-l-[#2563eb]">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#475569]">
+              <Database className="w-4 h-4 text-[#2563eb]" />
+              POSTGRESQL
+            </div>
+            <div className="text-xl font-bold text-[#0f172a] mt-1 font-mono">{data.dbLatencyMs} ms</div>
+            <div className="text-xs text-[#475569] mt-1">Kết nối ổn định</div>
+          </div>
+
+          <div className="ds-card p-4 border-l-4 border-l-[#0f766e]">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#475569]">
+              <Users className="w-4 h-4 text-[#0f766e]" />
+              TÀI KHOẢN
+            </div>
+            <div className="text-xl font-bold text-[#0f172a] mt-1 font-mono">
+              {data.counts.activeUsers} / {data.counts.totalUsers}
+            </div>
+            <div className="text-xs text-[#475569] mt-1">Đang hoạt động / Tổng số</div>
+          </div>
+
+          <div className="ds-card p-4 border-l-4 border-l-[#78350f]">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#475569]">
+              <Calendar className="w-4 h-4 text-[#78350f]" />
+              NĂM HỌC &amp; NHẬT KÝ
+            </div>
+            <div className="text-xl font-bold text-[#0f172a] mt-1 font-mono">
+              {data.counts.totalYears} năm học
+            </div>
+            <div className="text-xs text-[#475569] mt-1">
+              {data.counts.totalAuditLogs} dòng nhật ký
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
   );
-}
-
-function StatusSummary({ loading, error, ready }: { loading: boolean; error: boolean; ready: boolean }) {
-  if (loading) return <p className="status-summary">Đang lấy trạng thái mới nhất…</p>;
-  if (error) return <p className="status-summary">Chưa xác nhận được khả năng phục vụ. Hãy xem thông báo lỗi và thử tải lại.</p>;
-  if (ready) return <InlineAlert title="Hệ thống hoạt động bình thường" tone="success">Dịch vụ ứng dụng và cơ sở dữ liệu đều sẵn sàng.</InlineAlert>;
-  return <InlineAlert title="Hệ thống chưa sẵn sàng hoàn toàn" tone="warning">Một hoặc nhiều thành phần đang ở trạng thái suy giảm.</InlineAlert>;
-}
-
-function StatusRow({ title, description, status, error, details }: {
-  title: string;
-  description: string;
-  status?: string;
-  error: boolean;
-  details: Array<[string, string]>;
-}) {
-  const label = error ? 'Chưa xác nhận' : status === 'ok' ? 'Sẵn sàng' : 'Chưa sẵn sàng';
-  const tone = error ? 'error' : status === 'ok' ? 'ok' : 'warning';
-  return (
-    <article className="status-row">
-      <div className="status-row__title"><h2>{title}</h2><p>{description}</p></div>
-      <span className={`status-cue status-cue--${tone}`}><span aria-hidden="true">{status === 'ok' && !error ? '✓' : '!'}</span> {label}</span>
-      <dl>{details.map(([term, value]) => <div key={term}><dt>{term}</dt><dd>{value}</dd></div>)}</dl>
-    </article>
-  );
-}
-
-function buildDbDetails(detail?: HealthCheckDetail): Array<[string, string]> {
-  if (!detail) return [];
-  const details: Array<[string, string]> = [['Kết nối', detail.status === 'ok' ? 'Thành công' : 'Chưa thành công']];
-  if (typeof detail.latencyMs === 'number') details.push(['Độ trễ', `${detail.latencyMs} ms`]);
-  return details;
-}
-
-function formatUptime(seconds: number): string {
-  if (seconds < 60) return `${seconds} giây`;
-  if (seconds < 3600) return `${Math.floor(seconds / 60)} phút`;
-  return `${Math.floor(seconds / 3600)} giờ ${Math.floor((seconds % 3600) / 60)} phút`;
-}
-
-function formatTimestamp(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? 'Không xác định' : new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'medium' }).format(date);
 }

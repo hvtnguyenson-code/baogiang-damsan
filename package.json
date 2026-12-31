@@ -1,59 +1,27 @@
 {
-  "name": "baogiang-damsan",
-  "version": "0.0.1",
-  "description": "Hệ thống Báo giảng và Thống kê Tiết dạy Tự động - Trường PTDTNT THPT Đam San",
+  "name": "baogiang-damsan-v2",
+  "version": "2.0.0",
+  "description": "Hệ thống Báo giảng và Thống kê Tiết dạy Tự động (V2 tinh gọn) - Trường PTDTNT THPT Đam San",
   "private": true,
-  "overrides": {
-    "lodash": "4.18.1",
-    "multer": "2.5.0",
-    "@nestjs/platform-express": {
-      "multer": "2.5.0"
-    },
-    "body-parser": "1.20.9",
-    "proxy-addr": "2.0.8",
-    "unzipper": "0.12.5"
-  },
   "workspaces": [
-    "apps/web",
     "apps/api",
-    "packages/contracts",
-    "packages/config",
-    "tests/e2e"
+    "apps/web"
   ],
   "engines": {
-    "node": ">=22.0.0",
-    "npm": ">=10.0.0"
+    "node": ">=18.0.0"
   },
   "scripts": {
-    "dev": "npm run dev:web & npm run dev:api",
-    "dev:web": "npm run dev -w apps/web",
     "dev:api": "npm run dev -w apps/api",
-    "lint": "npm run lint -w apps/web && npm run lint -w apps/api && npm run lint -w packages/contracts && npm run lint -w packages/config",
-    "typecheck": "npm run typecheck -w packages/contracts && npm run typecheck -w packages/config && npm run typecheck -w apps/api && npm run typecheck -w apps/web",
-    "test": "npm run test:unit && npm run test:integration",
-    "test:unit": "npm run test:unit -w apps/web && npm run test:unit -w apps/api",
-    "test:integration": "npm run test:integration -w apps/api",
-    "test:e2e": "npm run test:e2e -w tests/e2e",
-    "build": "npm run build -w packages/contracts && npm run build -w packages/config && npm run build -w apps/api && npm run build -w apps/web",
-    "prisma:generate": "npm run prisma:generate -w apps/api",
-    "prisma:migrate": "npm run prisma:migrate -w apps/api",
-    "prisma:seed": "node prisma/seed.cjs",
-    "test:schema:foundation:static": "node scripts/ci/verify-schema-foundation.cjs",
-    "test:academic-schema:static": "node scripts/ci/verify-academic-structure-schema.cjs",
-    "test:schema:business-configuration:static": "node scripts/ci/verify-business-configuration-schema.cjs",
-    "test:schema:telegram:static": "node scripts/ci/verify-telegram-schema.cjs",
-    "test:schema:static": "npm run test:schema:foundation:static && npm run test:academic-schema:static && npm run test:schema:business-configuration:static && npm run test:schema:telegram:static",
-    "test:migrations:ci": "bash scripts/ci/test-phase-01-migrations.sh",
-    "test:capability-catalog:integration": "node scripts/ci/test-capability-catalog-integration.cjs",
-    "test:secrets": "node scripts/ci/scan-auth-secrets.cjs",
-    "test:deploy:static": "node scripts/ci/verify-deployment-static.cjs",
-    "test:deploy:behavior": "node scripts/ci/verify-deployment-behavior.cjs",
-    "test:workflow:contract": "node scripts/ci/verify-workflow-contract.cjs",
-    "test:deploy:powershell": "node scripts/ci/verify-powershell-parser.cjs",
-    "test:deploy:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ci/test-deployment-windows.ps1 && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ci/test-p6-010-http01-windows.ps1 && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ci/test-p5-056-release-gate.ps1",
-    "test:deploy:aud04": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ci/test-audit04-failure-injection.ps1",
-    "test:ui:static": "node scripts/ui/verify-ui-foundation.cjs && node scripts/ui/verify-pwa-baseline.cjs",
-    "test:pwa:static": "node scripts/ui/verify-pwa-baseline.cjs",
-    "prepare": "echo 'No prepare step needed'"
+    "dev:web": "npm run dev -w apps/web",
+    "build": "npm run build -w apps/api && npm run build -w apps/web",
+    "typecheck": "npm run typecheck -w apps/api && npm run typecheck -w apps/web",
+    "prisma:generate": "npx prisma generate --schema=prisma/schema.prisma",
+    "prisma:push": "npx prisma db push --schema=prisma/schema.prisma",
+    "prisma:migrate": "npx prisma migrate dev --schema=prisma/schema.prisma",
+    "prisma:seed": "npx tsx prisma/seed.ts"
+  },
+  "devDependencies": {
+    "prisma": "^5.22.0",
+    "tsx": "^4.19.2"
   }
 }

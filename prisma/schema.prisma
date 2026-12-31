@@ -1,14 +1,7 @@
-// ============================================================
-// prisma/schema.prisma
-// Prisma schema for baogiang-damsan
-//
-// Phase 01: Identity, access, organizational assignment, and audit foundation.
-// Local Phase 02A: Versioned academic calendar and academic-year class foundation.
-// Local Phase 03A: Academic-year teaching-assignment history foundation.
-// Local Phase 04A1: Academic-year canonical wall-clock time-slot foundation.
-//
-// Database: PostgreSQL 17; connection supplied through DATABASE_URL per environment.
-// ============================================================
+// ============================================================================
+// BÁO GIẢNG ĐAM SAN (V2 TINH GỌN) — PRISMA SCHEMA (19 BẢNG CỐT LÕI)
+// Trường PTDTNT THPT Đam San · PostgreSQL 17 (Port 5434)
+// ============================================================================
 
 generator client {
   provider = "prisma-client-js"
@@ -19,2359 +12,416 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-// System setting model for metadata and phase tracking
-model SystemSetting {
-  key         String   @id @db.VarChar(100)
-  value       String   @db.Text
-  description String?  @db.VarChar(255)
-  updatedAt   DateTime @updatedAt @map("updated_at")
+// ----------------------------------------------------------------------------
+// ENUMS CỐT LÕI
+// ----------------------------------------------------------------------------
 
-  @@map("system_settings")
+enum UserRole {
+  ADMIN             // Quản trị viên: tài khoản, vai trò, nhật ký, hệ thống
+  PRINCIPAL         // Hiệu trưởng: giám sát toàn trường, phê duyệt cấp trường
+  DEPUTY_PRINCIPAL  // Phó Hiệu trưởng chuyên môn: thiết lập, phân công, điều hành, TKB/PPCT
+  SUBJECT_HEAD      // Tổ trưởng chuyên môn (TTCM): quản lý tổ, điều phối, duyệt cấp tổ
+  TEACHER           // Giáo viên: lịch dạy, báo giảng, dạy thay/bù, bảng kê
+  STAFF             // Nhân viên: quyền hạn chế theo nhiệm vụ
 }
 
-enum UserStatus {
-  PENDING
-  ACTIVE
-  LOCKED
-  DISABLED
+enum SessionShift {
+  MORNING   // Buổi sáng
+  AFTERNOON // Buổi chiều
 }
 
-enum CatalogStatus {
-  ACTIVE
-  INACTIVE
+enum PpctType {
+  CORE        // Chương trình chính khóa
+  SPECIALIZED // Chuyên đề học tập
 }
 
-enum AcademicWeekday {
-  MONDAY
-  TUESDAY
-  WEDNESDAY
-  THURSDAY
-  FRIDAY
-  SATURDAY
-  SUNDAY
+enum ScheduleChangeType {
+  ABSENCE          // Nghỉ dạy (có lý do)
+  SUBSTITUTION     // Dạy thay
+  SUPERVISION      // Quản lớp
+  MAKEUP           // Dạy bù
+  SCHOOL_EXCEPTION // Ngoại lệ lịch toàn trường/khối/lớp (nghỉ lễ, hội thao...)
 }
 
-enum TimeSlotSession {
-  MORNING
-  AFTERNOON
-  EVENING
+enum ChangeStatus {
+  PENDING   // Chờ xác nhận
+  CONFIRMED // Đã xác nhận / có hiệu lực
+  CANCELLED // Đã hủy
 }
 
-enum TimetableVersionStatus {
-  DRAFT
-  VALIDATED
-  APPROVED
-  ACTIVE
-  SUPERSEDED
+enum SpecialProgrammeType {
+  GDDP    // Giáo dục địa phương
+  HDTN_HN // Hoạt động trải nghiệm, hướng nghiệp
 }
 
-enum PpctVersionStatus {
-  DRAFT
-  PUBLISHED
-  SUPERSEDED
+enum StatementStatus {
+  DRAFT     // Bản nháp
+  SUBMITTED // Đã gửi duyệt
+  APPROVED  // Đã phê duyệt
+  LOCKED    // Đã khóa chốt kỳ
+  REJECTED  // Trả lại chỉnh sửa
 }
 
-enum PpctCurricularComponent {
-  CORE
-  SPECIALIZED_STUDY
-}
-
-enum PpctClassCurricularProfile {
-  CORE_ONLY
-  CORE_PLUS_SPECIALIZED_STUDY
-}
-
-enum OperationalOverlayStatus {
-  ACTIVE
-  REVERSED
-}
-
-enum HomeroomAssignmentStatus {
-  ACTIVE
-  REVERSED
-}
-
-enum BusinessConfigurationResourceKind {
-  SCHOOL_WIDE
-  ACADEMIC_YEAR
-}
-
-enum BusinessPolicyVersionStatus {
-  DRAFT
-  PUBLISHED
-  REVERSED
-  SUPERSEDED_BEFORE_EFFECTIVE
-}
-
-enum CalendarExceptionScope {
-  SCHOOL_WIDE
-  GRADE
-  CLASS
-}
-
-enum CalendarExceptionTimeSelector {
-  WHOLE_DAY
-  SESSION
-  EXACT_SLOTS
-}
-
-enum OperationalLessonDispositionType {
-  AUTHORIZED_CANCELLATION
-  ABSENCE_NO_REPLACEMENT
-  SAME_SUBJECT_SUBSTITUTION
-  DIFFERENT_SUBJECT_SUPERVISION
-}
-
-enum SpecialActivityStatus {
-  ACTIVE
-  REVERSED
-}
-
-enum SpecialActivityScope {
-  SCHOOL_WIDE
-  GRADE
-  CLASS
-}
-
-enum TeachingExecutionStatus {
-  ACTIVE
-  REVERSED
-}
-
-enum CurricularTeachingExecutionKind {
-  NORMAL
-  MAKEUP
-}
-
-enum HistoricalTeachingImportKind {
-  NORMAL
-  SUBSTITUTION
-  MAKEUP
-}
-
-enum ReportingStatementLifecycleState {
-  SUBMITTED
-  APPROVED
-  REJECTED
-  SUPERSEDED
-}
-
-enum ReportingStatementCommandType {
-  SUBMIT
-  APPROVE
-  REJECT
-}
-
-enum ReportingStatementHistoryEvent {
-  SUBMITTED
-  APPROVED
-  REJECTED
-  SUPERSEDED
-}
-
-enum TimetableImportTeacherIdentifierMode {
-  GENERIC_EXACT
-  STAFF_CODE
-  USERNAME
-  APPROVED_ALIAS
-}
-
-enum TimetableImportSemanticField {
-  WEEKDAY
-  SESSION
-  PERIOD_ORDINAL
-  SCHOOL_CLASS
-  SUBJECT
-  TEACHER
-}
-
-enum TimetableImportAliasEntityType {
-  TEACHER
-  SCHOOL_CLASS
-  SUBJECT
-}
-
-enum AcademicWeekKind {
-  OFFICIAL
-  RESERVE
-}
-
-enum AuditResult {
-  SUCCESS
-  DENIED
-  FAILURE
-}
-
-enum ProgrammeKind {
-  GDDP
-  HDTN_HN
-}
-
-enum ProgrammePlanVersionStatus {
-  DRAFT
-  PUBLISHED
-  SUPERSEDED
-}
-
-enum ProgrammeOccurrenceMode {
-  CLASS
-  GRADE
-  SCHOOL_WIDE
-}
-
-enum ProgrammeOccurrenceStatus {
-  DRAFT
-  PUBLISHED
-  SUPERSEDED
-}
-
-enum ProgrammeAttestationStatus {
-  ACTIVE
-  REVERSED
-}
-
-enum ProgrammeAttestorAuthorityType {
-  COORDINATOR
-  BGH_PRINCIPAL
-  BGH_VICE_PRINCIPAL
-}
-
-enum TelegramChallengeStatus {
-  PENDING
-  CONSUMED
-  REVOKED
-  EXPIRED
-}
-
-enum TelegramAccountLinkStatus {
-  ACTIVE
-  REVOKED
-}
-
-enum TelegramWebhookReceiptStatus {
-  PROCESSED
-  IGNORED
-}
-
-enum TelegramNotificationType {
-  LINK_SUCCESS
-  SELF_TEST
-}
-
-enum TelegramDeliveryStatus {
-  RESERVED
-  ATTEMPTING
-  SENT
-  FAILED
-  UNKNOWN
-}
+// ============================================================================
+// NHÓM 1: TÀI KHOẢN & TỔ CHỨC (5 BẢNG)
+// ============================================================================
 
 model User {
-  id                 String     @id @default(uuid()) @db.Uuid
-  username           String     @unique @db.VarChar(100)
-  passwordHash       String     @map("password_hash") @db.Text
-  status             UserStatus @default(PENDING)
-  mustChangePassword Boolean    @default(true) @map("must_change_password")
-  failedLoginCount   Int        @default(0) @map("failed_login_count")
-  lockedUntil        DateTime?  @map("locked_until") @db.Timestamptz(3)
-  lastLoginAt        DateTime?  @map("last_login_at") @db.Timestamptz(3)
-  createdAt          DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt          DateTime   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id                 String   @id @default(cuid())
+  username           String   @unique
+  fullName           String
+  passwordHash       String
+  role               UserRole @default(TEACHER)
+  isTeaching         Boolean  @default(true)
+  isActive           Boolean  @default(true)
+  mustChangePassword Boolean  @default(true)
+  tokenVersion       Int      @default(0) // Tăng lên khi đổi/reset MK hoặc khóa để thu hồi phiên ngay lập tức
 
-  accessCoordinates                         AccessCoordinate[]
-  accessCommandsAsActor                     AccessCommand[] @relation("AccessActor")
-  accessCommandsAsTarget                    AccessCommand[] @relation("AccessTarget")
-  accessCommandsAsPeer                      AccessCommand[] @relation("AccessPeer")
-  roleAppointments                          RoleAppointment[]
-  grantSources                              GrantSource[]
-  profile                                   StaffProfile?
-  subjectGroupMemberships                   SubjectGroupMembership[]
-  staffSubjects                             StaffSubject[]
-  capabilityGrants                          CapabilityGrant[]                       @relation("CapabilityGrantSubject")
-  capabilityGrantsCreated                   CapabilityGrant[]                       @relation("CapabilityGrantGrantedBy")
-  capabilityGrantsRevoked                   CapabilityGrant[]                       @relation("CapabilityGrantRevokedBy")
-  authSessions                              AuthSession[]
-  auditEvents                               AuditEvent[]                            @relation("AuditActor")
-  additionalDutyAssignmentsCreated          StaffAdditionalDutyAssignment[]         @relation("AdditionalDutyAssignmentCreator")
-  teachingAssignments                       TeachingAssignment[]                    @relation("TeachingAssignmentTeacher")
-  homeroomAssignments                       HomeroomAssignment[]                    @relation("HomeroomAssignmentTeacher")
-  homeroomAssignmentsCreated                HomeroomAssignment[]                    @relation("HomeroomAssignmentCreatedBy")
-  homeroomAssignmentsReversed               HomeroomAssignment[]                    @relation("HomeroomAssignmentReversedBy")
-  timetableVersionsCreated                  TimetableVersion[]                      @relation("TimetableVersionCreatedBy")
-  timetableVersionsValidated                TimetableVersion[]                      @relation("TimetableVersionValidatedBy")
-  timetableVersionsApproved                 TimetableVersion[]                      @relation("TimetableVersionApprovedBy")
-  timetableVersionsActivated                TimetableVersion[]                      @relation("TimetableVersionActivatedBy")
-  timetableEntriesAsTeacher                 TimetableEntry[]                        @relation("TimetableEntryTeacher")
-  timetableImportProfilesCreated            TimetableImportProfile[]                @relation("TimetableImportProfileCreatedBy")
-  timetableImportRevisionsCreated           TimetableImportProfileRevision[]        @relation("TimetableImportProfileRevisionCreatedBy")
-  timetableImportRevisionsRetired           TimetableImportProfileRevision[]        @relation("TimetableImportProfileRevisionRetiredBy")
-  timetableImportAliasesAsTeacher           TimetableImportEntityAlias[]            @relation("TimetableImportAliasTeacher")
-  timetableImportAliasesCreated             TimetableImportEntityAlias[]            @relation("TimetableImportAliasCreatedBy")
-  timetableImportAliasesRetired             TimetableImportEntityAlias[]            @relation("TimetableImportAliasRetiredBy")
-  timetableImportReceiptsCreated            TimetableImportReceipt[]                @relation("TimetableImportReceiptCreatedBy")
-  ppctVersionsCreated                       PpctVersion[]                           @relation("PpctVersionCreatedBy")
-  ppctVersionsPublished                     PpctVersion[]                           @relation("PpctVersionPublishedBy")
-  ppctVersionsSuperseded                    PpctVersion[]                           @relation("PpctVersionSupersededBy")
-  ppctClassAssociationsCreated              PpctClassAssociation[]                  @relation("PpctClassAssociationCreatedBy")
-  calendarExceptionsCreated                 CalendarException[]                     @relation("CalendarExceptionCreatedBy")
-  calendarExceptionsReversed                CalendarException[]                     @relation("CalendarExceptionReversedBy")
-  lessonDispositionsCreated                 OperationalLessonDisposition[]          @relation("LessonDispositionCreatedBy")
-  lessonDispositionsReversed                OperationalLessonDisposition[]          @relation("LessonDispositionReversedBy")
-  lessonDispositionsAssigned                OperationalLessonDisposition[]          @relation("LessonDispositionAssignedTeacher")
-  makeupSchedulesCreated                    MakeupTeachingSchedule[]                @relation("MakeupScheduleCreatedBy")
-  makeupSchedulesReversed                   MakeupTeachingSchedule[]                @relation("MakeupScheduleReversedBy")
-  makeupSchedulesAsTeacher                  MakeupTeachingSchedule[]                @relation("MakeupScheduleTeacher")
-  specialActivitiesCreated                  SpecialActivity[]                       @relation("SpecialActivityCreatedBy")
-  specialActivitiesReversed                 SpecialActivity[]                       @relation("SpecialActivityReversedBy")
-  specialActivityStaffing                   SpecialActivityStaffing[]               @relation("SpecialActivityScheduledTeacher")
-  curricularExecutionsResponsible           CurricularTeachingExecution[]           @relation("CurricularExecutionResponsibleTeacher")
-  curricularExecutionsActual                CurricularTeachingExecution[]           @relation("CurricularExecutionActualTeacher")
-  curricularExecutionsCreated               CurricularTeachingExecution[]           @relation("CurricularExecutionCreatedBy")
-  curricularExecutionsReversed              CurricularTeachingExecution[]           @relation("CurricularExecutionReversedBy")
-  historicalTeachingImportBatchesConfirmed  HistoricalTeachingImportBatch[]          @relation("HistoricalTeachingImportConfirmedBy")
-  activityExecutionsActual                  SpecialActivityParticipationExecution[] @relation("ActivityExecutionActualTeacher")
-  activityExecutionsCreated                 SpecialActivityParticipationExecution[] @relation("ActivityExecutionCreatedBy")
-  activityExecutionsReversed                SpecialActivityParticipationExecution[] @relation("ActivityExecutionReversedBy")
-  reportingStatementSeriesSubmitted         ReportingStatementSeries[]              @relation("ReportingStatementSeriesSubmitter")
-  reportingStatementCommands                ReportingStatementCommand[]             @relation("ReportingStatementCommandActor")
-  reportingStatementHistories               ReportingStatementHistory[]             @relation("ReportingStatementHistoryActor")
-  businessPolicyVersionsCreated             BusinessPolicyVersion[]                 @relation("BusinessPolicyVersionCreatedBy")
-  businessPolicyVersionsPublished           BusinessPolicyVersion[]                 @relation("BusinessPolicyVersionPublishedBy")
-  businessPolicyVersionsReversed            BusinessPolicyVersion[]                 @relation("BusinessPolicyVersionReversedBy")
-  businessPolicyVersionsScheduledSuperseded BusinessPolicyVersion[]                 @relation("BusinessPolicyVersionScheduledSupersededBy")
-  businessPolicyCommands                    BusinessPolicyCommand[]                 @relation("BusinessPolicyCommandActor")
-  telegramLinkChallenges                    TelegramLinkChallenge[]                 @relation("UserTelegramLinkChallenges")
-  telegramAccountLinks                      TelegramAccountLink[]                   @relation("UserTelegramAccountLinks")
-  telegramNotificationDeliveries            TelegramNotificationDelivery[]          @relation("UserTelegramNotificationDeliveries")
-  inAppNotifications                        InAppNotification[]                     @relation("UserInAppNotifications")
-  webPushSubscriptions                      WebPushSubscription[]                   @relation("UserWebPushSubscriptions")
+  subjectGroupId String?
+  subjectGroup   SubjectGroup? @relation("GroupMembers", fields: [subjectGroupId], references: [id], onDelete: SetNull)
 
-  @@index([status])
-  @@map("users")
-}
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-model StaffProfile {
-  id              String   @id @default(uuid()) @db.Uuid
-  userId          String   @unique @map("user_id") @db.Uuid
-  staffCode       String?  @unique @map("staff_code") @db.VarChar(50)
-  displayName     String   @map("display_name") @db.VarChar(150)
-  email           String?  @db.VarChar(254)
-  phone           String?  @db.VarChar(30)
-  positionTitle   String?  @map("position_title") @db.VarChar(150)
-  isTeachingStaff Boolean  @default(true) @map("is_teaching_staff")
-  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  // Quan hệ nghiệp vụ
+  headedGroups         SubjectGroup[]       @relation("GroupHead")
+  teachingAssignments  TeachingAssignment[]
+  dutyAssignments      DutyAssignment[]
+  timetableEntries     TimetableEntry[]
+  originalChanges      ScheduleChange[]     @relation("OriginalTeacher")
+  substituteChanges    ScheduleChange[]     @relation("SubstituteTeacher")
+  createdChanges       ScheduleChange[]     @relation("ChangeCreator")
+  specialActivities    SpecialActivity[]    @relation("ActivityTeacher")
+  reportingStatements  ReportingStatement[] @relation("StatementTeacher")
+  approvedStatements   ReportingStatement[] @relation("StatementApprover")
+  notifications        Notification[]
+  auditLogs            AuditLog[]
 
-  user                      User                            @relation(fields: [userId], references: [id], onDelete: Restrict)
-  additionalDutyAssignments StaffAdditionalDutyAssignment[]
-  specialActivityStaffing   SpecialActivityStaffing[]
-
-  @@unique([id, userId], map: "staff_profiles_id_user_id_key")
-  @@map("staff_profiles")
+  @@index([role, isActive])
+  @@index([subjectGroupId])
 }
 
 model SubjectGroup {
-  id        String        @id @default(uuid()) @db.Uuid
-  code      String        @unique @db.VarChar(50)
-  name      String        @db.VarChar(150)
-  status    CatalogStatus @default(ACTIVE)
-  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id            String   @id @default(cuid())
+  code          String   @unique
+  name          String   @unique
+  headTeacherId String?
+  headTeacher   User?    @relation("GroupHead", fields: [headTeacherId], references: [id], onDelete: SetNull)
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
-  memberships SubjectGroupMembership[]
-
-  @@index([status, code])
-  @@map("subject_groups")
+  members  User[]    @relation("GroupMembers")
+  subjects Subject[]
 }
 
 model Subject {
-  id        String        @id @default(uuid()) @db.Uuid
-  code      String        @unique @db.VarChar(50)
-  name      String        @db.VarChar(150)
-  status    CatalogStatus @default(ACTIVE)
-  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id             String        @id @default(cuid())
+  code           String        @unique
+  name           String        @unique
+  shortName      String? // Tên viết tắt trên file Excel TKB Đam San (VD: "Toán", "Địa", "HĐTN")
+  subjectGroupId String?
+  subjectGroup   SubjectGroup? @relation(fields: [subjectGroupId], references: [id], onDelete: SetNull)
+  isActive       Boolean       @default(true)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
 
-  staffSubjects          StaffSubject[]
-  teachingAssignments    TeachingAssignment[]
-  timetableEntries       TimetableEntry[]
-  timetableImportAliases TimetableImportEntityAlias[]
-  ppctPlans              PpctPlan[]
-  ppctClassAssociations  PpctClassAssociation[]
-
-  reportingStatementRevisionSubjects ReportingStatementRevisionSubject[]
-
-  @@index([status, code])
-  @@map("subjects")
+  teachingAssignments TeachingAssignment[]
+  timetableEntries    TimetableEntry[]
+  ppctLessons         PpctLesson[]
 }
 
-model SubjectGroupMembership {
-  id             String    @id @default(uuid()) @db.Uuid
-  userId         String    @map("user_id") @db.Uuid
-  subjectGroupId String    @map("subject_group_id") @db.Uuid
-  validFrom      DateTime  @default(now()) @map("valid_from") @db.Timestamptz(3)
-  validUntil     DateTime? @map("valid_until") @db.Timestamptz(3)
-  isPrimary      Boolean   @default(false) @map("is_primary")
-  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+model DutyCatalog {
+  id                   String   @id @default(cuid())
+  code                 String   @unique
+  name                 String   @unique
+  reducedPeriodsPerWeek Float   @default(0) // Số tiết giảm định mức mỗi tuần
+  isCoordinatorRole    Boolean  @default(false) // Đánh dấu kiêm nhiệm điều phối GDĐP / HĐTN-HN
+  isActive             Boolean  @default(true)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
 
-  user         User         @relation(fields: [userId], references: [id], onDelete: Restrict)
-  subjectGroup SubjectGroup @relation(fields: [subjectGroupId], references: [id], onDelete: Restrict)
-
-  @@index([userId, validFrom, validUntil])
-  @@index([subjectGroupId, validFrom, validUntil])
-  @@map("subject_group_memberships")
+  assignments DutyAssignment[]
 }
 
-model StaffSubject {
-  id         String    @id @default(uuid()) @db.Uuid
-  userId     String    @map("user_id") @db.Uuid
-  subjectId  String    @map("subject_id") @db.Uuid
-  validFrom  DateTime  @default(now()) @map("valid_from") @db.Timestamptz(3)
-  validUntil DateTime? @map("valid_until") @db.Timestamptz(3)
-  isPrimary  Boolean   @default(false) @map("is_primary")
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  action     String // VD: USER_CREATED, PASSWORD_RESET, TIMETABLE_APPLIED, STATEMENT_APPROVED
+  entityType String // VD: User, AcademicYear, TimetableVersion, ReportingStatement
+  entityId   String?
+  summary    String // Mô tả tiếng Việt dễ hiểu cho Admin/PHT đọc
+  metadata   Json?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
 
-  user                         User                           @relation(fields: [userId], references: [id], onDelete: Restrict)
-  subject                      Subject                        @relation(fields: [subjectId], references: [id], onDelete: Restrict)
-  lessonDispositionEligibility OperationalLessonDisposition[] @relation("LessonDispositionEligibilityStaffSubject")
-  makeupScheduleEligibility    MakeupTeachingSchedule[]       @relation("MakeupScheduleEligibilityStaffSubject")
-
-  @@unique([id, userId, subjectId], map: "staff_subjects_eligibility_provenance_key")
-  @@index([userId, validFrom, validUntil])
-  @@index([subjectId, validFrom, validUntil])
-  @@map("staff_subjects")
+  @@index([createdAt(sort: Desc)])
+  @@index([entityType, entityId])
 }
 
-model CapabilityDefinition {
-  key               String   @id @db.VarChar(100)
-  description       String   @db.Text
-  allowedScopeTypes String[] @map("allowed_scope_types")
-  isSystem          Boolean  @default(true) @map("is_system")
-  isActive          Boolean  @default(true) @map("is_active")
-  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  accessCoordinates AccessCoordinate[]
-  grants CapabilityGrant[]
-
-  @@index([isActive, key])
-  @@map("capability_definitions")
-}
-
-model CapabilityGrant {
-  id              String    @id @default(uuid()) @db.Uuid
-  userId          String    @map("user_id") @db.Uuid
-  capabilityKey   String    @map("capability_key") @db.VarChar(100)
-  scopeType       String    @map("scope_type") @db.VarChar(50)
-  scopeResourceId String?   @map("scope_resource_id") @db.Uuid
-  validFrom       DateTime  @default(now()) @map("valid_from") @db.Timestamptz(3)
-  validUntil      DateTime? @map("valid_until") @db.Timestamptz(3)
-  grantedByUserId String?   @map("granted_by_user_id") @db.Uuid
-  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(3)
-  revokedByUserId String?   @map("revoked_by_user_id") @db.Uuid
-  revokeReason    String?   @map("revoke_reason") @db.Text
-  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  coordinateId String? @map("coordinate_id") @db.Uuid
-  coordinate AccessCoordinate? @relation("GrantCoordinate", fields: [coordinateId, userId, capabilityKey, scopeType], references: [id, userId, capabilityKey, scopeType], onDelete: Restrict, onUpdate: Restrict, map: "capability_grants_coordinate_fkey")
-  resourceCoordinate AccessCoordinate? @relation("GrantResource", fields: [coordinateId, scopeResourceId], references: [id, scopeResourceId], onDelete: Restrict, onUpdate: Restrict, map: "capability_grants_coordinate_resource_fkey")
-  legacySources GrantSource[] @relation("LegacyGrant")
-  projectionSlices GrantProjectionSlice[]
-
-  user       User                 @relation("CapabilityGrantSubject", fields: [userId], references: [id], onDelete: Restrict)
-  capability CapabilityDefinition @relation(fields: [capabilityKey], references: [key], onDelete: Restrict)
-  grantedBy  User?                @relation("CapabilityGrantGrantedBy", fields: [grantedByUserId], references: [id], onDelete: SetNull)
-  revokedBy  User?                @relation("CapabilityGrantRevokedBy", fields: [revokedByUserId], references: [id], onDelete: SetNull)
-
-  @@index([userId, capabilityKey, revokedAt, validFrom, validUntil])
-  @@index([scopeType, scopeResourceId, validFrom, validUntil])
-  @@unique([id, coordinateId], map: "capability_grants_id_coordinate_key")
-  @@index([coordinateId])
-  @@map("capability_grants")
-}
-
-model AuthSession {
-  id         String    @id @default(uuid()) @db.Uuid
-  userId     String    @map("user_id") @db.Uuid
-  tokenHash  String    @unique @map("token_hash") @db.VarChar(255)
-  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(3)
-  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(3)
-  lastSeenAt DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
-  ipAddress  String?   @map("ip_address") @db.VarChar(45)
-  userAgent  String?   @map("user_agent") @db.VarChar(500)
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
-  webPushSubscriptions WebPushSubscription[]
-
-  @@index([userId, revokedAt, expiresAt])
-  @@index([expiresAt])
-  @@map("auth_sessions")
-}
-
-model AuditEvent {
-  id          String      @id @default(uuid()) @db.Uuid
-  actorUserId String?     @map("actor_user_id") @db.Uuid
-  action      String      @db.VarChar(100)
-  entityType  String      @map("entity_type") @db.VarChar(100)
-  entityId    String?     @map("entity_id") @db.VarChar(100)
-  requestId   String?     @map("request_id") @db.VarChar(100)
-  result      AuditResult @default(SUCCESS)
-  metadata    Json?       @db.JsonB
-  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  actor User? @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
-
-  @@index([actorUserId, createdAt])
-  @@index([entityType, entityId, createdAt])
-  @@index([action, result, createdAt])
-  @@index([createdAt])
-  @@map("audit_events")
-}
-
-model AdditionalDutyDefinition {
-  id          String    @id @default(uuid()) @db.Uuid
-  code        String    @unique @db.VarChar(50)
-  name        String    @db.VarChar(150)
-  description String?   @db.Text
-  category    String    @db.VarChar(100)
-  isActive    Boolean   @default(true) @map("is_active")
-  sortOrder   Int       @default(0) @map("sort_order")
-  validFrom   DateTime  @default(now()) @map("valid_from") @db.Timestamptz(3)
-  validUntil  DateTime? @map("valid_until") @db.Timestamptz(3)
-  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  assignments StaffAdditionalDutyAssignment[]
-
-  @@index([isActive, validFrom, validUntil, sortOrder])
-  @@index([category, isActive])
-  @@map("additional_duty_definitions")
-}
-
-model StaffAdditionalDutyAssignment {
-  id               String    @id @default(uuid()) @db.Uuid
-  staffProfileId   String    @map("staff_profile_id") @db.Uuid
-  dutyDefinitionId String    @map("duty_definition_id") @db.Uuid
-  scopeType        String    @map("scope_type") @db.VarChar(50)
-  scopeResourceId  String?   @map("scope_resource_id") @db.Uuid
-  validFrom        DateTime  @default(now()) @map("valid_from") @db.Timestamptz(3)
-  validUntil       DateTime? @map("valid_until") @db.Timestamptz(3)
-  note             String?   @db.Text
-  createdByUserId  String    @map("created_by_user_id") @db.Uuid
-  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  staffProfile   StaffProfile             @relation(fields: [staffProfileId], references: [id], onDelete: Restrict)
-  dutyDefinition AdditionalDutyDefinition @relation(fields: [dutyDefinitionId], references: [id], onDelete: Restrict)
-  createdBy      User                     @relation("AdditionalDutyAssignmentCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
-
-  @@index([staffProfileId, validFrom, validUntil])
-  @@index([dutyDefinitionId, validFrom, validUntil])
-  @@index([scopeType, scopeResourceId, validFrom, validUntil])
-  @@map("staff_additional_duty_assignments")
-}
+// ============================================================================
+// NHÓM 2: NĂM HỌC, LỊCH, LỚP & KHUNG TIẾT (4 BẢNG)
+// ============================================================================
 
 model AcademicYear {
-  id        String   @id @default(uuid()) @db.Uuid
-  code      String   @unique @db.VarChar(20)
-  name      String   @db.VarChar(150)
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id        String   @id @default(cuid())
+  name      String   @unique // VD: "2026-2027"
+  startDate DateTime @db.Date
+  endDate   DateTime @db.Date
+  isCurrent Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  calendarVersions       AcademicCalendarVersion[]
-  classes                SchoolClass[]
-  teachingAssignments    TeachingAssignment[]
-  homeroomAssignments    HomeroomAssignment[]
-  businessPolicyStreams  BusinessPolicyStream[]
-  timeSlotDefinitions    TimeSlotDefinition[]
-  timetableVersions      TimetableVersion[]
-  timetableEntries       TimetableEntry[]
-  timetableImportAliases TimetableImportEntityAlias[]
-  ppctPlans              PpctPlan[]
-  ppctClassAssociations  PpctClassAssociation[]
-  calendarExceptions     CalendarException[]
-  calendarExceptionSlots CalendarExceptionTimeSlot[]
-  specialActivities      SpecialActivity[]
-  specialActivitySlots   SpecialActivityTimeSlot[]
-  specialActivityTargets SpecialActivityClassTarget[]
-  specialProgrammeMarkers TimetableSpecialProgrammeMarker[]
-  curricularExecutions             CurricularTeachingExecution[]
-  activityExecutions               SpecialActivityParticipationExecution[]
-  historicalTeachingImportBatches HistoricalTeachingImportBatch[]
-
-  reportingStatementSeries ReportingStatementSeries[]
-
-  @@map("academic_years")
-}
-
-model TimeSlotDefinition {
-  id                   String          @id @default(uuid()) @db.Uuid
-  academicYearId       String          @map("academic_year_id") @db.Uuid
-  weekday              AcademicWeekday
-  session              TimeSlotSession
-  ordinal              Int
-  revision             Int             @default(1)
-  displayLabel         String          @map("display_label") @db.VarChar(50)
-  startTime            DateTime        @map("start_time") @db.Time(0)
-  endTime              DateTime        @map("end_time") @db.Time(0)
-  isActive             Boolean         @default(true) @map("is_active")
-  allowRegularTeaching Boolean         @default(true) @map("allow_regular_teaching")
-  allowMakeupTeaching  Boolean         @default(false) @map("allow_makeup_teaching")
-  allowSelfStudy       Boolean         @default(false) @map("allow_self_study")
-  createdAt            DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt            DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  academicYear           AcademicYear                            @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
-  timetableEntries       TimetableEntry[]                        @relation("TimetableEntryTimeSlot")
-  calendarExceptionSlots CalendarExceptionTimeSlot[]             @relation("CalendarExceptionExactTimeSlot")
-  makeupScheduleTargets  MakeupTeachingSchedule[]                @relation("MakeupScheduleTargetTimeSlot")
-  specialActivitySlots   SpecialActivityTimeSlot[]
-  specialProgrammeMarkers TimetableSpecialProgrammeMarker[]              @relation("TimetableSpecialProgrammeMarkerTimeSlot")
-  curricularExecutions   CurricularTeachingExecution[]           @relation("CurricularExecutionTimeSlot")
-  activityExecutions     SpecialActivityParticipationExecution[] @relation("ActivityExecutionTimeSlot")
-
-  @@unique([id, academicYearId], map: "time_slot_definitions_id_academic_year_id_key")
-  @@unique([id, academicYearId, weekday], map: "time_slot_definitions_id_academic_year_id_weekday_key")
-  @@unique([academicYearId, weekday, session, ordinal, revision], map: "time_slot_definitions_logical_revision_key")
-  @@index([academicYearId, weekday, session, isActive], map: "time_slot_definitions_year_weekday_session_active_idx")
-  @@map("time_slot_definitions")
-}
-
-model AcademicCalendarVersion {
-  id                String            @id @default(uuid()) @db.Uuid
-  academicYearId    String            @map("academic_year_id") @db.Uuid
-  versionNumber     Int               @map("version_number")
-  startDate         DateTime          @map("start_date") @db.Date
-  endDate           DateTime          @map("end_date") @db.Date
-  officialWeekCount Int               @map("official_week_count")
-  reserveWeekCount  Int               @map("reserve_week_count")
-  teachingWeekdays  AcademicWeekday[] @map("teaching_weekdays")
-  isActive          Boolean           @default(false) @map("is_active")
-  activatedAt       DateTime?         @map("activated_at") @db.Timestamptz(3)
-  note              String?           @db.Text
-  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt         DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  academicYear            AcademicYear                            @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
-  semesters               Semester[]
-  weeks                   AcademicWeek[]
-  interruptions           CalendarInterruption[]
-  timetableVersions       TimetableVersion[]                      @relation("TimetableVersionCalendarSnapshot")
-  calendarExceptions      CalendarException[]                     @relation("CalendarExceptionCalendarVersion")
-  lessonDispositions      OperationalLessonDisposition[]          @relation("LessonDispositionCalendarVersion")
-  makeupOriginalSchedules MakeupTeachingSchedule[]                @relation("MakeupScheduleOriginalCalendarVersion")
-  makeupTargetSchedules   MakeupTeachingSchedule[]                @relation("MakeupScheduleTargetCalendarVersion")
-  specialActivities       SpecialActivity[]
-  curricularExecutions    CurricularTeachingExecution[]           @relation("CurricularExecutionCalendar")
-  activityExecutions      SpecialActivityParticipationExecution[] @relation("ActivityExecutionCalendar")
-
-  @@unique([id, academicYearId], map: "academic_calendar_versions_id_academic_year_id_key")
-  @@unique([academicYearId, versionNumber])
-  @@index([academicYearId, isActive])
-  @@map("academic_calendar_versions")
-}
-
-model Semester {
-  id                String   @id @default(uuid()) @db.Uuid
-  calendarVersionId String   @map("calendar_version_id") @db.Uuid
-  code              String   @db.VarChar(30)
-  name              String   @db.VarChar(150)
-  ordinal           Int
-  startDate         DateTime @map("start_date") @db.Date
-  endDate           DateTime @map("end_date") @db.Date
-  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  calendarVersion AcademicCalendarVersion @relation(fields: [calendarVersionId], references: [id], onDelete: Restrict)
-
-  @@unique([calendarVersionId, code])
-  @@unique([calendarVersionId, ordinal])
-  @@index([calendarVersionId, startDate, endDate])
-  @@map("semesters")
+  weeks               AcademicWeek[]
+  classes             SchoolClass[]
+  teachingAssignments TeachingAssignment[]
+  dutyAssignments     DutyAssignment[]
+  timetableVersions   TimetableVersion[]
+  ppctLessons         PpctLesson[]
+  scheduleChanges     ScheduleChange[]
+  specialActivities   SpecialActivity[]
+  workloadRules       WorkloadRule[]
+  reportingStatements ReportingStatement[]
 }
 
 model AcademicWeek {
-  id                 String           @id @default(uuid()) @db.Uuid
-  calendarVersionId  String           @map("calendar_version_id") @db.Uuid
-  kind               AcademicWeekKind
-  officialWeekNumber Int?             @map("official_week_number")
-  reserveWeekNumber  Int?             @map("reserve_week_number")
-  displayLabel       String           @map("display_label") @db.VarChar(50)
-  sortOrder          Int              @map("sort_order")
-  createdAt          DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt          DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id             String       @id @default(cuid())
+  academicYearId String
+  academicYear   AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  semester       Int // 1 hoặc 2
+  weekNumber     Int // Tuần thứ 1..35+
+  startDate      DateTime     @db.Date
+  endDate        DateTime     @db.Date
+  isHoliday      Boolean      @default(false) // Tuần nghỉ toàn bộ (không đếm tuần học)
+  note           String?
 
-  calendarVersion            AcademicCalendarVersion                 @relation(fields: [calendarVersionId], references: [id], onDelete: Restrict)
-  segments                   AcademicWeekSegment[]                   @relation("AcademicWeekSegments")
-  effectiveTimetableVersions TimetableVersion[]                      @relation("TimetableVersionEffectiveWeek")
-  curricularExecutions       CurricularTeachingExecution[]           @relation("CurricularExecutionWeek")
-  activityExecutions         SpecialActivityParticipationExecution[] @relation("ActivityExecutionWeek")
-
-  @@unique([id, calendarVersionId])
-  @@unique([calendarVersionId, displayLabel])
-  @@unique([calendarVersionId, sortOrder])
-  @@index([calendarVersionId, kind])
-  @@map("academic_weeks")
-}
-
-model AcademicWeekSegment {
-  id                String   @id @default(uuid()) @db.Uuid
-  academicWeekId    String   @map("academic_week_id") @db.Uuid
-  calendarVersionId String   @map("calendar_version_id") @db.Uuid
-  label             String   @db.VarChar(50)
-  segmentOrder      Int      @map("segment_order")
-  startDate         DateTime @map("start_date") @db.Date
-  endDate           DateTime @map("end_date") @db.Date
-  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  academicWeek         AcademicWeek                            @relation("AcademicWeekSegments", fields: [academicWeekId, calendarVersionId], references: [id, calendarVersionId], onDelete: Restrict)
-  curricularExecutions CurricularTeachingExecution[]           @relation("CurricularExecutionWeekSegment")
-  activityExecutions   SpecialActivityParticipationExecution[] @relation("ActivityExecutionWeekSegment")
-
-  @@unique([id, academicWeekId, calendarVersionId], map: "academic_week_segments_execution_provenance_key")
-  @@unique([academicWeekId, label])
-  @@unique([academicWeekId, segmentOrder])
-  @@index([calendarVersionId, startDate, endDate], map: "academic_week_segments_version_dates_idx")
-  @@map("academic_week_segments")
-}
-
-model CalendarInterruption {
-  id                String   @id @default(uuid()) @db.Uuid
-  calendarVersionId String   @map("calendar_version_id") @db.Uuid
-  code              String   @db.VarChar(50)
-  name              String   @db.VarChar(150)
-  startDate         DateTime @map("start_date") @db.Date
-  endDate           DateTime @map("end_date") @db.Date
-  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  calendarVersion AcademicCalendarVersion @relation(fields: [calendarVersionId], references: [id], onDelete: Restrict)
-
-  @@unique([calendarVersionId, code])
-  @@index([calendarVersionId, startDate, endDate], map: "calendar_interruptions_version_dates_idx")
-  @@map("calendar_interruptions")
+  @@unique([academicYearId, weekNumber])
+  @@index([academicYearId, startDate, endDate])
 }
 
 model SchoolClass {
-  id             String        @id @default(uuid()) @db.Uuid
-  academicYearId String        @map("academic_year_id") @db.Uuid
-  code           String        @db.VarChar(50)
-  name           String        @db.VarChar(150)
-  gradeLevel     Int           @map("grade_level")
-  status         CatalogStatus @default(ACTIVE)
-  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt      DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id             String       @id @default(cuid())
+  academicYearId String
+  academicYear   AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  name           String // VD: "10A1", "11A2", "12A3"
+  gradeLevel     Int // 10, 11, 12 (tự suy ra từ tên lớp)
+  homeroomTeacherId String?
+  isActive       Boolean      @default(true)
+  createdAt      DateTime     @default(now())
 
-  academicYear             AcademicYear                 @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
-  teachingAssignments      TeachingAssignment[]         @relation("TeachingAssignmentSchoolClass")
-  homeroomAssignments      HomeroomAssignment[]         @relation("HomeroomAssignmentSchoolClass")
-  timetableEntries         TimetableEntry[]             @relation("TimetableEntrySchoolClass")
-  timetableImportAliases   TimetableImportEntityAlias[] @relation("TimetableImportAliasSchoolClass")
-  ppctClassAssociations    PpctClassAssociation[]       @relation("PpctClassAssociationSchoolClass")
-  calendarExceptions       CalendarException[]          @relation("CalendarExceptionSchoolClass")
-  specialActivitySelectors SpecialActivity[]            @relation("SpecialActivitySchoolClass")
-  specialActivityTargets   SpecialActivityClassTarget[]
-  specialProgrammeMarkers  TimetableSpecialProgrammeMarker[] @relation("TimetableSpecialProgrammeMarkerClass")
+  teachingAssignments TeachingAssignment[]
+  timetableEntries    TimetableEntry[]
+  scheduleChanges     ScheduleChange[]
+  specialActivities   SpecialActivity[]
 
-  @@unique([id, academicYearId])
-  @@unique([id, academicYearId, gradeLevel], map: "classes_id_academic_year_id_grade_level_key")
-  @@unique([academicYearId, code])
-  @@index([academicYearId, status, gradeLevel, code])
-  @@map("classes")
+  @@unique([academicYearId, name])
 }
 
-model PpctPlan {
-  id             String   @id @default(uuid()) @db.Uuid
-  academicYearId String   @map("academic_year_id") @db.Uuid
-  subjectId      String   @map("subject_id") @db.Uuid
-  gradeLevel     Int      @map("grade_level")
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+model TimeSlot {
+  id           String       @id @default(cuid())
+  dayOfWeek    Int // 2 = Thứ 2 .. 7 = Thứ 7
+  shift        SessionShift
+  periodNumber Int // Tiết 1..5 (mỗi buổi)
+  startTime    String // Chuẩn HH:mm (VD: "07:00")
+  endTime      String // Chuẩn HH:mm (VD: "07:45")
+  isActive     Boolean      @default(true)
 
-  academicYear      AcademicYear           @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
-  subject           Subject                @relation(fields: [subjectId], references: [id], onDelete: Restrict)
-  versions          PpctVersion[]
-  items             PpctItem[]
-  classAssociations PpctClassAssociation[]
+  timetableEntries TimetableEntry[]
 
-  @@unique([academicYearId, subjectId, gradeLevel], map: "ppct_plans_academic_year_id_subject_id_grade_level_key")
-  @@unique([id, academicYearId, subjectId, gradeLevel], map: "ppct_plans_identity_key")
-  @@map("ppct_plans")
+  @@unique([dayOfWeek, shift, periodNumber])
 }
 
-model PpctVersion {
-  id                 String            @id @default(uuid()) @db.Uuid
-  ppctPlanId         String            @map("ppct_plan_id") @db.Uuid
-  versionNumber      Int               @map("version_number")
-  status             PpctVersionStatus @default(DRAFT)
-  createdByUserId    String            @map("created_by_user_id") @db.Uuid
-  publishedByUserId  String?           @map("published_by_user_id") @db.Uuid
-  publishedAt        DateTime?         @map("published_at") @db.Timestamptz(3)
-  supersededByUserId String?           @map("superseded_by_user_id") @db.Uuid
-  supersededAt       DateTime?         @map("superseded_at") @db.Timestamptz(3)
-  createdAt          DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt          DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  ppctPlan          PpctPlan               @relation(fields: [ppctPlanId], references: [id], onDelete: Restrict)
-  createdBy         User                   @relation("PpctVersionCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
-  publishedBy       User?                  @relation("PpctVersionPublishedBy", fields: [publishedByUserId], references: [id], onDelete: Restrict)
-  supersededBy      User?                  @relation("PpctVersionSupersededBy", fields: [supersededByUserId], references: [id], onDelete: Restrict)
-  itemRevisions     PpctItemRevision[]
-  classAssociations PpctClassAssociation[]
-
-  @@unique([ppctPlanId, versionNumber], map: "ppct_versions_ppct_plan_id_version_number_key")
-  @@unique([id, ppctPlanId], map: "ppct_versions_id_ppct_plan_id_key")
-  @@index([ppctPlanId, status], map: "ppct_versions_ppct_plan_id_status_idx")
-  @@map("ppct_versions")
-}
-
-model PpctItem {
-  id         String                  @id @default(uuid()) @db.Uuid
-  ppctPlanId String                  @map("ppct_plan_id") @db.Uuid
-  component  PpctCurricularComponent
-  createdAt  DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  ppctPlan  PpctPlan           @relation(fields: [ppctPlanId], references: [id], onDelete: Restrict)
-  revisions PpctItemRevision[]
-
-  @@unique([id, ppctPlanId], map: "ppct_items_id_ppct_plan_id_key")
-  @@unique([id, ppctPlanId, component], map: "ppct_items_identity_component_key")
-  @@index([ppctPlanId], map: "ppct_items_ppct_plan_id_idx")
-  @@map("ppct_items")
-}
-
-model PpctItemRevision {
-  id            String                  @id @default(uuid()) @db.Uuid
-  ppctVersionId String                  @map("ppct_version_id") @db.Uuid
-  ppctPlanId    String                  @map("ppct_plan_id") @db.Uuid
-  ppctItemId    String                  @map("ppct_item_id") @db.Uuid
-  component     PpctCurricularComponent
-  sequence      Int
-  title         String                  @db.VarChar(500)
-  lessonType    String                  @map("lesson_type") @db.VarChar(100)
-  createdAt     DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  ppctVersion          PpctVersion                   @relation(fields: [ppctVersionId, ppctPlanId], references: [id, ppctPlanId], onDelete: Restrict)
-  ppctItem             PpctItem                      @relation(fields: [ppctItemId, ppctPlanId, component], references: [id, ppctPlanId, component], onDelete: Restrict, onUpdate: Restrict, map: "ppct_item_revisions_item_plan_component_fkey")
-  predecessorEdges     PpctItemLineage[]             @relation("PpctItemLineagePredecessor")
-  successorEdges       PpctItemLineage[]             @relation("PpctItemLineageSuccessor")
-  makeupSchedules      MakeupTeachingSchedule[]      @relation("MakeupSchedulePpctItemRevision")
-  curricularExecutions CurricularTeachingExecution[] @relation("CurricularExecutionPpctRevision")
-
-  @@unique([ppctVersionId, component, sequence], map: "ppct_item_revisions_version_component_sequence_key")
-  @@unique([ppctVersionId, ppctItemId], map: "ppct_item_revisions_version_item_key")
-  @@unique([ppctVersionId, ppctItemId, ppctPlanId], map: "ppct_item_revisions_provenance_key")
-  @@unique([ppctVersionId, ppctItemId, ppctPlanId, component], map: "ppct_item_revisions_provenance_component_key")
-  @@unique([id, ppctVersionId, ppctItemId, ppctPlanId], map: "ppct_item_revisions_execution_provenance_key")
-  @@map("ppct_item_revisions")
-}
-
-model PpctItemLineage {
-  id                   String                  @id @default(uuid()) @db.Uuid
-  ppctPlanId           String                  @map("ppct_plan_id") @db.Uuid
-  component            PpctCurricularComponent
-  predecessorVersionId String                  @map("predecessor_version_id") @db.Uuid
-  predecessorItemId    String                  @map("predecessor_item_id") @db.Uuid
-  successorVersionId   String                  @map("successor_version_id") @db.Uuid
-  successorItemId      String                  @map("successor_item_id") @db.Uuid
-  createdAt            DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  predecessorRevision PpctItemRevision @relation("PpctItemLineagePredecessor", fields: [predecessorVersionId, predecessorItemId, ppctPlanId, component], references: [ppctVersionId, ppctItemId, ppctPlanId, component], onDelete: Restrict, onUpdate: Restrict, map: "ppct_item_lineage_predecessor_revision_fkey")
-  successorRevision   PpctItemRevision @relation("PpctItemLineageSuccessor", fields: [successorVersionId, successorItemId, ppctPlanId, component], references: [ppctVersionId, ppctItemId, ppctPlanId, component], onDelete: Restrict, onUpdate: Restrict, map: "ppct_item_lineage_successor_revision_fkey")
-
-  @@unique([predecessorVersionId, predecessorItemId, successorVersionId, successorItemId], map: "ppct_item_lineage_edge_key")
-  @@index([ppctPlanId, predecessorVersionId, predecessorItemId], map: "ppct_item_lineage_predecessor_idx")
-  @@index([ppctPlanId, successorVersionId, successorItemId], map: "ppct_item_lineage_successor_idx")
-  @@map("ppct_item_lineage")
-}
-
-model PpctClassAssociation {
-  id                String                     @id @default(uuid()) @db.Uuid
-  academicYearId    String                     @map("academic_year_id") @db.Uuid
-  schoolClassId     String                     @map("school_class_id") @db.Uuid
-  subjectId         String                     @map("subject_id") @db.Uuid
-  gradeLevel        Int                        @map("grade_level")
-  ppctPlanId        String                     @map("ppct_plan_id") @db.Uuid
-  ppctVersionId     String                     @map("ppct_version_id") @db.Uuid
-  curricularProfile PpctClassCurricularProfile @map("curricular_profile")
-  effectiveFrom     DateTime                   @map("effective_from") @db.Date
-  effectiveUntil    DateTime?                  @map("effective_until") @db.Date
-  createdByUserId   String                     @map("created_by_user_id") @db.Uuid
-  createdAt         DateTime                   @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt         DateTime                   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  academicYear         AcademicYear                  @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
-  schoolClass          SchoolClass                   @relation("PpctClassAssociationSchoolClass", fields: [schoolClassId, academicYearId, gradeLevel], references: [id, academicYearId, gradeLevel], onDelete: Restrict)
-  subject              Subject                       @relation(fields: [subjectId], references: [id], onDelete: Restrict)
-  ppctPlan             PpctPlan                      @relation(fields: [ppctPlanId, academicYearId, subjectId, gradeLevel], references: [id, academicYearId, subjectId, gradeLevel], onDelete: Restrict)
-  ppctVersion          PpctVersion                   @relation(fields: [ppctVersionId, ppctPlanId], references: [id, ppctPlanId], onDelete: Restrict)
-  createdBy            User                          @relation("PpctClassAssociationCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
-  makeupSchedules      MakeupTeachingSchedule[]      @relation("MakeupSchedulePpctAssociation")
-  curricularExecutions CurricularTeachingExecution[] @relation("CurricularExecutionPpctAssociation")
-
-  @@unique([id, academicYearId, schoolClassId, subjectId], map: "ppct_class_associations_provenance_key")
-  @@unique([id, academicYearId, schoolClassId, subjectId, ppctPlanId, ppctVersionId], map: "ppct_class_associations_overlay_provenance_key")
-  @@index([academicYearId, schoolClassId, subjectId, effectiveFrom, effectiveUntil], map: "ppct_class_associations_stream_dates_idx")
-  @@index([ppctVersionId], map: "ppct_class_associations_ppct_version_id_idx")
-  @@map("ppct_class_associations")
-}
+// ============================================================================
+// NHÓM 3: PHÂN CÔNG, THỜI KHÓA BIỂU & PPCT (5 BẢNG)
+// ============================================================================
 
 model TeachingAssignment {
-  id             String    @id @default(uuid()) @db.Uuid
-  academicYearId String    @map("academic_year_id") @db.Uuid
-  schoolClassId  String    @map("school_class_id") @db.Uuid
-  subjectId      String    @map("subject_id") @db.Uuid
-  teacherUserId  String    @map("teacher_user_id") @db.Uuid
-  validFrom      DateTime  @map("valid_from") @db.Date
-  validUntil     DateTime? @map("valid_until") @db.Date
-  note           String?   @db.Text
-  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id             String       @id @default(cuid())
+  academicYearId String
+  academicYear   AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  teacherId      String
+  teacher        User         @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  classId        String
+  class          SchoolClass  @relation(fields: [classId], references: [id], onDelete: Cascade)
+  subjectId      String
+  subject        Subject      @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  periodsPerWeek Int          @default(1)
+  effectiveFrom  DateTime     @db.Date
+  effectiveTo    DateTime?    @db.Date
+  createdAt      DateTime     @default(now())
 
-  academicYear     AcademicYear     @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
-  schoolClass      SchoolClass      @relation("TeachingAssignmentSchoolClass", fields: [schoolClassId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
-  subject          Subject          @relation(fields: [subjectId], references: [id], onDelete: Restrict)
-  teacher          User             @relation("TeachingAssignmentTeacher", fields: [teacherUserId], references: [id], onDelete: Restrict)
-  timetableEntries TimetableEntry[] @relation("TimetableEntryAssignment")
-
-  @@unique([id, academicYearId, schoolClassId, subjectId, teacherUserId], map: "teaching_assignments_provenance_key")
-  @@index([academicYearId, schoolClassId, subjectId, validFrom, validUntil], map: "teaching_assignments_class_subject_validity_idx")
-  @@index([teacherUserId, academicYearId, validFrom, validUntil], map: "teaching_assignments_teacher_year_validity_idx")
-  @@index([subjectId, academicYearId, validFrom, validUntil], map: "teaching_assignments_subject_year_validity_idx")
-  @@map("teaching_assignments")
+  @@index([academicYearId, teacherId])
+  @@index([academicYearId, classId, subjectId])
 }
 
-model HomeroomAssignment {
-  id               String                   @id @default(uuid()) @db.Uuid
-  academicYearId   String                   @map("academic_year_id") @db.Uuid
-  schoolClassId    String                   @map("school_class_id") @db.Uuid
-  teacherUserId    String                   @map("teacher_user_id") @db.Uuid
-  validFrom        DateTime                 @map("valid_from") @db.Date
-  validUntil       DateTime?                @map("valid_until") @db.Date
-  status           HomeroomAssignmentStatus @default(ACTIVE)
-  note             String?                  @db.VarChar(500)
-  entryReason      String?                  @map("entry_reason") @db.Text
-  replacesId       String?                  @map("replaces_id") @db.Uuid
-  createdByUserId  String                   @map("created_by_user_id") @db.Uuid
-  reversedByUserId String?                  @map("reversed_by_user_id") @db.Uuid
-  reversedAt       DateTime?                @map("reversed_at") @db.Timestamptz(3)
-  reversalReason   String?                  @map("reversal_reason") @db.Text
-  createdAt        DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt        DateTime                 @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+model DutyAssignment {
+  id             String        @id @default(cuid())
+  academicYearId String
+  academicYear   AcademicYear  @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dutyId         String
+  duty           DutyCatalog   @relation(fields: [dutyId], references: [id], onDelete: Cascade)
+  scopeNote      String? // VD: "Điều phối GDĐP khối 10-12" hoặc "Chủ nhiệm 11A1"
+  effectiveFrom  DateTime      @db.Date
+  effectiveTo    DateTime?     @db.Date
+  createdAt      DateTime      @default(now())
 
-  academicYear AcademicYear         @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
-  schoolClass  SchoolClass          @relation("HomeroomAssignmentSchoolClass", fields: [schoolClassId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
-  teacher      User                 @relation("HomeroomAssignmentTeacher", fields: [teacherUserId], references: [id], onDelete: Restrict)
-  createdBy    User                 @relation("HomeroomAssignmentCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
-  reversedBy   User?                @relation("HomeroomAssignmentReversedBy", fields: [reversedByUserId], references: [id], onDelete: Restrict)
-  replaces     HomeroomAssignment?  @relation("HomeroomAssignmentReplacementLineage", fields: [replacesId], references: [id], onDelete: Restrict)
-  replacements HomeroomAssignment[] @relation("HomeroomAssignmentReplacementLineage")
-  historicalSpecialActivityStaffings SpecialActivityStaffing[] @relation("HistoricalStaffingHomeroomAssignment")
-
-  @@unique([id, academicYearId, schoolClassId, teacherUserId], map: "homeroom_assignments_provenance_key")
-  @@index([academicYearId, schoolClassId, status, validFrom, validUntil], map: "homeroom_assignments_class_status_validity_idx")
-  @@index([teacherUserId, academicYearId, validFrom, validUntil], map: "homeroom_assignments_teacher_year_validity_idx")
-  @@index([replacesId], map: "homeroom_assignments_replaces_id_idx")
-  @@map("homeroom_assignments")
-}
-
-model BusinessPolicyStream {
-  id             String                            @id @default(uuid()) @db.Uuid
-  familyKey      String                            @map("family_key") @db.VarChar(100)
-  resourceKind   BusinessConfigurationResourceKind @map("resource_kind")
-  academicYearId String?                           @map("academic_year_id") @db.Uuid
-  createdAt      DateTime                          @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt      DateTime                          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  academicYear AcademicYear?           @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
-  versions     BusinessPolicyVersion[]
-
-  @@index([familyKey, resourceKind, academicYearId])
-  @@map("business_policy_streams")
-}
-
-model BusinessPolicyVersion {
-  id                                String                      @id @default(uuid()) @db.Uuid
-  streamId                          String                      @map("stream_id") @db.Uuid
-  versionNumber                     Int                         @map("version_number")
-  status                            BusinessPolicyVersionStatus @default(DRAFT)
-  payload                           Json                        @db.JsonB
-  validatorVersion                  String                      @map("validator_version") @db.VarChar(100)
-  effectiveFrom                     DateTime                    @map("effective_from") @db.Date
-  effectiveUntil                    DateTime?                   @map("effective_until") @db.Date
-  draftRevision                     Int                         @default(1) @map("draft_revision")
-  createdByUserId                   String                      @map("created_by_user_id") @db.Uuid
-  publishedByUserId                 String?                     @map("published_by_user_id") @db.Uuid
-  publishedAt                       DateTime?                   @map("published_at") @db.Timestamptz(3)
-  replacesVersionId                 String?                     @map("replaces_version_id") @db.Uuid
-  correctsVersionId                 String?                     @map("corrects_version_id") @db.Uuid
-  reversedByUserId                  String?                     @map("reversed_by_user_id") @db.Uuid
-  reversedAt                        DateTime?                   @map("reversed_at") @db.Timestamptz(3)
-  correctionReason                  String?                     @map("correction_reason") @db.Text
-  supersedesScheduledVersionId      String?                     @map("supersedes_scheduled_version_id") @db.Uuid
-  supersededBeforeEffectiveByUserId String?                     @map("superseded_before_effective_by_user_id") @db.Uuid
-  supersededBeforeEffectiveAt       DateTime?                   @map("superseded_before_effective_at") @db.Timestamptz(3)
-  supersededBeforeEffectiveReason   String?                     @map("superseded_before_effective_reason") @db.Text
-  createdAt                         DateTime                    @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt                         DateTime                    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  stream                      BusinessPolicyStream    @relation(fields: [streamId], references: [id], onDelete: Restrict)
-  createdBy                   User                    @relation("BusinessPolicyVersionCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
-  publishedBy                 User?                   @relation("BusinessPolicyVersionPublishedBy", fields: [publishedByUserId], references: [id], onDelete: Restrict)
-  reversedBy                  User?                   @relation("BusinessPolicyVersionReversedBy", fields: [reversedByUserId], references: [id], onDelete: Restrict)
-  supersededBeforeEffectiveBy User?                   @relation("BusinessPolicyVersionScheduledSupersededBy", fields: [supersededBeforeEffectiveByUserId], references: [id], onDelete: Restrict)
-  replacesVersion             BusinessPolicyVersion?  @relation("BusinessPolicyReplacement", fields: [replacesVersionId], references: [id], onDelete: Restrict)
-  replacementVersions         BusinessPolicyVersion[] @relation("BusinessPolicyReplacement")
-  correctsVersion             BusinessPolicyVersion?  @relation("BusinessPolicyCorrection", fields: [correctsVersionId], references: [id], onDelete: Restrict)
-  correctedVersions           BusinessPolicyVersion[] @relation("BusinessPolicyCorrection")
-  supersedesScheduledVersion  BusinessPolicyVersion?  @relation("BusinessPolicyScheduledSupersession", fields: [supersedesScheduledVersionId], references: [id], onDelete: Restrict)
-  scheduledSuccessorVersions         BusinessPolicyVersion[]       @relation("BusinessPolicyScheduledSupersession")
-  historicalTeachingImportBatches    HistoricalTeachingImportBatch[] @relation("HistoricalTeachingImportOperationalStartPolicy")
-
-  @@unique([streamId, versionNumber])
-  @@index([streamId, status, effectiveFrom, effectiveUntil])
-  @@index([supersedesScheduledVersionId], map: "business_policy_versions_supersedes_scheduled_idx")
-  @@map("business_policy_versions")
-}
-
-model BusinessPolicyCommand {
-  id          String   @id @default(uuid()) @db.Uuid
-  actorUserId String   @map("actor_user_id") @db.Uuid
-  commandId   String   @map("command_id") @db.VarChar(100)
-  fingerprint String   @db.VarChar(128)
-  result      Json     @db.JsonB
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  actor User @relation("BusinessPolicyCommandActor", fields: [actorUserId], references: [id], onDelete: Restrict)
-
-  @@unique([actorUserId, commandId])
-  @@map("business_policy_commands")
+  @@index([academicYearId, userId])
 }
 
 model TimetableVersion {
-  id                      String                 @id @default(uuid()) @db.Uuid
-  academicYearId          String                 @map("academic_year_id") @db.Uuid
-  versionNumber           Int                    @map("version_number")
-  status                  TimetableVersionStatus @default(DRAFT)
-  calendarVersionId       String?                @map("calendar_version_id") @db.Uuid
-  effectiveAcademicWeekId String?                @map("effective_academic_week_id") @db.Uuid
-  effectiveFrom           DateTime?              @map("effective_from") @db.Date
-  effectiveUntil          DateTime?              @map("effective_until") @db.Date
-  contentChecksum         String?                @map("content_checksum") @db.VarChar(128)
-  note                    String?                @db.Text
-  createdByUserId         String                 @map("created_by_user_id") @db.Uuid
-  validatedByUserId       String?                @map("validated_by_user_id") @db.Uuid
-  validatedAt             DateTime?              @map("validated_at") @db.Timestamptz(3)
-  approvedByUserId        String?                @map("approved_by_user_id") @db.Uuid
-  approvedAt              DateTime?              @map("approved_at") @db.Timestamptz(3)
-  activatedByUserId       String?                @map("activated_by_user_id") @db.Uuid
-  activatedAt             DateTime?              @map("activated_at") @db.Timestamptz(3)
-  supersededAt            DateTime?              @map("superseded_at") @db.Timestamptz(3)
-  createdAt               DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt               DateTime               @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id             String       @id @default(cuid())
+  academicYearId String
+  academicYear   AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  name           String // VD: "TKB số 01 - HK1"
+  effectiveWeek  Int // Áp dụng từ tuần số mấy
+  effectiveDate  DateTime     @db.Date
+  sourceFileName String? // Tên file Excel gốc đã nhập
+  isActive       Boolean      @default(true)
+  createdById    String?
+  createdAt      DateTime     @default(now())
 
-  academicYear            AcademicYear                   @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
-  calendarVersion         AcademicCalendarVersion?       @relation("TimetableVersionCalendarSnapshot", fields: [calendarVersionId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
-  effectiveAcademicWeek   AcademicWeek?                  @relation("TimetableVersionEffectiveWeek", fields: [effectiveAcademicWeekId, calendarVersionId], references: [id, calendarVersionId], onDelete: Restrict)
-  createdBy               User                           @relation("TimetableVersionCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
-  validatedBy             User?                          @relation("TimetableVersionValidatedBy", fields: [validatedByUserId], references: [id], onDelete: Restrict)
-  approvedBy              User?                          @relation("TimetableVersionApprovedBy", fields: [approvedByUserId], references: [id], onDelete: Restrict)
-  activatedBy             User?                          @relation("TimetableVersionActivatedBy", fields: [activatedByUserId], references: [id], onDelete: Restrict)
-  entries                 TimetableEntry[]               @relation("TimetableEntryVersion")
-  specialProgrammeMarkers TimetableSpecialProgrammeMarker[]      @relation("TimetableSpecialProgrammeMarkerVersion")
-  importReceipt           TimetableImportReceipt?        @relation("TimetableImportReceiptVersion")
-  lessonDispositions      OperationalLessonDisposition[] @relation("LessonDispositionTimetableVersion")
-  makeupOriginalSchedules MakeupTeachingSchedule[]       @relation("MakeupScheduleOriginalTimetableVersion")
-  curricularExecutions    CurricularTeachingExecution[]  @relation("CurricularExecutionOriginalTimetableVersion")
+  entries TimetableEntry[]
 
-  @@unique([id, academicYearId], map: "timetable_versions_id_academic_year_id_key")
-  @@unique([id, academicYearId, calendarVersionId], map: "timetable_versions_operational_source_key")
-  @@unique([academicYearId, versionNumber], map: "timetable_versions_academic_year_id_version_number_key")
-  @@unique([academicYearId, calendarVersionId, effectiveAcademicWeekId, contentChecksum], map: "timetable_versions_import_semantic_duplicate_key")
-  @@index([academicYearId, status], map: "timetable_versions_academic_year_id_status_idx")
-  @@index([calendarVersionId, effectiveAcademicWeekId], map: "timetable_versions_calendar_version_id_effective_week_id_idx")
-  @@index([contentChecksum], map: "timetable_versions_content_checksum_idx")
-  @@map("timetable_versions")
-}
-
-model TimetableImportProfile {
-  id              String   @id @default(uuid()) @db.Uuid
-  sourceKey       String   @map("source_key") @db.VarChar(100)
-  name            String   @db.VarChar(150)
-  createdByUserId String   @map("created_by_user_id") @db.Uuid
-  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  createdBy User                             @relation("TimetableImportProfileCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
-  revisions TimetableImportProfileRevision[]
-  aliases   TimetableImportEntityAlias[]
-
-  @@unique([sourceKey, name], map: "timetable_import_profiles_source_key_name_key")
-  @@index([sourceKey, name], map: "timetable_import_profiles_source_key_name_idx")
-  @@map("timetable_import_profiles")
-}
-
-model TimetableImportProfileRevision {
-  id                    String                               @id @default(uuid()) @db.Uuid
-  profileId             String                               @map("profile_id") @db.Uuid
-  revision              Int
-  isActive              Boolean                              @default(true) @map("is_active")
-  sheetNameHint         String?                              @map("sheet_name_hint") @db.VarChar(150)
-  headerRowHint         Int?                                 @map("header_row_hint")
-  teacherIdentifierMode TimetableImportTeacherIdentifierMode @map("teacher_identifier_mode")
-  createdByUserId       String                               @map("created_by_user_id") @db.Uuid
-  retiredByUserId       String?                              @map("retired_by_user_id") @db.Uuid
-  retiredAt             DateTime?                            @map("retired_at") @db.Timestamptz(3)
-  createdAt             DateTime                             @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  profile        TimetableImportProfile         @relation(fields: [profileId], references: [id], onDelete: Restrict)
-  createdBy      User                           @relation("TimetableImportProfileRevisionCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
-  retiredBy      User?                          @relation("TimetableImportProfileRevisionRetiredBy", fields: [retiredByUserId], references: [id], onDelete: Restrict)
-  columnMappings TimetableImportColumnMapping[]
-  receipts       TimetableImportReceipt[]
-
-  @@unique([profileId, revision], map: "timetable_import_profile_revisions_profile_revision_key")
-  @@index([profileId, isActive], map: "timetable_import_profile_revisions_profile_active_idx")
-  @@map("timetable_import_profile_revisions")
-}
-
-model TimetableImportColumnMapping {
-  id                String                       @id @default(uuid()) @db.Uuid
-  profileRevisionId String                       @map("profile_revision_id") @db.Uuid
-  semanticField     TimetableImportSemanticField @map("semantic_field")
-  sourceHeader      String                       @map("source_header") @db.VarChar(150)
-  sourceHeaderKey   String                       @map("source_header_key") @db.VarChar(150)
-  createdAt         DateTime                     @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  profileRevision TimetableImportProfileRevision @relation(fields: [profileRevisionId], references: [id], onDelete: Restrict)
-
-  @@unique([profileRevisionId, semanticField], map: "timetable_import_column_mappings_revision_field_key")
-  @@unique([profileRevisionId, sourceHeaderKey], map: "timetable_import_column_mappings_revision_source_key")
-  @@map("timetable_import_column_mappings")
-}
-
-model TimetableImportEntityAlias {
-  id              String                         @id @default(uuid()) @db.Uuid
-  profileId       String                         @map("profile_id") @db.Uuid
-  entityType      TimetableImportAliasEntityType @map("entity_type")
-  academicYearId  String?                        @map("academic_year_id") @db.Uuid
-  sourceValue     String                         @map("source_value") @db.VarChar(200)
-  sourceValueKey  String                         @map("source_value_key") @db.VarChar(200)
-  teacherUserId   String?                        @map("teacher_user_id") @db.Uuid
-  schoolClassId   String?                        @map("school_class_id") @db.Uuid
-  subjectId       String?                        @map("subject_id") @db.Uuid
-  isActive        Boolean                        @default(true) @map("is_active")
-  createdByUserId String                         @map("created_by_user_id") @db.Uuid
-  retiredByUserId String?                        @map("retired_by_user_id") @db.Uuid
-  retiredAt       DateTime?                      @map("retired_at") @db.Timestamptz(3)
-  createdAt       DateTime                       @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  profile      TimetableImportProfile @relation(fields: [profileId], references: [id], onDelete: Restrict)
-  academicYear AcademicYear?          @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
-  teacher      User?                  @relation("TimetableImportAliasTeacher", fields: [teacherUserId], references: [id], onDelete: Restrict)
-  schoolClass  SchoolClass?           @relation("TimetableImportAliasSchoolClass", fields: [schoolClassId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
-  subject      Subject?               @relation(fields: [subjectId], references: [id], onDelete: Restrict)
-  createdBy    User                   @relation("TimetableImportAliasCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
-  retiredBy    User?                  @relation("TimetableImportAliasRetiredBy", fields: [retiredByUserId], references: [id], onDelete: Restrict)
-
-  @@index([profileId, entityType, isActive], map: "timetable_import_entity_aliases_profile_entity_active_idx")
-  @@index([academicYearId, schoolClassId], map: "timetable_import_entity_aliases_year_class_idx")
-  @@map("timetable_import_entity_aliases")
-}
-
-model TimetableImportReceipt {
-  id                    String   @id @default(uuid()) @db.Uuid
-  timetableVersionId    String   @unique(map: "timetable_import_receipts_timetable_version_id_key") @map("timetable_version_id") @db.Uuid
-  profileRevisionId     String   @map("profile_revision_id") @db.Uuid
-  checksumAlgorithm     String   @map("checksum_algorithm") @db.VarChar(20)
-  serializationVersion  String   @map("serialization_version") @db.VarChar(30)
-  requestIdempotencyKey String?  @unique(map: "timetable_import_receipts_request_idempotency_key_key") @map("request_idempotency_key") @db.VarChar(200)
-  requestFingerprint    String?  @map("request_fingerprint") @db.VarChar(128)
-  sourceFileName        String   @map("source_file_name") @db.VarChar(255)
-  sheetName             String   @map("sheet_name") @db.VarChar(150)
-  headerRowNumber       Int      @map("header_row_number")
-  sourceRowCount        Int      @map("source_row_count")
-  normalizedEntryCount  Int      @map("normalized_entry_count")
-  createdByUserId       String   @map("created_by_user_id") @db.Uuid
-  committedAt           DateTime @default(now()) @map("committed_at") @db.Timestamptz(3)
-
-  timetableVersion TimetableVersion               @relation("TimetableImportReceiptVersion", fields: [timetableVersionId], references: [id], onDelete: Restrict)
-  profileRevision  TimetableImportProfileRevision @relation(fields: [profileRevisionId], references: [id], onDelete: Restrict)
-  createdBy        User                           @relation("TimetableImportReceiptCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
-  requestKeys      TimetableImportRequestKey[]
-
-  @@index([profileRevisionId], map: "timetable_import_receipts_profile_revision_id_idx")
-  @@index([createdByUserId], map: "timetable_import_receipts_created_by_user_id_idx")
-  @@map("timetable_import_receipts")
-}
-
-model TimetableImportRequestKey {
-  id                 String   @id @default(uuid()) @db.Uuid
-  receiptId          String   @map("receipt_id") @db.Uuid
-  requestKey         String   @unique(map: "timetable_import_request_keys_request_key_key") @map("request_key") @db.VarChar(200)
-  requestFingerprint String   @map("request_fingerprint") @db.VarChar(128)
-  boundAt            DateTime @default(now()) @map("bound_at") @db.Timestamptz(3)
-
-  receipt TimetableImportReceipt @relation(fields: [receiptId], references: [id], onDelete: Restrict)
-
-  @@index([receiptId], map: "timetable_import_request_keys_receipt_id_idx")
-  @@map("timetable_import_request_keys")
+  @@index([academicYearId, effectiveDate])
 }
 
 model TimetableEntry {
-  id                   String          @id @default(uuid()) @db.Uuid
-  timetableVersionId   String          @map("timetable_version_id") @db.Uuid
-  academicYearId       String          @map("academic_year_id") @db.Uuid
-  weekday              AcademicWeekday
-  timeSlotDefinitionId String          @map("time_slot_definition_id") @db.Uuid
-  schoolClassId        String          @map("school_class_id") @db.Uuid
-  subjectId            String          @map("subject_id") @db.Uuid
-  teachingAssignmentId String          @map("teaching_assignment_id") @db.Uuid
-  teacherUserId        String          @map("teacher_user_id") @db.Uuid
-  createdAt            DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  id                 String           @id @default(cuid())
+  timetableVersionId String
+  timetableVersion   TimetableVersion @relation(fields: [timetableVersionId], references: [id], onDelete: Cascade)
+  classId            String
+  class              SchoolClass      @relation(fields: [classId], references: [id], onDelete: Cascade)
+  subjectId          String
+  subject            Subject          @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  teacherId          String
+  teacher            User             @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  timeSlotId         String
+  timeSlot           TimeSlot         @relation(fields: [timeSlotId], references: [id], onDelete: Cascade)
+  isSpecialMarker    Boolean          @default(false) // Marker GDĐP/HĐTN-HN trên TKB (không tự cộng tiết để tránh đếm trùng)
 
-  timetableVersion        TimetableVersion               @relation("TimetableEntryVersion", fields: [timetableVersionId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
-  academicYear            AcademicYear                   @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
-  timeSlotDefinition      TimeSlotDefinition             @relation("TimetableEntryTimeSlot", fields: [timeSlotDefinitionId, academicYearId, weekday], references: [id, academicYearId, weekday], onDelete: Restrict)
-  schoolClass             SchoolClass                    @relation("TimetableEntrySchoolClass", fields: [schoolClassId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
-  subject                 Subject                        @relation(fields: [subjectId], references: [id], onDelete: Restrict)
-  teachingAssignment      TeachingAssignment             @relation("TimetableEntryAssignment", fields: [teachingAssignmentId, academicYearId, schoolClassId, subjectId, teacherUserId], references: [id, academicYearId, schoolClassId, subjectId, teacherUserId], onDelete: Restrict)
-  teacher                 User                           @relation("TimetableEntryTeacher", fields: [teacherUserId], references: [id], onDelete: Restrict)
-  lessonDispositions      OperationalLessonDisposition[] @relation("LessonDispositionTimetableEntry")
-  makeupOriginalSchedules MakeupTeachingSchedule[]       @relation("MakeupScheduleOriginalTimetableEntry")
-  curricularExecutions    CurricularTeachingExecution[]  @relation("CurricularExecutionOriginalTimetableEntry")
-
-  @@unique([id, timetableVersionId, academicYearId, timeSlotDefinitionId, schoolClassId, subjectId, teachingAssignmentId, teacherUserId], map: "timetable_entries_operational_source_key")
-  @@unique([timetableVersionId, weekday, timeSlotDefinitionId, schoolClassId], map: "timetable_entries_class_exact_slot_key")
-  @@unique([timetableVersionId, weekday, timeSlotDefinitionId, teacherUserId], map: "timetable_entries_teacher_exact_slot_key")
-  @@index([timetableVersionId, schoolClassId], map: "timetable_entries_version_class_idx")
-  @@index([timetableVersionId, teacherUserId], map: "timetable_entries_version_teacher_idx")
-  @@index([timetableVersionId, subjectId], map: "timetable_entries_version_subject_idx")
-  @@index([timetableVersionId, teachingAssignmentId], map: "timetable_entries_version_assignment_idx")
-  @@index([academicYearId, weekday, timeSlotDefinitionId], map: "timetable_entries_year_weekday_slot_idx")
-  @@map("timetable_entries")
+  @@unique([timetableVersionId, classId, timeSlotId])
+  @@index([timetableVersionId, teacherId])
 }
 
-model TimetableSpecialProgrammeMarker {
-  id                   String        @id @default(uuid()) @db.Uuid
-  timetableVersionId   String        @map("timetable_version_id") @db.Uuid
-  academicYearId       String        @map("academic_year_id") @db.Uuid
-  schoolClassId        String        @map("school_class_id") @db.Uuid
-  timeSlotDefinitionId String        @map("time_slot_definition_id") @db.Uuid
-  kind                 ProgrammeKind
-  createdAt            DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+model PpctLesson {
+  id             String       @id @default(cuid())
+  academicYearId String
+  academicYear   AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  subjectId      String
+  subject        Subject      @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  gradeLevel     Int // 10, 11, 12
+  ppctType       PpctType     @default(CORE)
+  lessonNumber   Int // Tiết PPCT thứ 1, 2, 3...
+  title          String // Tên bài học
+  note           String?
 
-  timetableVersion   TimetableVersion   @relation("TimetableSpecialProgrammeMarkerVersion", fields: [timetableVersionId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
-  academicYear       AcademicYear       @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
-  schoolClass        SchoolClass        @relation("TimetableSpecialProgrammeMarkerClass", fields: [schoolClassId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
-  timeSlotDefinition TimeSlotDefinition @relation("TimetableSpecialProgrammeMarkerTimeSlot", fields: [timeSlotDefinitionId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
-
-  @@unique([timetableVersionId, schoolClassId, timeSlotDefinitionId, kind], map: "timetable_special_programme_markers_version_class_slot_kind_key")
-  @@index([timetableVersionId, schoolClassId], map: "timetable_special_programme_markers_version_class_idx")
-  @@index([timetableVersionId, kind], map: "timetable_special_programme_markers_version_kind_idx")
-  @@index([academicYearId, timeSlotDefinitionId], map: "timetable_special_programme_markers_year_slot_idx")
-  @@map("timetable_special_programme_markers")
+  @@unique([academicYearId, subjectId, gradeLevel, ppctType, lessonNumber])
+  @@index([academicYearId, subjectId, gradeLevel])
 }
 
-model CalendarException {
-  id                        String                        @id @default(uuid()) @db.Uuid
-  academicYearId            String                        @map("academic_year_id") @db.Uuid
-  academicCalendarVersionId String                        @map("academic_calendar_version_id") @db.Uuid
-  civilDate                 DateTime                      @map("civil_date") @db.Date
-  scope                     CalendarExceptionScope
-  gradeLevel                Int?                          @map("grade_level")
-  schoolClassId             String?                       @map("school_class_id") @db.Uuid
-  timeSelector              CalendarExceptionTimeSelector @map("time_selector")
-  session                   TimeSlotSession?
-  note                      String?                       @db.VarChar(500)
-  status                    OperationalOverlayStatus      @default(ACTIVE)
-  createRequestKey          String                        @unique(map: "calendar_exceptions_create_request_key_key") @map("create_request_key") @db.VarChar(200)
-  createRequestFingerprint  String                        @map("create_request_fingerprint") @db.VarChar(128)
-  reversedByUserId          String?                       @map("reversed_by_user_id") @db.Uuid
-  reversedAt                DateTime?                     @map("reversed_at") @db.Timestamptz(3)
-  reversalReason            String?                       @map("reversal_reason") @db.VarChar(500)
-  reverseRequestKey         String?                       @unique(map: "calendar_exceptions_reverse_request_key_key") @map("reverse_request_key") @db.VarChar(200)
-  reverseRequestFingerprint String?                       @map("reverse_request_fingerprint") @db.VarChar(128)
-  replacesId                String?                       @unique(map: "calendar_exceptions_replaces_id_key") @map("replaces_id") @db.Uuid
-  createdByUserId           String                        @map("created_by_user_id") @db.Uuid
-  createdAt                 DateTime                      @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt                 DateTime                      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+// ============================================================================
+// NHÓM 4: VẬN HÀNH, BÁO GIẢNG, ĐỊNH MỨC & THÔNG BÁO (5 BẢNG)
+// ============================================================================
 
-  academicYear    AcademicYear                @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
-  calendarVersion AcademicCalendarVersion     @relation("CalendarExceptionCalendarVersion", fields: [academicCalendarVersionId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
-  schoolClass     SchoolClass?                @relation("CalendarExceptionSchoolClass", fields: [schoolClassId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
-  createdBy       User                        @relation("CalendarExceptionCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
-  reversedBy      User?                       @relation("CalendarExceptionReversedBy", fields: [reversedByUserId], references: [id], onDelete: Restrict)
-  replaces        CalendarException?          @relation("CalendarExceptionReplacement", fields: [replacesId], references: [id], onDelete: Restrict)
-  replacedBy      CalendarException?          @relation("CalendarExceptionReplacement")
-  exactTimeSlots  CalendarExceptionTimeSlot[]
+model ScheduleChange {
+  id                  String             @id @default(cuid())
+  academicYearId      String
+  academicYear        AcademicYear       @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  changeType          ScheduleChangeType
+  status              ChangeStatus       @default(CONFIRMED)
+  date                DateTime           @db.Date
+  shift               SessionShift
+  periodNumber        Int
+  classId             String?
+  class               SchoolClass?       @relation(fields: [classId], references: [id], onDelete: SetNull)
+  originalTeacherId   String?
+  originalTeacher     User?              @relation("OriginalTeacher", fields: [originalTeacherId], references: [id], onDelete: SetNull)
+  substituteTeacherId String?
+  substituteTeacher   User?              @relation("SubstituteTeacher", fields: [substituteTeacherId], references: [id], onDelete: SetNull)
+  consumesPpct        Boolean            @default(true) // Nghỉ dạy/ngoại lệ = false (không tiêu thụ tiết PPCT)
+  reason              String?
+  createdById         String?
+  createdBy           User?              @relation("ChangeCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt           DateTime           @default(now())
 
-  @@unique([id, academicYearId, timeSelector], map: "calendar_exceptions_exact_slot_parent_key")
-  @@index([academicYearId, civilDate, status], map: "calendar_exceptions_year_date_status_idx")
-  @@index([academicCalendarVersionId, civilDate], map: "calendar_exceptions_calendar_date_idx")
-  @@map("calendar_exceptions")
-}
-
-model CalendarExceptionTimeSlot {
-  id                   String                        @id @default(uuid()) @db.Uuid
-  calendarExceptionId  String                        @map("calendar_exception_id") @db.Uuid
-  academicYearId       String                        @map("academic_year_id") @db.Uuid
-  parentTimeSelector   CalendarExceptionTimeSelector @default(EXACT_SLOTS) @map("parent_time_selector")
-  timeSlotDefinitionId String                        @map("time_slot_definition_id") @db.Uuid
-  createdAt            DateTime                      @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  calendarException  CalendarException  @relation(fields: [calendarExceptionId, academicYearId, parentTimeSelector], references: [id, academicYearId, timeSelector], onDelete: Restrict)
-  academicYear       AcademicYear       @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
-  timeSlotDefinition TimeSlotDefinition @relation("CalendarExceptionExactTimeSlot", fields: [timeSlotDefinitionId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
-
-  @@unique([calendarExceptionId, timeSlotDefinitionId], map: "calendar_exception_time_slots_exception_slot_key")
-  @@index([academicYearId, timeSlotDefinitionId], map: "calendar_exception_time_slots_year_slot_idx")
-  @@map("calendar_exception_time_slots")
+  @@index([academicYearId, date])
+  @@index([originalTeacherId, date])
+  @@index([substituteTeacherId, date])
 }
 
 model SpecialActivity {
-  id                        String                @id @default(uuid()) @db.Uuid
-  academicYearId            String                @map("academic_year_id") @db.Uuid
-  academicCalendarVersionId String                @map("academic_calendar_version_id") @db.Uuid
-  civilDate                 DateTime              @map("civil_date") @db.Date
-  scope                     SpecialActivityScope
-  gradeLevel                Int?                  @map("grade_level")
-  schoolClassId             String?               @map("school_class_id") @db.Uuid
-  title                     String                @db.VarChar(200)
-  note                      String?               @db.VarChar(500)
-  status                    SpecialActivityStatus @default(ACTIVE)
-  createRequestKey          String                @unique(map: "special_activities_create_request_key_key") @map("create_request_key") @db.VarChar(200)
-  createRequestFingerprint  String                @map("create_request_fingerprint") @db.VarChar(128)
-  reversedByUserId          String?               @map("reversed_by_user_id") @db.Uuid
-  reversedAt                DateTime?             @map("reversed_at") @db.Timestamptz(3)
-  reversalReason            String?               @map("reversal_reason") @db.VarChar(500)
-  reverseRequestKey         String?               @unique(map: "special_activities_reverse_request_key_key") @map("reverse_request_key") @db.VarChar(200)
-  reverseRequestFingerprint String?               @map("reverse_request_fingerprint") @db.VarChar(128)
-  replacesId                String?               @unique(map: "special_activities_replaces_id_key") @map("replaces_id") @db.Uuid
-  createdByUserId           String                @map("created_by_user_id") @db.Uuid
-  createdAt                 DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt                 DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id             String               @id @default(cuid())
+  academicYearId String
+  academicYear   AcademicYear         @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  programmeType  SpecialProgrammeType
+  title          String
+  date           DateTime             @db.Date
+  classId        String?
+  class          SchoolClass?         @relation(fields: [classId], references: [id], onDelete: SetNull)
+  teacherId      String
+  teacher        User                 @relation("ActivityTeacher", fields: [teacherId], references: [id], onDelete: Cascade)
+  periodsCount   Float                @default(1) // Số tiết quy đổi theo hệ số cấu hình
+  status         ChangeStatus         @default(PENDING)
+  confirmedAt    DateTime?
+  note           String?
+  createdAt      DateTime             @default(now())
 
-  academicYear            AcademicYear                            @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
-  calendarVersion         AcademicCalendarVersion                 @relation(fields: [academicCalendarVersionId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
-  schoolClass             SchoolClass?                            @relation("SpecialActivitySchoolClass", fields: [schoolClassId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
-  createdBy               User                                    @relation("SpecialActivityCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
-  reversedBy              User?                                   @relation("SpecialActivityReversedBy", fields: [reversedByUserId], references: [id], onDelete: Restrict)
-  replaces                SpecialActivity?                        @relation("SpecialActivityReplacement", fields: [replacesId], references: [id], onDelete: Restrict)
-  replacedBy              SpecialActivity?                        @relation("SpecialActivityReplacement")
-  timeSlots               SpecialActivityTimeSlot[]
-  classTargets            SpecialActivityClassTarget[]
-  staffing                SpecialActivityStaffing[]
-  participationExecutions SpecialActivityParticipationExecution[] @relation("ActivityExecutionActivity")
-
-  @@unique([id, academicYearId], map: "special_activities_id_academic_year_id_key")
-  @@unique([id, academicYearId, academicCalendarVersionId, civilDate], map: "special_activities_execution_source_key")
-  @@index([academicYearId, civilDate, status], map: "special_activities_year_date_status_idx")
-  @@index([academicCalendarVersionId, civilDate], map: "special_activities_calendar_date_idx")
-  @@map("special_activities")
+  @@index([academicYearId, teacherId, date])
 }
 
-model SpecialActivityTimeSlot {
-  id                   String   @id @default(uuid()) @db.Uuid
-  specialActivityId    String   @map("special_activity_id") @db.Uuid
-  academicYearId       String   @map("academic_year_id") @db.Uuid
-  timeSlotDefinitionId String   @map("time_slot_definition_id") @db.Uuid
-  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+model WorkloadRule {
+  id                String       @id @default(cuid())
+  academicYearId    String
+  academicYear      AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  role              UserRole
+  standardPeriods   Float // Định mức tiết chuẩn/tuần (VD: GV=17, PHT=4, HT=2)
+  gddpCoefficient   Float        @default(1.0) // Hệ số quy đổi GDĐP
+  hdtnCoefficient   Float        @default(1.0) // Hệ số quy đổi HĐTN-HN
+  effectiveFrom     DateTime     @db.Date
+  effectiveTo       DateTime?    @db.Date
+  note              String?
+  createdAt         DateTime     @default(now())
 
-  specialActivity         SpecialActivity                         @relation(fields: [specialActivityId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
-  academicYear            AcademicYear                            @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
-  timeSlotDefinition      TimeSlotDefinition                      @relation(fields: [timeSlotDefinitionId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
-  participationExecutions SpecialActivityParticipationExecution[] @relation("ActivityExecutionTimeSlotChild")
-
-  @@unique([specialActivityId, timeSlotDefinitionId], map: "special_activity_time_slots_activity_slot_key")
-  @@unique([id, specialActivityId, academicYearId, timeSlotDefinitionId], map: "special_activity_time_slots_execution_source_key")
-  @@index([academicYearId, timeSlotDefinitionId], map: "special_activity_time_slots_year_slot_idx")
-  @@map("special_activity_time_slots")
+  @@index([academicYearId, role, effectiveFrom])
 }
 
-model SpecialActivityClassTarget {
-  id                String   @id @default(uuid()) @db.Uuid
-  specialActivityId String   @map("special_activity_id") @db.Uuid
-  academicYearId    String   @map("academic_year_id") @db.Uuid
-  schoolClassId     String   @map("school_class_id") @db.Uuid
-  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+model ReportingStatement {
+  id             String          @id @default(cuid())
+  academicYearId String
+  academicYear   AcademicYear    @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  teacherId      String
+  teacher        User            @relation("StatementTeacher", fields: [teacherId], references: [id], onDelete: Cascade)
+  periodLabel    String // VD: "Tháng 12/2026" hoặc "Tuần 15-18"
+  fromDate       DateTime        @db.Date
+  toDate         DateTime        @db.Date
+  status         StatementStatus @default(DRAFT)
+  taughtPeriods  Float           @default(0) // Tổng tiết thực dạy (gồm dạy thay/bù/hoạt động)
+  quotaPeriods   Float           @default(0) // Tổng định mức trong kỳ (đã trừ kiêm nhiệm)
+  balancePeriods Float           @default(0) // Chênh lệch (+ thừa / - thiếu tiết)
+  snapshotData   Json // Khóa cứng chi tiết từng tiết tại thời điểm gửi/chốt để giữ nguyên lịch sử
+  approverId     String?
+  approver       User?           @relation("StatementApprover", fields: [approverId], references: [id], onDelete: SetNull)
+  reviewNote     String?
+  submittedAt    DateTime?
+  approvedAt     DateTime?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
 
-  specialActivity SpecialActivity @relation(fields: [specialActivityId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
-  academicYear    AcademicYear    @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
-  schoolClass     SchoolClass     @relation(fields: [schoolClassId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
-
-  @@unique([specialActivityId, schoolClassId], map: "special_activity_class_targets_activity_class_key")
-  @@index([academicYearId, schoolClassId], map: "special_activity_class_targets_year_class_idx")
-  @@map("special_activity_class_targets")
+  @@index([academicYearId, teacherId, status])
 }
 
-model SpecialActivityStaffing {
-  id                          String   @id @default(uuid()) @db.Uuid
-  specialActivityId           String   @map("special_activity_id") @db.Uuid
-  scheduledTeacherUserId      String   @map("scheduled_teacher_user_id") @db.Uuid
-  staffProfileId              String   @map("staff_profile_id") @db.Uuid
-  eligibilityCheckedAt        DateTime @map("eligibility_checked_at") @db.Timestamptz(3)
-  eligibilityWasActive           Boolean  @map("eligibility_was_active")
-  eligibilityWasTeachingStaff    Boolean  @map("eligibility_was_teaching_staff")
-  historicalHomeroomAssignmentId String?  @map("historical_homeroom_assignment_id") @db.Uuid
-  createdAt                      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  specialActivity              SpecialActivity                         @relation(fields: [specialActivityId], references: [id], onDelete: Restrict)
-  scheduledTeacher             User                                    @relation("SpecialActivityScheduledTeacher", fields: [scheduledTeacherUserId], references: [id], onDelete: Restrict)
-  staffProfile                 StaffProfile                            @relation(fields: [staffProfileId, scheduledTeacherUserId], references: [id, userId], onDelete: Restrict)
-  historicalHomeroomAssignment HomeroomAssignment?                     @relation("HistoricalStaffingHomeroomAssignment", fields: [historicalHomeroomAssignmentId], references: [id], onDelete: Restrict)
-  participationExecutions      SpecialActivityParticipationExecution[] @relation("ActivityExecutionStaffing")
-
-  @@unique([specialActivityId, scheduledTeacherUserId], map: "special_activity_staffing_activity_teacher_key")
-  @@unique([id, specialActivityId, scheduledTeacherUserId], map: "special_activity_staffing_execution_source_key")
-  @@index([scheduledTeacherUserId, specialActivityId], map: "special_activity_staffing_teacher_activity_idx")
-  @@index([historicalHomeroomAssignmentId], map: "special_activity_staffing_historical_homeroom_idx")
-  @@map("special_activity_staffing")
-}
-
-model OperationalLessonDisposition {
-  id                          String                           @id @default(uuid()) @db.Uuid
-  academicYearId              String                           @map("academic_year_id") @db.Uuid
-  timetableVersionId          String                           @map("timetable_version_id") @db.Uuid
-  timetableEntryId            String                           @map("timetable_entry_id") @db.Uuid
-  sourceCivilDate             DateTime                         @map("source_civil_date") @db.Date
-  academicCalendarVersionId   String                           @map("academic_calendar_version_id") @db.Uuid
-  timeSlotDefinitionId        String                           @map("time_slot_definition_id") @db.Uuid
-  schoolClassId               String                           @map("school_class_id") @db.Uuid
-  subjectId                   String                           @map("subject_id") @db.Uuid
-  teachingAssignmentId        String                           @map("teaching_assignment_id") @db.Uuid
-  responsibleTeacherUserId    String                           @map("responsible_teacher_user_id") @db.Uuid
-  dispositionType             OperationalLessonDispositionType @map("disposition_type")
-  assignedTeacherUserId       String?                          @map("assigned_teacher_user_id") @db.Uuid
-  eligibilityCheckedAt        DateTime?                        @map("eligibility_checked_at") @db.Timestamptz(3)
-  eligibilityWasActive        Boolean?                         @map("eligibility_was_active")
-  eligibilityWasTeachingStaff Boolean?                         @map("eligibility_was_teaching_staff")
-  eligibilitySameSubject      Boolean?                         @map("eligibility_same_subject")
-  eligibilityStaffSubjectId   String?                          @map("eligibility_staff_subject_id") @db.Uuid
-  note                        String?                          @db.VarChar(500)
-  status                      OperationalOverlayStatus         @default(ACTIVE)
-  createRequestKey            String                           @unique(map: "operational_lesson_dispositions_create_request_key_key") @map("create_request_key") @db.VarChar(200)
-  createRequestFingerprint    String                           @map("create_request_fingerprint") @db.VarChar(128)
-  reversedByUserId            String?                          @map("reversed_by_user_id") @db.Uuid
-  reversedAt                  DateTime?                        @map("reversed_at") @db.Timestamptz(3)
-  reversalReason              String?                          @map("reversal_reason") @db.VarChar(500)
-  reverseRequestKey           String?                          @unique(map: "operational_lesson_dispositions_reverse_request_key_key") @map("reverse_request_key") @db.VarChar(200)
-  reverseRequestFingerprint   String?                          @map("reverse_request_fingerprint") @db.VarChar(128)
-  replacesId                  String?                          @unique(map: "operational_lesson_dispositions_replaces_id_key") @map("replaces_id") @db.Uuid
-  createdByUserId             String                           @map("created_by_user_id") @db.Uuid
-  createdAt                   DateTime                         @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt                   DateTime                         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  timetableVersion         TimetableVersion              @relation("LessonDispositionTimetableVersion", fields: [timetableVersionId, academicYearId, academicCalendarVersionId], references: [id, academicYearId, calendarVersionId], onDelete: Restrict)
-  timetableEntry           TimetableEntry                @relation("LessonDispositionTimetableEntry", fields: [timetableEntryId, timetableVersionId, academicYearId, timeSlotDefinitionId, schoolClassId, subjectId, teachingAssignmentId, responsibleTeacherUserId], references: [id, timetableVersionId, academicYearId, timeSlotDefinitionId, schoolClassId, subjectId, teachingAssignmentId, teacherUserId], onDelete: Restrict)
-  calendarVersion          AcademicCalendarVersion       @relation("LessonDispositionCalendarVersion", fields: [academicCalendarVersionId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
-  assignedTeacher          User?                         @relation("LessonDispositionAssignedTeacher", fields: [assignedTeacherUserId], references: [id], onDelete: Restrict)
-  eligibilityStaffSubject  StaffSubject?                 @relation("LessonDispositionEligibilityStaffSubject", fields: [eligibilityStaffSubjectId, assignedTeacherUserId, subjectId], references: [id, userId, subjectId], onDelete: Restrict)
-  createdBy                User                          @relation("LessonDispositionCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
-  reversedBy               User?                         @relation("LessonDispositionReversedBy", fields: [reversedByUserId], references: [id], onDelete: Restrict)
-  replaces                 OperationalLessonDisposition? @relation("LessonDispositionReplacement", fields: [replacesId], references: [id], onDelete: Restrict)
-  replacedBy               OperationalLessonDisposition? @relation("LessonDispositionReplacement")
-  sourceForMakeupSchedules MakeupTeachingSchedule[]      @relation("MakeupScheduleSourceDisposition")
-  curricularExecutions     CurricularTeachingExecution[] @relation("CurricularExecutionDisposition")
-  historicalImportRows     HistoricalTeachingImportRow[] @relation("HistoricalTeachingImportDisposition")
-
-  @@unique([id, academicYearId, timetableVersionId, timetableEntryId, sourceCivilDate, academicCalendarVersionId, timeSlotDefinitionId, schoolClassId, subjectId, teachingAssignmentId, responsibleTeacherUserId, dispositionType], map: "operational_lesson_dispositions_execution_source_key")
-  @@index([timetableEntryId, sourceCivilDate, status], map: "operational_lesson_dispositions_source_status_idx")
-  @@index([academicYearId, sourceCivilDate], map: "operational_lesson_dispositions_year_date_idx")
-  @@map("operational_lesson_dispositions")
-}
-
-model MakeupTeachingSchedule {
-  id                                String                   @id @default(uuid()) @db.Uuid
-  academicYearId                    String                   @map("academic_year_id") @db.Uuid
-  originalTimetableVersionId        String                   @map("original_timetable_version_id") @db.Uuid
-  originalTimetableEntryId          String                   @map("original_timetable_entry_id") @db.Uuid
-  originalCivilDate                 DateTime                 @map("original_civil_date") @db.Date
-  originalAcademicCalendarVersionId String                   @map("original_academic_calendar_version_id") @db.Uuid
-  originalTimeSlotDefinitionId      String                   @map("original_time_slot_definition_id") @db.Uuid
-  schoolClassId                     String                   @map("school_class_id") @db.Uuid
-  subjectId                         String                   @map("subject_id") @db.Uuid
-  originalTeachingAssignmentId      String                   @map("original_teaching_assignment_id") @db.Uuid
-  responsibleTeacherUserId          String                   @map("responsible_teacher_user_id") @db.Uuid
-  ppctClassAssociationId            String                   @map("ppct_class_association_id") @db.Uuid
-  ppctPlanId                        String                   @map("ppct_plan_id") @db.Uuid
-  ppctVersionId                     String                   @map("ppct_version_id") @db.Uuid
-  ppctItemId                        String                   @map("ppct_item_id") @db.Uuid
-  sourceDispositionId               String?                  @map("source_disposition_id") @db.Uuid
-  targetCivilDate                   DateTime                 @map("target_civil_date") @db.Date
-  targetAcademicCalendarVersionId   String                   @map("target_academic_calendar_version_id") @db.Uuid
-  targetTimeSlotDefinitionId        String                   @map("target_time_slot_definition_id") @db.Uuid
-  scheduledTeacherUserId            String                   @map("scheduled_teacher_user_id") @db.Uuid
-  eligibilityCheckedAt              DateTime                 @map("eligibility_checked_at") @db.Timestamptz(3)
-  eligibilityWasActive              Boolean                  @map("eligibility_was_active")
-  eligibilityWasTeachingStaff       Boolean                  @map("eligibility_was_teaching_staff")
-  eligibilitySameSubject            Boolean                  @map("eligibility_same_subject")
-  eligibilityStaffSubjectId         String                   @map("eligibility_staff_subject_id") @db.Uuid
-  note                              String?                  @db.VarChar(500)
-  status                            OperationalOverlayStatus @default(ACTIVE)
-  createRequestKey                  String                   @unique(map: "makeup_teaching_schedules_create_request_key_key") @map("create_request_key") @db.VarChar(200)
-  createRequestFingerprint          String                   @map("create_request_fingerprint") @db.VarChar(128)
-  reversedByUserId                  String?                  @map("reversed_by_user_id") @db.Uuid
-  reversedAt                        DateTime?                @map("reversed_at") @db.Timestamptz(3)
-  reversalReason                    String?                  @map("reversal_reason") @db.VarChar(500)
-  reverseRequestKey                 String?                  @unique(map: "makeup_teaching_schedules_reverse_request_key_key") @map("reverse_request_key") @db.VarChar(200)
-  reverseRequestFingerprint         String?                  @map("reverse_request_fingerprint") @db.VarChar(128)
-  replacesId                        String?                  @unique(map: "makeup_teaching_schedules_replaces_id_key") @map("replaces_id") @db.Uuid
-  createdByUserId                   String                   @map("created_by_user_id") @db.Uuid
-  createdAt                         DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt                         DateTime                 @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  originalTimetableVersion TimetableVersion              @relation("MakeupScheduleOriginalTimetableVersion", fields: [originalTimetableVersionId, academicYearId, originalAcademicCalendarVersionId], references: [id, academicYearId, calendarVersionId], onDelete: Restrict)
-  originalTimetableEntry   TimetableEntry                @relation("MakeupScheduleOriginalTimetableEntry", fields: [originalTimetableEntryId, originalTimetableVersionId, academicYearId, originalTimeSlotDefinitionId, schoolClassId, subjectId, originalTeachingAssignmentId, responsibleTeacherUserId], references: [id, timetableVersionId, academicYearId, timeSlotDefinitionId, schoolClassId, subjectId, teachingAssignmentId, teacherUserId], onDelete: Restrict)
-  originalCalendarVersion  AcademicCalendarVersion       @relation("MakeupScheduleOriginalCalendarVersion", fields: [originalAcademicCalendarVersionId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
-  ppctAssociation          PpctClassAssociation          @relation("MakeupSchedulePpctAssociation", fields: [ppctClassAssociationId, academicYearId, schoolClassId, subjectId, ppctPlanId, ppctVersionId], references: [id, academicYearId, schoolClassId, subjectId, ppctPlanId, ppctVersionId], onDelete: Restrict)
-  ppctItemRevision         PpctItemRevision              @relation("MakeupSchedulePpctItemRevision", fields: [ppctVersionId, ppctItemId, ppctPlanId], references: [ppctVersionId, ppctItemId, ppctPlanId], onDelete: Restrict)
-  sourceDisposition        OperationalLessonDisposition? @relation("MakeupScheduleSourceDisposition", fields: [sourceDispositionId], references: [id], onDelete: Restrict)
-  targetCalendarVersion    AcademicCalendarVersion       @relation("MakeupScheduleTargetCalendarVersion", fields: [targetAcademicCalendarVersionId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
-  targetTimeSlotDefinition TimeSlotDefinition            @relation("MakeupScheduleTargetTimeSlot", fields: [targetTimeSlotDefinitionId, academicYearId], references: [id, academicYearId], onDelete: Restrict)
-  scheduledTeacher         User                          @relation("MakeupScheduleTeacher", fields: [scheduledTeacherUserId], references: [id], onDelete: Restrict)
-  eligibilityStaffSubject  StaffSubject                  @relation("MakeupScheduleEligibilityStaffSubject", fields: [eligibilityStaffSubjectId, scheduledTeacherUserId, subjectId], references: [id, userId, subjectId], onDelete: Restrict)
-  createdBy                User                          @relation("MakeupScheduleCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
-  reversedBy               User?                         @relation("MakeupScheduleReversedBy", fields: [reversedByUserId], references: [id], onDelete: Restrict)
-  replaces                 MakeupTeachingSchedule?       @relation("MakeupScheduleReplacement", fields: [replacesId], references: [id], onDelete: Restrict)
-  replacedBy               MakeupTeachingSchedule?       @relation("MakeupScheduleReplacement")
-  curricularExecutions     CurricularTeachingExecution[] @relation("CurricularExecutionMakeupSchedule")
-  historicalImportRows     HistoricalTeachingImportRow[] @relation("HistoricalTeachingImportMakeupSchedule")
-
-  @@unique([id, academicYearId, originalTimetableVersionId, originalTimetableEntryId, originalCivilDate, originalAcademicCalendarVersionId, originalTimeSlotDefinitionId, schoolClassId, subjectId, originalTeachingAssignmentId, responsibleTeacherUserId, ppctClassAssociationId, ppctPlanId, ppctVersionId, ppctItemId, targetCivilDate, targetAcademicCalendarVersionId, targetTimeSlotDefinitionId, scheduledTeacherUserId], map: "makeup_teaching_schedules_execution_source_key")
-  @@index([ppctClassAssociationId, ppctVersionId, ppctItemId, status], map: "makeup_teaching_schedules_obligation_status_idx")
-  @@index([academicYearId, targetCivilDate, targetTimeSlotDefinitionId], map: "makeup_teaching_schedules_target_idx")
-  @@map("makeup_teaching_schedules")
-}
-
-model CurricularTeachingExecution {
-  id                                    String                            @id @default(uuid()) @db.Uuid
-  kind                                  CurricularTeachingExecutionKind
-  status                                TeachingExecutionStatus           @default(ACTIVE)
-  academicYearId                        String                            @map("academic_year_id") @db.Uuid
-  schoolClassId                         String                            @map("school_class_id") @db.Uuid
-  subjectId                             String                            @map("subject_id") @db.Uuid
-  sourceNormalOccurrenceKey             String                            @map("source_normal_occurrence_key") @db.VarChar(100)
-  originalTimetableVersionId            String                            @map("original_timetable_version_id") @db.Uuid
-  originalTimetableEntryId              String                            @map("original_timetable_entry_id") @db.Uuid
-  sourceCivilDate                       DateTime                          @map("source_civil_date") @db.Date
-  sourceAcademicCalendarVersionId       String                            @map("source_academic_calendar_version_id") @db.Uuid
-  sourceTimeSlotDefinitionId            String                            @map("source_time_slot_definition_id") @db.Uuid
-  originalTeachingAssignmentId          String                            @map("original_teaching_assignment_id") @db.Uuid
-  responsibleTeacherUserId              String                            @map("responsible_teacher_user_id") @db.Uuid
-  ppctClassAssociationId                String                            @map("ppct_class_association_id") @db.Uuid
-  ppctPlanId                            String                            @map("ppct_plan_id") @db.Uuid
-  ppctVersionId                         String                            @map("ppct_version_id") @db.Uuid
-  ppctItemId                            String                            @map("ppct_item_id") @db.Uuid
-  ppctItemRevisionId                    String                            @map("ppct_item_revision_id") @db.Uuid
-  operationalLessonDispositionId        String?                           @map("operational_lesson_disposition_id") @db.Uuid
-  operationalDispositionType            OperationalLessonDispositionType? @map("operational_disposition_type")
-  makeupTeachingScheduleId              String?                           @map("makeup_teaching_schedule_id") @db.Uuid
-  executionCivilDate                    DateTime                          @map("execution_civil_date") @db.Date
-  executionAcademicCalendarVersionId    String                            @map("execution_academic_calendar_version_id") @db.Uuid
-  executionTimeSlotDefinitionId         String                            @map("execution_time_slot_definition_id") @db.Uuid
-  executionAcademicWeekId               String                            @map("execution_academic_week_id") @db.Uuid
-  executionAcademicWeekSegmentId        String                            @map("execution_academic_week_segment_id") @db.Uuid
-  actualTeacherUserId                   String                            @map("actual_teacher_user_id") @db.Uuid
-  schoolClassCodeSnapshot               String                            @map("school_class_code_snapshot") @db.VarChar(50)
-  schoolClassNameSnapshot               String                            @map("school_class_name_snapshot") @db.VarChar(150)
-  subjectCodeSnapshot                   String                            @map("subject_code_snapshot") @db.VarChar(50)
-  subjectNameSnapshot                   String                            @map("subject_name_snapshot") @db.VarChar(150)
-  responsibleTeacherDisplayNameSnapshot String                            @map("responsible_teacher_display_name_snapshot") @db.VarChar(150)
-  actualTeacherDisplayNameSnapshot      String                            @map("actual_teacher_display_name_snapshot") @db.VarChar(150)
-  note                                  String?                           @db.VarChar(500)
-  createRequestKey                      String                            @unique(map: "curricular_exec_create_request_key_key") @map("create_request_key") @db.VarChar(200)
-  createRequestFingerprint              String                            @map("create_request_fingerprint") @db.VarChar(128)
-  reversedByUserId                      String?                           @map("reversed_by_user_id") @db.Uuid
-  reversedAt                            DateTime?                         @map("reversed_at") @db.Timestamptz(3)
-  reversalReason                        String?                           @map("reversal_reason") @db.VarChar(500)
-  reverseRequestKey                     String?                           @unique(map: "curricular_exec_reverse_request_key_key") @map("reverse_request_key") @db.VarChar(200)
-  reverseRequestFingerprint             String?                           @map("reverse_request_fingerprint") @db.VarChar(128)
-  replacesId                            String?                           @unique(map: "curricular_exec_replaces_id_key") @map("replaces_id") @db.Uuid
-  createdByUserId                       String                            @map("created_by_user_id") @db.Uuid
-  createdAt                             DateTime                          @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt                             DateTime                          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  academicYear             AcademicYear                  @relation(fields: [academicYearId], references: [id], onDelete: Restrict, map: "curricular_exec_academic_year_fkey")
-  originalTimetableVersion TimetableVersion              @relation("CurricularExecutionOriginalTimetableVersion", fields: [originalTimetableVersionId, academicYearId, sourceAcademicCalendarVersionId], references: [id, academicYearId, calendarVersionId], onDelete: Restrict, map: "curricular_exec_original_timetable_version_fkey")
-  originalTimetableEntry   TimetableEntry                @relation("CurricularExecutionOriginalTimetableEntry", fields: [originalTimetableEntryId, originalTimetableVersionId, academicYearId, sourceTimeSlotDefinitionId, schoolClassId, subjectId, originalTeachingAssignmentId, responsibleTeacherUserId], references: [id, timetableVersionId, academicYearId, timeSlotDefinitionId, schoolClassId, subjectId, teachingAssignmentId, teacherUserId], onDelete: Restrict, map: "curricular_exec_original_timetable_entry_fkey")
-  ppctAssociation          PpctClassAssociation          @relation("CurricularExecutionPpctAssociation", fields: [ppctClassAssociationId, academicYearId, schoolClassId, subjectId, ppctPlanId, ppctVersionId], references: [id, academicYearId, schoolClassId, subjectId, ppctPlanId, ppctVersionId], onDelete: Restrict, map: "curricular_exec_ppct_association_fkey")
-  ppctItemRevision         PpctItemRevision              @relation("CurricularExecutionPpctRevision", fields: [ppctItemRevisionId, ppctVersionId, ppctItemId, ppctPlanId], references: [id, ppctVersionId, ppctItemId, ppctPlanId], onDelete: Restrict, map: "curricular_exec_ppct_revision_fkey")
-  executionCalendar        AcademicCalendarVersion       @relation("CurricularExecutionCalendar", fields: [executionAcademicCalendarVersionId, academicYearId], references: [id, academicYearId], onDelete: Restrict, map: "curricular_exec_calendar_year_fkey")
-  executionTimeSlot        TimeSlotDefinition            @relation("CurricularExecutionTimeSlot", fields: [executionTimeSlotDefinitionId, academicYearId], references: [id, academicYearId], onDelete: Restrict, map: "curricular_exec_slot_year_fkey")
-  executionWeek            AcademicWeek                  @relation("CurricularExecutionWeek", fields: [executionAcademicWeekId, executionAcademicCalendarVersionId], references: [id, calendarVersionId], onDelete: Restrict, map: "curricular_exec_week_calendar_fkey")
-  executionWeekSegment     AcademicWeekSegment           @relation("CurricularExecutionWeekSegment", fields: [executionAcademicWeekSegmentId, executionAcademicWeekId, executionAcademicCalendarVersionId], references: [id, academicWeekId, calendarVersionId], onDelete: Restrict, map: "curricular_exec_segment_week_calendar_fkey")
-  operationalDisposition   OperationalLessonDisposition? @relation("CurricularExecutionDisposition", fields: [operationalLessonDispositionId, academicYearId, originalTimetableVersionId, originalTimetableEntryId, sourceCivilDate, sourceAcademicCalendarVersionId, sourceTimeSlotDefinitionId, schoolClassId, subjectId, originalTeachingAssignmentId, responsibleTeacherUserId, operationalDispositionType], references: [id, academicYearId, timetableVersionId, timetableEntryId, sourceCivilDate, academicCalendarVersionId, timeSlotDefinitionId, schoolClassId, subjectId, teachingAssignmentId, responsibleTeacherUserId, dispositionType], onDelete: Restrict, map: "curricular_exec_disposition_source_fkey")
-  makeupSchedule           MakeupTeachingSchedule?       @relation("CurricularExecutionMakeupSchedule", fields: [makeupTeachingScheduleId, academicYearId, originalTimetableVersionId, originalTimetableEntryId, sourceCivilDate, sourceAcademicCalendarVersionId, sourceTimeSlotDefinitionId, schoolClassId, subjectId, originalTeachingAssignmentId, responsibleTeacherUserId, ppctClassAssociationId, ppctPlanId, ppctVersionId, ppctItemId, executionCivilDate, executionAcademicCalendarVersionId, executionTimeSlotDefinitionId, actualTeacherUserId], references: [id, academicYearId, originalTimetableVersionId, originalTimetableEntryId, originalCivilDate, originalAcademicCalendarVersionId, originalTimeSlotDefinitionId, schoolClassId, subjectId, originalTeachingAssignmentId, responsibleTeacherUserId, ppctClassAssociationId, ppctPlanId, ppctVersionId, ppctItemId, targetCivilDate, targetAcademicCalendarVersionId, targetTimeSlotDefinitionId, scheduledTeacherUserId], onDelete: Restrict, map: "curricular_exec_makeup_schedule_fkey")
-  responsibleTeacher       User                          @relation("CurricularExecutionResponsibleTeacher", fields: [responsibleTeacherUserId], references: [id], onDelete: Restrict, map: "curricular_exec_responsible_teacher_fkey")
-  actualTeacher            User                          @relation("CurricularExecutionActualTeacher", fields: [actualTeacherUserId], references: [id], onDelete: Restrict, map: "curricular_exec_actual_teacher_fkey")
-  createdBy                User                          @relation("CurricularExecutionCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict, map: "curricular_exec_created_by_fkey")
-  reversedBy               User?                         @relation("CurricularExecutionReversedBy", fields: [reversedByUserId], references: [id], onDelete: Restrict, map: "curricular_exec_reversed_by_fkey")
-  replaces                 CurricularTeachingExecution?  @relation("CurricularExecutionReplacement", fields: [replacesId, academicYearId, schoolClassId, subjectId, originalTimetableEntryId, sourceCivilDate, ppctClassAssociationId, ppctPlanId, ppctVersionId, ppctItemId], references: [id, academicYearId, schoolClassId, subjectId, originalTimetableEntryId, sourceCivilDate, ppctClassAssociationId, ppctPlanId, ppctVersionId, ppctItemId], onDelete: Restrict, map: "curricular_exec_replaces_provenance_fkey")
-  replacedBy               CurricularTeachingExecution?  @relation("CurricularExecutionReplacement")
-  historicalImportRow       HistoricalTeachingImportRow?   @relation("HistoricalTeachingImportExecution")
-
-  @@unique([id, academicYearId, schoolClassId, subjectId, originalTimetableEntryId, sourceCivilDate, ppctClassAssociationId, ppctPlanId, ppctVersionId, ppctItemId], map: "curricular_exec_replacement_provenance_key")
-  @@unique([replacesId, academicYearId, schoolClassId, subjectId, originalTimetableEntryId, sourceCivilDate, ppctClassAssociationId, ppctPlanId, ppctVersionId, ppctItemId], map: "curricular_exec_replacement_fk_key")
-  @@index([academicYearId, schoolClassId, subjectId, sourceCivilDate], map: "curricular_exec_stream_source_idx")
-  @@map("curricular_teaching_executions")
-}
-
-model HistoricalTeachingImportBatch {
-  id                              String   @id @default(uuid()) @db.Uuid
-  academicYearId                  String   @map("academic_year_id") @db.Uuid
-  profileVersion                  String   @default("HISTORICAL_TEACHING_V1") @map("profile_version") @db.VarChar(50)
-  sourceSha256                    String   @map("source_sha256") @db.VarChar(64)
-  operationalStartPolicyVersionId String   @map("operational_start_policy_version_id") @db.Uuid
-  operationalStartDate            DateTime @map("operational_start_date") @db.Date
-  requestKey                      String   @unique(map: "historical_teaching_import_batches_request_key_key") @map("request_key") @db.VarChar(200)
-  requestFingerprint              String   @map("request_fingerprint") @db.VarChar(64)
-  confirmedByUserId               String   @map("confirmed_by_user_id") @db.Uuid
-  confirmedAt                     DateTime @default(now()) @map("confirmed_at") @db.Timestamptz(3)
-  createdAt                       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  academicYear           AcademicYear          @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
-  operationalStartPolicy BusinessPolicyVersion @relation("HistoricalTeachingImportOperationalStartPolicy", fields: [operationalStartPolicyVersionId], references: [id], onDelete: Restrict)
-  confirmedBy            User                  @relation("HistoricalTeachingImportConfirmedBy", fields: [confirmedByUserId], references: [id], onDelete: Restrict)
-  rows                   HistoricalTeachingImportRow[]
-
-  @@index([academicYearId, confirmedAt], map: "historical_teaching_import_batches_year_confirmed_idx")
-  @@map("historical_teaching_import_batches")
-}
-
-model HistoricalTeachingImportRow {
-  id                            String                        @id @default(uuid()) @db.Uuid
-  batchId                       String                        @map("batch_id") @db.Uuid
-  rowNumber                     Int                           @map("row_number")
-  rowHash                       String                        @map("row_hash") @db.VarChar(64)
-  kind                          HistoricalTeachingImportKind
-  schoolClassCode               String                        @map("school_class_code") @db.VarChar(50)
-  subjectCode                   String                        @map("subject_code") @db.VarChar(50)
-  sourceCivilDate               DateTime                      @map("source_civil_date") @db.Date
-  sourceSession                 TimeSlotSession               @map("source_session")
-  sourceOrdinal                 Int                           @map("source_ordinal")
-  actualTeacherStaffCode        String                        @map("actual_teacher_staff_code") @db.VarChar(50)
-  executionCivilDate            DateTime                      @map("execution_civil_date") @db.Date
-  executionSession              TimeSlotSession               @map("execution_session")
-  executionOrdinal              Int                           @map("execution_ordinal")
-  note                          String?                       @db.VarChar(500)
-  curricularTeachingExecutionId String                        @unique(map: "historical_teaching_import_rows_execution_id_key") @map("curricular_teaching_execution_id") @db.Uuid
-  operationalLessonDispositionId String?                      @map("operational_lesson_disposition_id") @db.Uuid
-  makeupTeachingScheduleId      String?                       @map("makeup_teaching_schedule_id") @db.Uuid
-  ownsOperationalLessonDisposition Boolean                    @default(false) @map("owns_operational_lesson_disposition")
-  ownsMakeupTeachingSchedule    Boolean                       @default(false) @map("owns_makeup_teaching_schedule")
-  createdAt                     DateTime                      @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  batch                 HistoricalTeachingImportBatch  @relation(fields: [batchId], references: [id], onDelete: Restrict)
-  execution             CurricularTeachingExecution    @relation("HistoricalTeachingImportExecution", fields: [curricularTeachingExecutionId], references: [id], onDelete: Restrict)
-  operationalDisposition OperationalLessonDisposition? @relation("HistoricalTeachingImportDisposition", fields: [operationalLessonDispositionId], references: [id], onDelete: Restrict)
-  makeupSchedule         MakeupTeachingSchedule?       @relation("HistoricalTeachingImportMakeupSchedule", fields: [makeupTeachingScheduleId], references: [id], onDelete: Restrict)
-
-  @@unique([batchId, rowNumber], map: "historical_teaching_import_rows_batch_row_key")
-  @@unique([batchId, rowHash], map: "historical_teaching_import_rows_batch_hash_key")
-  @@index([sourceCivilDate, schoolClassCode, subjectCode], map: "historical_teaching_import_rows_source_idx")
-  @@map("historical_teaching_import_rows")
-}
-
-model SpecialActivityParticipationExecution {
-  id                                 String                  @id @default(uuid()) @db.Uuid
-  status                             TeachingExecutionStatus @default(ACTIVE)
-  specialActivityId                  String                  @map("special_activity_id") @db.Uuid
-  specialActivityStaffingId          String                  @map("special_activity_staffing_id") @db.Uuid
-  specialActivityTimeSlotId          String                  @map("special_activity_time_slot_id") @db.Uuid
-  academicYearId                     String                  @map("academic_year_id") @db.Uuid
-  executionCivilDate                 DateTime                @map("execution_civil_date") @db.Date
-  executionAcademicCalendarVersionId String                  @map("execution_academic_calendar_version_id") @db.Uuid
-  executionTimeSlotDefinitionId      String                  @map("execution_time_slot_definition_id") @db.Uuid
-  executionAcademicWeekId            String?                 @map("execution_academic_week_id") @db.Uuid
-  executionAcademicWeekSegmentId     String?                 @map("execution_academic_week_segment_id") @db.Uuid
-  actualTeacherUserId                String                  @map("actual_teacher_user_id") @db.Uuid
-  activityTitleSnapshot              String                  @map("activity_title_snapshot") @db.VarChar(200)
-  actualTeacherDisplayNameSnapshot   String                  @map("actual_teacher_display_name_snapshot") @db.VarChar(150)
-  createRequestKey                   String                  @unique(map: "activity_participation_create_request_key_key") @map("create_request_key") @db.VarChar(200)
-  createRequestFingerprint           String                  @map("create_request_fingerprint") @db.VarChar(128)
-  reversedByUserId                   String?                 @map("reversed_by_user_id") @db.Uuid
-  reversedAt                         DateTime?               @map("reversed_at") @db.Timestamptz(3)
-  reversalReason                     String?                 @map("reversal_reason") @db.VarChar(500)
-  reverseRequestKey                  String?                 @unique(map: "activity_participation_reverse_request_key_key") @map("reverse_request_key") @db.VarChar(200)
-  reverseRequestFingerprint          String?                 @map("reverse_request_fingerprint") @db.VarChar(128)
-  replacesId                         String?                 @unique(map: "activity_participation_replaces_id_key") @map("replaces_id") @db.Uuid
-  createdByUserId                    String                  @map("created_by_user_id") @db.Uuid
-  createdAt                          DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt                          DateTime                @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  academicYear            AcademicYear                           @relation(fields: [academicYearId], references: [id], onDelete: Restrict, map: "activity_exec_academic_year_fkey")
-  specialActivity         SpecialActivity                        @relation("ActivityExecutionActivity", fields: [specialActivityId, academicYearId, executionAcademicCalendarVersionId, executionCivilDate], references: [id, academicYearId, academicCalendarVersionId, civilDate], onDelete: Restrict, map: "activity_exec_activity_source_fkey")
-  specialActivitySlot     SpecialActivityTimeSlot                @relation("ActivityExecutionTimeSlotChild", fields: [specialActivityTimeSlotId, specialActivityId, academicYearId, executionTimeSlotDefinitionId], references: [id, specialActivityId, academicYearId, timeSlotDefinitionId], onDelete: Restrict, map: "activity_exec_slot_source_fkey")
-  specialActivityStaffing SpecialActivityStaffing                @relation("ActivityExecutionStaffing", fields: [specialActivityStaffingId, specialActivityId, actualTeacherUserId], references: [id, specialActivityId, scheduledTeacherUserId], onDelete: Restrict, map: "activity_exec_staffing_source_fkey")
-  executionCalendar       AcademicCalendarVersion                @relation("ActivityExecutionCalendar", fields: [executionAcademicCalendarVersionId, academicYearId], references: [id, academicYearId], onDelete: Restrict, map: "activity_exec_calendar_year_fkey")
-  executionTimeSlot       TimeSlotDefinition                     @relation("ActivityExecutionTimeSlot", fields: [executionTimeSlotDefinitionId, academicYearId], references: [id, academicYearId], onDelete: Restrict, map: "activity_exec_slot_year_fkey")
-  executionWeek           AcademicWeek?                          @relation("ActivityExecutionWeek", fields: [executionAcademicWeekId, executionAcademicCalendarVersionId], references: [id, calendarVersionId], onDelete: Restrict, map: "activity_exec_week_calendar_fkey")
-  executionWeekSegment    AcademicWeekSegment?                   @relation("ActivityExecutionWeekSegment", fields: [executionAcademicWeekSegmentId, executionAcademicWeekId, executionAcademicCalendarVersionId], references: [id, academicWeekId, calendarVersionId], onDelete: Restrict, map: "activity_exec_segment_week_calendar_fkey")
-  actualTeacher           User                                   @relation("ActivityExecutionActualTeacher", fields: [actualTeacherUserId], references: [id], onDelete: Restrict, map: "activity_exec_actual_teacher_fkey")
-  createdBy               User                                   @relation("ActivityExecutionCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict, map: "activity_exec_created_by_fkey")
-  reversedBy              User?                                  @relation("ActivityExecutionReversedBy", fields: [reversedByUserId], references: [id], onDelete: Restrict, map: "activity_exec_reversed_by_fkey")
-  replaces                SpecialActivityParticipationExecution? @relation("ActivityExecutionReplacement", fields: [replacesId, specialActivityId, specialActivityStaffingId, specialActivityTimeSlotId], references: [id, specialActivityId, specialActivityStaffingId, specialActivityTimeSlotId], onDelete: Restrict, map: "activity_exec_replaces_provenance_fkey")
-  replacedBy              SpecialActivityParticipationExecution? @relation("ActivityExecutionReplacement")
-
-  @@unique([id, specialActivityId, specialActivityStaffingId, specialActivityTimeSlotId], map: "activity_participation_replacement_provenance_key")
-  @@unique([replacesId, specialActivityId, specialActivityStaffingId, specialActivityTimeSlotId], map: "activity_participation_replacement_fk_key")
-  @@index([academicYearId, executionCivilDate], map: "activity_participation_year_date_idx")
-  @@map("special_activity_participation_executions")
-}
-
-model ReportingStatementSeries {
-  id               String   @id @default(uuid()) @db.Uuid
-  statementProfile String   @map("statement_profile") @db.VarChar(100)
-  submitterUserId  String   @map("submitter_user_id") @db.Uuid
-  academicYearId   String   @map("academic_year_id") @db.Uuid
-  fromCivilDate    DateTime @map("from_civil_date") @db.Date
-  toCivilDate      DateTime @map("to_civil_date") @db.Date
-  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  submitter    User                         @relation("ReportingStatementSeriesSubmitter", fields: [submitterUserId], references: [id], onDelete: Restrict, map: "reporting_statement_series_submitter_fkey")
-  academicYear AcademicYear                 @relation(fields: [academicYearId], references: [id], onDelete: Restrict, map: "reporting_statement_series_academic_year_fkey")
-  revisions    ReportingStatementRevision[]
-  commands     ReportingStatementCommand[]
-  histories    ReportingStatementHistory[]
-
-  @@unique([statementProfile, submitterUserId, academicYearId, fromCivilDate, toCivilDate], map: "reporting_statement_series_logical_key")
-  @@map("reporting_statement_series")
-}
-
-model ReportingStatementRevision {
-  id                           String   @id @default(uuid()) @db.Uuid
-  seriesId                     String   @map("series_id") @db.Uuid
-  predecessorRevisionId        String?  @unique(map: "reporting_statement_revisions_predecessor_revision_id_key") @map("predecessor_revision_id") @db.Uuid
-  supersedesRevisionId         String?  @map("supersedes_revision_id") @db.Uuid
-  snapshotProfile              String   @map("snapshot_profile") @db.VarChar(100)
-  serializerVersion            String   @map("serializer_version") @db.VarChar(100)
-  canonicalSnapshotJson        String   @map("canonical_snapshot_json") @db.Text
-  semanticHash                 String   @map("semantic_hash") @db.Char(64)
-  asOfInstant                  DateTime @map("as_of_instant") @db.Timestamptz(3)
-  submitterDisplayNameSnapshot String?  @map("submitter_display_name_snapshot") @db.VarChar(150)
-  submitterStaffCodeSnapshot   String?  @map("submitter_staff_code_snapshot") @db.VarChar(50)
-  submittedAt                  DateTime @default(now()) @map("submitted_at") @db.Timestamptz(3)
-
-  series                ReportingStatementSeries            @relation(fields: [seriesId], references: [id], onDelete: Restrict, map: "reporting_statement_revision_series_fkey")
-  predecessor           ReportingStatementRevision?         @relation("ReportingStatementRevisionPredecessor", fields: [predecessorRevisionId, seriesId], references: [id, seriesId], onDelete: Restrict, map: "reporting_statement_revision_predecessor_fkey")
-  predecessorSuccessors ReportingStatementRevision[]        @relation("ReportingStatementRevisionPredecessor")
-  supersedes            ReportingStatementRevision?         @relation("ReportingStatementRevisionSupersedes", fields: [supersedesRevisionId, seriesId], references: [id, seriesId], onDelete: Restrict, map: "reporting_statement_revision_supersedes_fkey")
-  supersededBy          ReportingStatementRevision[]        @relation("ReportingStatementRevisionSupersedes")
-  state                 ReportingStatementRevisionState?
-  subjects              ReportingStatementRevisionSubject[]
-  commandTargets        ReportingStatementCommand[]         @relation("ReportingStatementCommandTargetRevision")
-  commandResults        ReportingStatementCommand[]         @relation("ReportingStatementCommandResultRevision")
-  historyEntries        ReportingStatementHistory[]         @relation("ReportingStatementHistoryRevision")
-  causedHistoryEntries  ReportingStatementHistory[]         @relation("ReportingStatementHistoryCausedByRevision")
-
-  @@unique([id, seriesId], map: "reporting_statement_revisions_id_series_id_key")
-  @@map("reporting_statement_revisions")
-}
-
-model ReportingStatementRevisionState {
-  revisionId     String                           @id @map("revision_id") @db.Uuid
-  seriesId       String                           @map("series_id") @db.Uuid
-  lifecycleState ReportingStatementLifecycleState @map("lifecycle_state")
-  lifecycleToken String                           @map("lifecycle_token") @db.Uuid
-  updatedAt      DateTime                         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  revision ReportingStatementRevision @relation(fields: [revisionId, seriesId], references: [id, seriesId], onDelete: Restrict, map: "reporting_statement_revision_state_revision_fkey")
-
-  @@unique([revisionId, seriesId], map: "reporting_statement_revision_states_revision_id_series_id_key")
-  @@index([seriesId], map: "reporting_statement_revision_states_series_id_idx")
-  @@map("reporting_statement_revision_states")
-}
-
-model ReportingStatementRevisionSubject {
-  revisionId String   @map("revision_id") @db.Uuid
-  subjectId  String   @map("subject_id") @db.Uuid
-  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  revision ReportingStatementRevision @relation(fields: [revisionId], references: [id], onDelete: Restrict, map: "reporting_statement_revision_subject_revision_fkey")
-  subject  Subject                    @relation(fields: [subjectId], references: [id], onDelete: Restrict, map: "reporting_statement_revision_subject_subject_fkey")
-
-  @@id([revisionId, subjectId])
-  @@map("reporting_statement_revision_subjects")
-}
-
-model ReportingStatementCommand {
-  id                    String                           @id @default(uuid()) @db.Uuid
-  commandType           ReportingStatementCommandType    @map("command_type")
-  actorUserId           String                           @map("actor_user_id") @db.Uuid
-  requestKey            String                           @map("request_key") @db.VarChar(200)
-  requestFingerprint    String                           @map("request_fingerprint") @db.VarChar(128)
-  seriesId              String                           @map("series_id") @db.Uuid
-  targetRevisionId      String?                          @map("target_revision_id") @db.Uuid
-  resultRevisionId      String                           @map("result_revision_id") @db.Uuid
-  resultLifecycleState  ReportingStatementLifecycleState @map("result_lifecycle_state")
-  resultLifecycleToken  String                           @map("result_lifecycle_token") @db.Uuid
-  submissionAsOfInstant DateTime?                        @map("submission_as_of_instant") @db.Timestamptz(3)
-  acceptedAt            DateTime                         @default(now()) @map("accepted_at") @db.Timestamptz(3)
-
-  actor          User                        @relation("ReportingStatementCommandActor", fields: [actorUserId], references: [id], onDelete: Restrict, map: "reporting_statement_command_actor_fkey")
-  series         ReportingStatementSeries    @relation(fields: [seriesId], references: [id], onDelete: Restrict, map: "reporting_statement_command_series_fkey")
-  targetRevision ReportingStatementRevision? @relation("ReportingStatementCommandTargetRevision", fields: [targetRevisionId, seriesId], references: [id, seriesId], onDelete: Restrict, map: "reporting_statement_command_target_revision_fkey")
-  resultRevision ReportingStatementRevision  @relation("ReportingStatementCommandResultRevision", fields: [resultRevisionId, seriesId], references: [id, seriesId], onDelete: Restrict, map: "reporting_statement_command_result_revision_fkey")
-  histories      ReportingStatementHistory[]
-
-  @@unique([id, seriesId], map: "reporting_statement_commands_id_series_id_key")
-  @@unique([actorUserId, commandType, requestKey], map: "reporting_statement_commands_actor_type_request_key")
-  @@index([seriesId], map: "reporting_statement_commands_series_id_idx")
-  @@map("reporting_statement_commands")
-}
-
-model ReportingStatementHistory {
-  id                       String                            @id @default(uuid()) @db.Uuid
-  seriesId                 String                            @map("series_id") @db.Uuid
-  revisionId               String                            @map("revision_id") @db.Uuid
-  eventType                ReportingStatementHistoryEvent    @map("event_type")
-  stateBefore              ReportingStatementLifecycleState? @map("state_before")
-  stateAfter               ReportingStatementLifecycleState  @map("state_after")
-  actorUserId              String                            @map("actor_user_id") @db.Uuid
-  actorDisplayNameSnapshot String?                           @map("actor_display_name_snapshot") @db.VarChar(150)
-  actorStaffCodeSnapshot   String?                           @map("actor_staff_code_snapshot") @db.VarChar(50)
-  commandId                String                            @map("command_id") @db.Uuid
-  causedByRevisionId       String?                           @map("caused_by_revision_id") @db.Uuid
-  lifecycleTokenBefore     String?                           @map("lifecycle_token_before") @db.Uuid
-  lifecycleTokenAfter      String                            @map("lifecycle_token_after") @db.Uuid
-  submissionAsOfInstant    DateTime?                         @map("submission_as_of_instant") @db.Timestamptz(3)
-  createdAt                DateTime                          @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  series           ReportingStatementSeries    @relation(fields: [seriesId], references: [id], onDelete: Restrict, map: "reporting_statement_history_series_fkey")
-  revision         ReportingStatementRevision  @relation("ReportingStatementHistoryRevision", fields: [revisionId, seriesId], references: [id, seriesId], onDelete: Restrict, map: "reporting_statement_history_revision_fkey")
-  actor            User                        @relation("ReportingStatementHistoryActor", fields: [actorUserId], references: [id], onDelete: Restrict, map: "reporting_statement_history_actor_fkey")
-  command          ReportingStatementCommand   @relation(fields: [commandId, seriesId], references: [id, seriesId], onDelete: Restrict, map: "reporting_statement_history_command_fkey")
-  causedByRevision ReportingStatementRevision? @relation("ReportingStatementHistoryCausedByRevision", fields: [causedByRevisionId, seriesId], references: [id, seriesId], onDelete: Restrict, map: "reporting_statement_history_caused_by_revision_fkey")
-
-  @@index([seriesId, createdAt], map: "reporting_statement_histories_series_created_at_idx")
-  @@index([revisionId], map: "reporting_statement_histories_revision_id_idx")
-  @@map("reporting_statement_histories")
-}
-
-model ProgrammeMaster {
-  id              String        @id @default(uuid()) @db.Uuid
-  academicYearId  String        @map("academic_year_id") @db.Uuid
-  kind            ProgrammeKind
-  gradeLevel      Int?          @map("grade_level")
-  createdByUserId String        @map("created_by_user_id") @db.Uuid
-  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt       DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  @@unique([id, academicYearId], map: "programme_masters_id_academic_year_id_key")
-  @@index([academicYearId, kind, gradeLevel], map: "programme_masters_year_kind_idx")
-  @@map("programme_masters")
-}
-
-model ProgrammePlanVersion {
-  id                   String                     @id @default(uuid()) @db.Uuid
-  programmeMasterId    String                     @map("programme_master_id") @db.Uuid
-  versionNumber        Int                        @map("version_number")
-  status               ProgrammePlanVersionStatus @default(DRAFT)
-  draftRevision        Int                        @default(1) @map("draft_revision")
-  predecessorVersionId String?                    @map("predecessor_version_id") @db.Uuid
-  changeReason         String?                    @map("change_reason") @db.Text
-  createdByUserId      String                     @map("created_by_user_id") @db.Uuid
-  publishedByUserId    String?                    @map("published_by_user_id") @db.Uuid
-  publishedAt          DateTime?                  @map("published_at") @db.Timestamptz(3)
-  supersededByUserId   String?                    @map("superseded_by_user_id") @db.Uuid
-  supersededAt         DateTime?                  @map("superseded_at") @db.Timestamptz(3)
-  createdAt            DateTime                   @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt            DateTime                   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  @@unique([programmeMasterId, versionNumber], map: "programme_plan_versions_master_version_key")
-  @@unique([id, programmeMasterId], map: "programme_plan_versions_id_master_key")
-  @@index([programmeMasterId, status, versionNumber], map: "programme_plan_versions_master_status_idx")
-  @@map("programme_plan_versions")
-}
-
-model ProgrammeTopicItem {
-  id                    String   @id @default(uuid()) @db.Uuid
-  programmePlanVersionId String   @map("programme_plan_version_id") @db.Uuid
-  sequence              Int
-  title                 String   @db.VarChar(500)
-  requiredPeriods       Int      @map("required_periods")
-  guidelineWeekFrom     Int?     @map("guideline_week_from")
-  guidelineWeekTo       Int?     @map("guideline_week_to")
-  guidelineSegmentLabel String?  @map("guideline_segment_label") @db.VarChar(100)
-  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt             DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  @@unique([programmePlanVersionId, sequence], map: "programme_topic_items_version_sequence_key")
-  @@unique([id, programmePlanVersionId], map: "programme_topic_items_id_version_key")
-  @@index([programmePlanVersionId, sequence], map: "programme_topic_items_version_idx")
-  @@map("programme_topic_items")
-}
-
-model PlannedProgrammeOccurrence {
-  id                     String                    @id @default(uuid()) @db.Uuid
-  programmeMasterId      String                    @map("programme_master_id") @db.Uuid
-  programmePlanVersionId String                    @map("programme_plan_version_id") @db.Uuid
-  programmeTopicItemId   String                    @map("programme_topic_item_id") @db.Uuid
-  academicYearId         String                    @map("academic_year_id") @db.Uuid
-  civilDate              DateTime                  @map("civil_date") @db.Date
-  mode                   ProgrammeOccurrenceMode
-  gradeLevel             Int?                      @map("grade_level")
-  schoolClassId          String?                   @map("school_class_id") @db.Uuid
-  status                 ProgrammeOccurrenceStatus @default(DRAFT)
-  draftRevision          Int                       @default(1) @map("draft_revision")
-  note                   String?                   @db.VarChar(500)
-  replacesOccurrenceId   String?                   @map("replaces_occurrence_id") @db.Uuid
-  changeReason           String?                   @map("change_reason") @db.Text
-  createdByUserId        String                    @map("created_by_user_id") @db.Uuid
-  publishedByUserId      String?                   @map("published_by_user_id") @db.Uuid
-  publishedAt            DateTime?                 @map("published_at") @db.Timestamptz(3)
-  supersededByUserId     String?                   @map("superseded_by_user_id") @db.Uuid
-  supersededAt           DateTime?                 @map("superseded_at") @db.Timestamptz(3)
-  createdAt              DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt              DateTime                  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  @@unique([id, academicYearId], map: "planned_programme_occurrences_id_year_key")
-  @@unique([id, programmeMasterId], map: "planned_programme_occurrences_id_master_key")
-  @@index([programmeMasterId, civilDate, status], map: "planned_programme_occurrences_master_date_status_idx")
-  @@index([academicYearId, civilDate, mode], map: "planned_programme_occurrences_year_date_mode_idx")
-  @@index([programmePlanVersionId, programmeTopicItemId], map: "planned_programme_occurrences_plan_topic_idx")
-  @@map("planned_programme_occurrences")
-}
-
-model PlannedOccurrenceSlot {
-  id                           String   @id @default(uuid()) @db.Uuid
-  plannedProgrammeOccurrenceId String   @map("planned_programme_occurrence_id") @db.Uuid
-  academicYearId               String   @map("academic_year_id") @db.Uuid
-  timeSlotDefinitionId         String   @map("time_slot_definition_id") @db.Uuid
-  createdAt                    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  @@unique([plannedProgrammeOccurrenceId, timeSlotDefinitionId], map: "planned_occurrence_slots_occurrence_slot_key")
-  @@unique([id, plannedProgrammeOccurrenceId], map: "planned_occurrence_slots_id_occurrence_key")
-  @@index([academicYearId, timeSlotDefinitionId], map: "planned_occurrence_slots_year_slot_idx")
-  @@map("planned_occurrence_slots")
-}
-
-model PlannedSlotStaffing {
-  id                      String   @id @default(uuid()) @db.Uuid
-  plannedOccurrenceSlotId String   @map("planned_occurrence_slot_id") @db.Uuid
-  teacherUserId           String   @map("teacher_user_id") @db.Uuid
-  createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  @@unique([plannedOccurrenceSlotId, teacherUserId], map: "planned_slot_staffing_slot_teacher_key")
-  @@index([teacherUserId, plannedOccurrenceSlotId], map: "planned_slot_staffing_teacher_slot_idx")
-  @@map("planned_slot_staffing")
-}
-
-model ProgrammePlanningCommand {
-  id          String   @id @default(uuid()) @db.Uuid
-  actorUserId String   @map("actor_user_id") @db.Uuid
-  commandId   String   @map("command_id") @db.VarChar(100)
-  commandType String   @map("command_type") @db.VarChar(100)
-  fingerprint String   @db.VarChar(128)
-  result      Json     @db.JsonB
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  @@unique([actorUserId, commandId], map: "programme_planning_commands_actor_command_key")
-  @@index([createdAt], map: "programme_planning_commands_created_at_idx")
-  @@map("programme_planning_commands")
-}
-
-model ProgrammeMaterializedActivity {
-  id                           String   @id @default(uuid()) @db.Uuid
-  programmeMasterId            String   @map("programme_master_id") @db.Uuid
-  programmePlanVersionId       String   @map("programme_plan_version_id") @db.Uuid
-  programmeTopicItemId         String   @map("programme_topic_item_id") @db.Uuid
-  plannedProgrammeOccurrenceId  String   @map("planned_programme_occurrence_id") @db.Uuid
-  plannedOccurrenceSlotId      String   @map("planned_occurrence_slot_id") @db.Uuid
-  specialActivityId            String   @unique(map: "programme_materialized_activities_special_activity_id_key") @map("special_activity_id") @db.Uuid
-  homeroomAssignmentId         String?  @map("homeroom_assignment_id") @db.Uuid
-  homeroomTeacherUserId        String?  @map("homeroom_teacher_user_id") @db.Uuid
-  materializedByUserId         String   @map("materialized_by_user_id") @db.Uuid
-  materializedAt               DateTime @default(now()) @map("materialized_at") @db.Timestamptz(3)
-  createdAt                    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt                    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  @@index([plannedProgrammeOccurrenceId], map: "programme_materialized_activities_occurrence_idx")
-  @@index([plannedOccurrenceSlotId], map: "programme_materialized_activities_slot_idx")
-  @@index([programmeMasterId], map: "programme_materialized_activities_master_idx")
-  @@map("programme_materialized_activities")
-}
-
-model ProgrammeOccurrenceAttestation {
-  id                           String                         @id @default(uuid()) @db.Uuid
-  programmeMasterId            String                         @map("programme_master_id") @db.Uuid
-  plannedProgrammeOccurrenceId  String                         @map("planned_programme_occurrence_id") @db.Uuid
-  attestedByUserId             String                         @map("attested_by_user_id") @db.Uuid
-  authorityType                ProgrammeAttestorAuthorityType @map("authority_type")
-  capabilityKey                String                         @map("capability_key") @db.VarChar(100)
-  scope                        String                         @db.VarChar(50)
-  scopeResourceId              String?                        @map("scope_resource_id") @db.Uuid
-  status                       ProgrammeAttestationStatus     @default(ACTIVE)
-  createRequestKey             String                         @map("create_request_key") @db.VarChar(200)
-  createRequestFingerprint     String                         @map("create_request_fingerprint") @db.VarChar(128)
-  attestedAt                   DateTime                       @default(now()) @map("attested_at") @db.Timestamptz(3)
-  reversedByUserId             String?                        @map("reversed_by_user_id") @db.Uuid
-  reversedAt                   DateTime?                      @map("reversed_at") @db.Timestamptz(3)
-  reversalReason               String?                        @map("reversal_reason") @db.VarChar(500)
-  reverseRequestKey            String?                        @map("reverse_request_key") @db.VarChar(200)
-  reverseRequestFingerprint    String?                        @map("reverse_request_fingerprint") @db.VarChar(128)
-  createdAt                    DateTime                       @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt                    DateTime                       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  @@unique([attestedByUserId, createRequestKey], map: "programme_occurrence_attestations_actor_create_key")
-  @@unique([reversedByUserId, reverseRequestKey], map: "programme_occurrence_attestations_actor_reverse_key")
-  @@index([plannedProgrammeOccurrenceId, status], map: "programme_occurrence_attestations_occurrence_status_idx")
-  @@index([programmeMasterId, status], map: "programme_occurrence_attestations_master_status_idx")
-  @@map("programme_occurrence_attestations")
-}
-
-model TelegramLinkChallenge {
-  id         String                  @id @default(uuid()) @db.Uuid
-  userId     String                  @map("user_id") @db.Uuid
-  tokenHash  String                  @unique(map: "telegram_link_challenges_token_hash_key") @map("token_hash") @db.VarChar(64)
-  expiresAt  DateTime                @map("expires_at") @db.Timestamptz(3)
-  status     TelegramChallengeStatus @default(PENDING)
-  consumedAt DateTime?               @map("consumed_at") @db.Timestamptz(3)
-  createdAt  DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt  DateTime                @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  user User @relation("UserTelegramLinkChallenges", fields: [userId], references: [id], onDelete: Restrict)
-
-  @@index([userId, status], map: "telegram_link_challenges_user_status_idx")
-  @@index([expiresAt], map: "telegram_link_challenges_expires_at_idx")
-  @@map("telegram_link_challenges")
-}
-
-model TelegramAccountLink {
-  id             String                    @id @default(uuid()) @db.Uuid
-  userId         String                    @map("user_id") @db.Uuid
-  telegramUserId String                    @map("telegram_user_id") @db.VarChar(64)
-  telegramChatId String                    @map("telegram_chat_id") @db.VarChar(64)
-  status         TelegramAccountLinkStatus @default(ACTIVE)
-  linkedAt       DateTime                  @default(now()) @map("linked_at") @db.Timestamptz(3)
-  revokedAt      DateTime?                 @map("revoked_at") @db.Timestamptz(3)
-  createdAt      DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt      DateTime                  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  user         User                           @relation("UserTelegramAccountLinks", fields: [userId], references: [id], onDelete: Restrict)
-  deliveries   TelegramNotificationDelivery[]
-
-  @@index([userId, status], map: "telegram_account_links_user_status_idx")
-  @@index([telegramUserId], map: "telegram_account_links_telegram_user_idx")
-  @@index([telegramChatId], map: "telegram_account_links_telegram_chat_idx")
-  @@map("telegram_account_links")
-}
-
-model TelegramWebhookReceipt {
-  id          String                       @id @default(uuid()) @db.Uuid
-  updateId    String                       @unique(map: "telegram_webhook_receipts_update_id_key") @map("update_id") @db.VarChar(64)
-  status      TelegramWebhookReceiptStatus
-  receivedAt  DateTime                     @default(now()) @map("received_at") @db.Timestamptz(3)
-  processedAt DateTime?                    @map("processed_at") @db.Timestamptz(3)
-
-  @@index([status], map: "telegram_webhook_receipts_status_idx")
-  @@index([receivedAt], map: "telegram_webhook_receipts_received_at_idx")
-  @@map("telegram_webhook_receipts")
-}
-
-model TelegramNotificationDelivery {
-  id                 String                   @id @default(uuid()) @db.Uuid
-  commandKey         String                   @unique(map: "telegram_notification_deliveries_command_key_key") @map("command_key") @db.VarChar(200)
-  actorUserId        String                   @map("actor_user_id") @db.Uuid
-  requestKey         String?                  @map("request_key") @db.VarChar(100)
-  commandFingerprint String                   @map("command_fingerprint") @db.VarChar(128)
-  accountLinkId      String                   @map("account_link_id") @db.Uuid
-  telegramChatId     String                   @map("telegram_chat_id") @db.VarChar(64)
-  notificationType   TelegramNotificationType @map("notification_type")
-  payloadDigest      String                   @map("payload_digest") @db.VarChar(128)
-  deliveryStatus     TelegramDeliveryStatus   @default(RESERVED) @map("delivery_status")
-  attemptStartedAt   DateTime?                @map("attempt_started_at") @db.Timestamptz(3)
-  providerMessageId  String?                  @map("provider_message_id") @db.VarChar(100)
-  sanitizedErrorCode String?                  @map("sanitized_error_code") @db.VarChar(100)
-  createdAt          DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt          DateTime                 @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-  sentAt             DateTime?                @map("sent_at") @db.Timestamptz(3)
-
-  actorUser   User                @relation("UserTelegramNotificationDeliveries", fields: [actorUserId], references: [id], onDelete: Restrict)
-  accountLink TelegramAccountLink @relation(fields: [accountLinkId], references: [id], onDelete: Restrict)
-
-  @@index([actorUserId, deliveryStatus], map: "telegram_notification_deliveries_actor_status_idx")
-  @@index([accountLinkId, deliveryStatus], map: "telegram_notification_deliveries_link_status_idx")
-  @@index([deliveryStatus, attemptStartedAt], map: "telegram_notification_deliveries_status_attempt_idx")
-  @@map("telegram_notification_deliveries")
-}
-
-enum InAppNotificationCategory {
-  ACTION_REQUIRED
-  INFORMATION
-  SYSTEM
-}
-
-enum InAppNotificationPriority {
-  NORMAL
-  HIGH
-}
-
-enum WebPushDeliveryStatus {
-  PENDING
-  LEASED
-  SENT
-  RETRY_WAIT
-  DEAD
-  INVALID_SUBSCRIPTION
-}
-
-model InAppNotification {
-  id               String                    @id @default(uuid()) @db.Uuid
-  recipientUserId  String                    @map("recipient_user_id") @db.Uuid
-  eventType        String                    @map("event_type") @db.VarChar(64)
-  category         InAppNotificationCategory @map("category")
-  priority         InAppNotificationPriority @default(NORMAL) @map("priority")
-  sourceKind       String                    @map("source_kind") @db.VarChar(64)
-  sourceId         String                    @map("source_id") @db.Uuid
-  sourceVersion    String?                   @map("source_version") @db.VarChar(64)
-  sourceEventId    String                    @map("source_event_id") @db.VarChar(128)
-  dedupeKey        String                    @map("dedupe_key") @db.VarChar(255)
-  title            String                    @map("title") @db.VarChar(255)
-  bodySafe         String                    @map("body_safe") @db.VarChar(1000)
-  actionKey        String?                   @map("action_key") @db.VarChar(64)
-  actionParamsJson Json?                     @map("action_params_json")
-  createdAt        DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
-  readAt           DateTime?                 @map("read_at") @db.Timestamptz(3)
-  resolvedAt       DateTime?                 @map("resolved_at") @db.Timestamptz(3)
-  stateVersion     Int                       @default(1) @map("state_version")
-
-  recipientUser User               @relation("UserInAppNotifications", fields: [recipientUserId], references: [id], onDelete: Restrict)
-  deliveries    WebPushDelivery[]
-
-  @@unique([recipientUserId, dedupeKey], map: "in_app_notifications_recipient_dedupe_key")
-  @@index([recipientUserId, createdAt(sort: Desc), id(sort: Desc)], map: "in_app_notifications_recipient_created_id_idx")
-  @@index([recipientUserId, readAt, createdAt], map: "in_app_notifications_recipient_read_created_idx")
-  @@index([sourceKind, sourceId], map: "in_app_notifications_source_kind_source_id_idx")
-  @@map("in_app_notifications")
-}
-
-model WebPushSubscription {
-  id                 String    @id @default(uuid()) @db.Uuid
-  userId             String    @map("user_id") @db.Uuid
-  authSessionId      String?   @map("auth_session_id") @db.Uuid
-  generation         Int       @default(1)
-  deviceLabel        String?   @map("device_label") @db.VarChar(100)
-  endpointCiphertext String    @map("endpoint_ciphertext") @db.Text
-  endpointDigest     String    @unique(map: "web_push_subscriptions_endpoint_digest_key") @map("endpoint_digest") @db.VarChar(64)
-  p256dhCiphertext   String    @map("p256dh_ciphertext") @db.Text
-  authCiphertext     String    @map("auth_ciphertext") @db.Text
-  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  lastSeenAt         DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
-  revokedAt          DateTime? @map("revoked_at") @db.Timestamptz(3)
-  invalidatedAt      DateTime? @map("invalidated_at") @db.Timestamptz(3)
-  vapidKeyVersion    String?   @map("vapid_key_version") @db.VarChar(32)
-
-  user       User              @relation("UserWebPushSubscriptions", fields: [userId], references: [id], onDelete: Restrict)
-  authSession AuthSession?     @relation(fields: [authSessionId], references: [id], onDelete: Restrict)
-  deliveries WebPushDelivery[]
-
-  @@index([userId, revokedAt, invalidatedAt], map: "web_push_subscriptions_user_status_idx")
-  @@index([authSessionId], map: "web_push_subscriptions_auth_session_idx")
-  @@map("web_push_subscriptions")
-}
-
-model WebPushDelivery {
-  id             String                @id @default(uuid()) @db.Uuid
-  notificationId String                @map("notification_id") @db.Uuid
-  subscriptionId String                @map("subscription_id") @db.Uuid
-  subscriptionGeneration Int           @default(1) @map("subscription_generation")
-  dedupeKey      String                @map("dedupe_key") @db.VarChar(255)
-  payloadVersion Int                   @default(1) @map("payload_version")
-  status         WebPushDeliveryStatus @default(PENDING) @map("status")
-  attemptCount   Int                   @default(0) @map("attempt_count")
-  nextAttemptAt  DateTime              @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
-  leaseOwner     String?               @map("lease_owner") @db.VarChar(100)
-  leaseUntil     DateTime?             @map("lease_until") @db.Timestamptz(3)
-  lastErrorCode  String?               @map("last_error_code") @db.VarChar(100)
-  createdAt      DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt      DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-  sentAt         DateTime?             @map("sent_at") @db.Timestamptz(3)
-
-  notification InAppNotification   @relation(fields: [notificationId], references: [id], onDelete: Restrict)
-  subscription WebPushSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
-
-  @@unique([notificationId, subscriptionId, payloadVersion], map: "web_push_deliveries_notification_sub_version_key")
-  @@index([status, nextAttemptAt], map: "web_push_deliveries_status_next_attempt_idx")
-  @@index([leaseUntil], map: "web_push_deliveries_lease_until_idx")
-  @@map("web_push_deliveries")
-}
-
-// P5-057/B1: inert provenance foundation. No runtime writer, seed or backfill.
-model AuthorizationState {
-  id String @id @db.VarChar(100)
-  epoch BigInt @default(0)
-  lastMutationAt DateTime? @map("last_mutation_at") @db.Timestamptz(3)
-  @@map("authorization_states")
-}
-
-model AccessCommand {
-  id String @id @default(uuid()) @db.Uuid
-  actorUserId String @map("actor_user_id") @db.Uuid
-  targetUserId String @map("target_user_id") @db.Uuid
-  peerUserId String? @map("peer_user_id") @db.Uuid
-  commandType String @map("command_type") @db.VarChar(50)
-  requestKey String @map("request_key") @db.VarChar(200)
-  fingerprint String @db.VarChar(64)
-  effectiveAt DateTime @map("effective_at") @db.Timestamptz(3)
-  result Json @db.JsonB
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  actor User @relation("AccessActor", fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  target User @relation("AccessTarget", fields: [targetUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  peer User? @relation("AccessPeer", fields: [peerUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  appointments RoleAppointment[]
-  sources GrantSource[]
-  sourceRevisions GrantSourceRevision[]
-  projections GrantProjectionRevision[]
-  @@unique([actorUserId, commandType, requestKey], map: "access_commands_actor_type_request_key")
-  @@index([targetUserId])
-  @@index([peerUserId])
-  @@map("access_commands")
-}
-
-model AccessCoordinate {
-  id String @id @default(uuid()) @db.Uuid
-  userId String @map("user_id") @db.Uuid
-  capabilityKey String @map("capability_key") @db.VarChar(100)
-  scopeType String @map("scope_type") @db.VarChar(50)
-  scopeResourceId String? @map("scope_resource_id") @db.Uuid
-  version BigInt @default(0)
-  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  capability CapabilityDefinition @relation(fields: [capabilityKey], references: [key], onDelete: Restrict, onUpdate: Restrict)
-  grants CapabilityGrant[] @relation("GrantCoordinate")
-  resourceGrants CapabilityGrant[] @relation("GrantResource")
-  sources GrantSource[]
-  projections GrantProjectionRevision[]
-  @@unique([id, userId], map: "access_coordinates_id_user_key")
-  @@unique([id, userId, capabilityKey, scopeType], map: "access_coordinates_grant_identity_key")
-  @@unique([id, scopeResourceId], map: "access_coordinates_id_resource_key")
-  @@index([userId, capabilityKey])
-  @@index([capabilityKey])
-  @@map("access_coordinates")
-}
-
-model AuthoritySeat {
-  id String @id @default(uuid()) @db.Uuid
-  key String @unique @db.VarChar(100)
-  policyVersion BigInt @map("policy_version")
-  enabled Boolean
-  appointments RoleAppointment[]
-  @@map("authority_seats")
-}
-
-model RoleAppointment {
-  id String @id @default(uuid()) @db.Uuid
-  userId String @map("user_id") @db.Uuid
-  seatId String? @map("seat_id") @db.Uuid
-  templateKey String @map("template_key") @db.VarChar(100)
-  templateVersion String @map("template_version") @db.VarChar(100)
-  templateSnapshot Json @map("template_snapshot") @db.JsonB
-  validFrom DateTime @map("valid_from") @db.Timestamptz(3)
-  validUntil DateTime? @map("valid_until") @db.Timestamptz(3)
-  cancelledAt DateTime? @map("cancelled_at") @db.Timestamptz(3)
-  version BigInt @default(0)
-  createdCommandId String @map("created_command_id") @db.Uuid
-  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  seat AuthoritySeat? @relation(fields: [seatId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  command AccessCommand @relation(fields: [createdCommandId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  sources GrantSource[]
-  @@unique([id, userId], map: "role_appointments_id_user_key")
-  @@index([userId, validFrom, validUntil])
-  @@index([createdCommandId])
-  @@map("role_appointments")
-}
-
-model GrantSource {
-  id String @id @default(uuid()) @db.Uuid
-  coordinateId String @map("coordinate_id") @db.Uuid
-  userId String @map("user_id") @db.Uuid
-  kind String @db.VarChar(50)
-  appointmentId String? @map("appointment_id") @db.Uuid
-  legacyGrantId String? @map("legacy_grant_id") @db.Uuid
-  createdCommandId String @map("created_command_id") @db.Uuid
-  supersedesSourceId String? @map("supersedes_source_id") @db.Uuid
-  coordinate AccessCoordinate @relation(fields: [coordinateId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
-  user User @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  appointment RoleAppointment? @relation(fields: [appointmentId, userId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict)
-  legacyGrant CapabilityGrant? @relation("LegacyGrant", fields: [legacyGrantId, coordinateId], references: [id, coordinateId], onDelete: Restrict, onUpdate: Restrict)
-  command AccessCommand @relation(fields: [createdCommandId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  predecessor GrantSource? @relation("SourceLineage", fields: [supersedesSourceId, coordinateId], references: [id, coordinateId], onDelete: Restrict, onUpdate: Restrict)
-  successors GrantSource[] @relation("SourceLineage")
-  revisions GrantSourceRevision[]
-  @@unique([id, coordinateId], map: "grant_sources_id_coordinate_key")
-  @@index([userId])
-  @@index([appointmentId])
-  @@index([legacyGrantId])
-  @@index([createdCommandId])
-  @@index([coordinateId])
-  @@index([supersedesSourceId])
-  @@map("grant_sources")
-}
-
-model GrantSourceRevision {
-  id String @id @default(uuid()) @db.Uuid
-  sourceId String @map("source_id") @db.Uuid
-  coordinateId String @map("coordinate_id") @db.Uuid
-  revision BigInt
-  validFrom DateTime @map("valid_from") @db.Timestamptz(3)
-  validUntil DateTime? @map("valid_until") @db.Timestamptz(3)
-  disposition String @db.VarChar(20)
-  commandId String @map("command_id") @db.Uuid
-  source GrantSource @relation(fields: [sourceId, coordinateId], references: [id, coordinateId], onDelete: Restrict, onUpdate: Restrict)
-  command AccessCommand @relation(fields: [commandId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  supports GrantSupport[]
-  @@unique([sourceId, revision], map: "grant_source_revisions_source_revision_key")
-  @@unique([id, coordinateId], map: "grant_source_revisions_id_coordinate_key")
-  @@index([commandId])
-  @@map("grant_source_revisions")
-}
-
-model GrantProjectionRevision {
-  id String @id @default(uuid()) @db.Uuid
-  coordinateId String @map("coordinate_id") @db.Uuid
-  version BigInt
-  commandId String @map("command_id") @db.Uuid
-  effectiveAt DateTime @map("effective_at") @db.Timestamptz(3)
-  coordinate AccessCoordinate @relation(fields: [coordinateId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  command AccessCommand @relation(fields: [commandId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  slices GrantProjectionSlice[]
-  @@unique([coordinateId, version], map: "grant_projection_revisions_coordinate_version_key")
-  @@unique([id, coordinateId], map: "grant_projection_revisions_id_coordinate_key")
-  @@index([commandId])
-  @@map("grant_projection_revisions")
-}
-
-model GrantProjectionSlice {
-  id String @id @default(uuid()) @db.Uuid
-  projectionRevisionId String @map("projection_revision_id") @db.Uuid
-  coordinateId String @map("coordinate_id") @db.Uuid
-  grantId String @map("grant_id") @db.Uuid
-  validFromSnapshot DateTime @map("valid_from_snapshot") @db.Timestamptz(3)
-  validUntilSnapshot DateTime? @map("valid_until_snapshot") @db.Timestamptz(3)
-  projection GrantProjectionRevision @relation(fields: [projectionRevisionId, coordinateId], references: [id, coordinateId], onDelete: Restrict, onUpdate: Restrict)
-  grant CapabilityGrant @relation(fields: [grantId, coordinateId], references: [id, coordinateId], onDelete: Restrict, onUpdate: Restrict)
-  supports GrantSupport[]
-  @@unique([projectionRevisionId, grantId], map: "grant_projection_slices_revision_grant_key")
-  @@unique([id, coordinateId], map: "grant_projection_slices_id_coordinate_key")
-  @@index([grantId])
-  @@map("grant_projection_slices")
-}
-
-model GrantSupport {
-  sliceId String @map("slice_id") @db.Uuid
-  sourceRevisionId String @map("source_revision_id") @db.Uuid
-  coordinateId String @map("coordinate_id") @db.Uuid
-  coveredFrom DateTime @map("covered_from") @db.Timestamptz(3)
-  coveredUntil DateTime? @map("covered_until") @db.Timestamptz(3)
-  slice GrantProjectionSlice @relation(fields: [sliceId, coordinateId], references: [id, coordinateId], onDelete: Restrict, onUpdate: Restrict)
-  sourceRevision GrantSourceRevision @relation(fields: [sourceRevisionId, coordinateId], references: [id, coordinateId], onDelete: Restrict, onUpdate: Restrict)
-  @@id([sliceId, sourceRevisionId])
-  @@index([sourceRevisionId])
-  @@map("grant_supports")
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  message   String
+  link      String? // Đường dẫn mở trực tiếp tới tác vụ cần xử lý
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId, isRead, createdAt(sort: Desc)])
 }
