@@ -3,6 +3,11 @@ import { SessionShift, UserRole } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { recordAudit } from '../lib/audit';
+import {
+  SPECIAL_COEFFICIENTS_AUDIT_ACTION,
+  getSpecialCoefficients,
+  specialCoefficientsSchema,
+} from '../lib/special-coefficients';
 import { requireAuth, requireRoles } from '../middleware/auth';
 
 export const setupRouter = Router();
@@ -35,8 +40,57 @@ setupRouter.get('/years/:yearId/weeks', requireAuth, async (req, res, next) => {
   }
 });
 
+// Hệ số quy đổi 2 mức GDĐP & HĐTN-HN (mọi tài khoản đã đăng nhập đều đọc được để hiển thị đúng ở trang Hoạt động đặc thù)
+setupRouter.get('/years/:yearId/special-coefficients', requireAuth, async (req, res, next) => {
+  try {
+    const yearId = String(req.params.yearId);
+    const coefficients = await getSpecialCoefficients(yearId);
+    res.json({ coefficients });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Các thao tác thiết lập: dành cho PHT chuyên môn và Admin (hỗ trợ PHT)
 setupRouter.use(requireAuth, requireRoles(UserRole.DEPUTY_PRINCIPAL, UserRole.ADMIN));
+
+setupRouter.put('/years/:yearId/special-coefficients', async (req, res, next) => {
+  try {
+    const yearId = String(req.params.yearId);
+    const parsed = specialCoefficientsSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Hệ số quy đổi phải là số hợp lệ từ 0,1 đến 5,0.' });
+      return;
+    }
+
+    const year = await prisma.academicYear.findUnique({ where: { id: yearId }, select: { id: true, name: true } });
+    if (!year) {
+      res.status(404).json({ error: 'Không tìm thấy năm học.' });
+      return;
+    }
+
+    const coefficients = {
+      gddpClassCoef: Number(parsed.data.gddpClassCoef.toFixed(2)),
+      gddpGroupCoef: Number(parsed.data.gddpGroupCoef.toFixed(2)),
+      hdtnClassCoef: Number(parsed.data.hdtnClassCoef.toFixed(2)),
+      hdtnGroupCoef: Number(parsed.data.hdtnGroupCoef.toFixed(2)),
+    };
+
+    await recordAudit({
+      actorId: req.user!.id,
+      action: SPECIAL_COEFFICIENTS_AUDIT_ACTION,
+      entityType: 'AcademicYear',
+      entityId: yearId,
+      summary: `Cập nhật hệ số quy đổi năm ${year.name}: Theo lớp (GDĐP ×${coefficients.gddpClassCoef}, HĐTN ×${coefficients.hdtnClassCoef}) | Khối/Toàn trường (GDĐP ×${coefficients.gddpGroupCoef}, HĐTN ×${coefficients.hdtnGroupCoef})`,
+      metadata: coefficients,
+      req,
+    });
+
+    res.json({ coefficients });
+  } catch (err) {
+    next(err);
+  }
+});
 
 // ============================================================================
 // 1. NĂM HỌC & TỰ SINH TUẦN HỌC

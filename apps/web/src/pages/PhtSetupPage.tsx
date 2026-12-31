@@ -114,10 +114,14 @@ export function PhtSetupPage() {
   
   const [ruleRole, setRuleRole] = useState<UserRole>('TEACHER');
   const [rulePeriods, setRulePeriods] = useState(17);
-  const [ruleGddp, setRuleGddp] = useState(1);
-  const [ruleHdtn, setRuleHdtn] = useState(1);
   const [ruleDate, setRuleDate] = useState(new Date().toISOString().slice(0, 10));
   const [ruleNote, setRuleNote] = useState('');
+
+  // Hệ số quy đổi 2 mức GDĐP & HĐTN-HN
+  const [gddpClassCoef, setGddpClassCoef] = useState(1.0);
+  const [gddpGroupCoef, setGddpGroupCoef] = useState(1.5);
+  const [hdtnClassCoef, setHdtnClassCoef] = useState(1.0);
+  const [hdtnGroupCoef, setHdtnGroupCoef] = useState(1.5);
 
   const [saving, setSaving] = useState(false);
 
@@ -135,14 +139,28 @@ export function PhtSetupPage() {
       setTimeSlots(cat.timeSlots);
 
       if (selectedYearId) {
-        const [wRes, cRes, rRes] = await Promise.all([
+        const [wRes, cRes, rRes, coefRes] = await Promise.all([
           apiRequest<{ weeks: AcademicWeek[] }>(`/api/setup/years/${selectedYearId}/weeks`),
           apiRequest<{ classes: SchoolClass[] }>(`/api/setup/years/${selectedYearId}/classes`),
           apiRequest<{ rules: WorkloadRule[] }>(`/api/setup/years/${selectedYearId}/workload-rules`),
+          apiRequest<{
+            coefficients: {
+              gddpClassCoef: number;
+              gddpGroupCoef: number;
+              hdtnClassCoef: number;
+              hdtnGroupCoef: number;
+            };
+          }>(`/api/setup/years/${selectedYearId}/special-coefficients`),
         ]);
         setWeeks(wRes.weeks);
         setClasses(cRes.classes);
         setRules(rRes.rules);
+        if (coefRes?.coefficients) {
+          setGddpClassCoef(coefRes.coefficients.gddpClassCoef);
+          setGddpGroupCoef(coefRes.coefficients.gddpGroupCoef);
+          setHdtnClassCoef(coefRes.coefficients.hdtnClassCoef);
+          setHdtnGroupCoef(coefRes.coefficients.hdtnGroupCoef);
+        }
       }
     } catch (err) {
       setNotice({
@@ -279,14 +297,49 @@ export function PhtSetupPage() {
         body: JSON.stringify({
           role: ruleRole,
           standardPeriods: rulePeriods,
-          gddpCoefficient: ruleGddp,
-          hdtnCoefficient: ruleHdtn,
+          gddpCoefficient: 1,
+          hdtnCoefficient: 1,
           effectiveFrom: ruleDate,
           note: ruleNote,
         }),
       });
       setRuleNote('');
     }, `Đã lưu định mức ${ROLE_LABELS[ruleRole]} (${rulePeriods} tiết/tuần) áp dụng ngay.`);
+  };
+
+  const handleSaveSpecialCoefs = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedYearId) return;
+    void runAction(async () => {
+      await apiRequest(`/api/setup/years/${selectedYearId}/special-coefficients`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          gddpClassCoef: Number(gddpClassCoef),
+          gddpGroupCoef: Number(gddpGroupCoef),
+          hdtnClassCoef: Number(hdtnClassCoef),
+          hdtnGroupCoef: Number(hdtnGroupCoef),
+        }),
+      });
+    }, `Đã lưu hệ số quy đổi GDĐP & HĐTN-HN cho năm học ${selectedYear?.name ?? ''}.`);
+  };
+
+  const selectSingleSlot = (ts: TimeSlot) => {
+    setSlotShift(ts.shift);
+    setSlotPeriod(ts.periodNumber);
+    setSlotStart(ts.startTime);
+    setSlotEnd(ts.endTime);
+    setSlotDays([ts.dayOfWeek]);
+  };
+
+  const selectRowSlots = (shift: 'MORNING' | 'AFTERNOON', periodNumber: number) => {
+    const sample = timeSlots.find((ts) => ts.shift === shift && ts.periodNumber === periodNumber);
+    setSlotShift(shift);
+    setSlotPeriod(periodNumber);
+    setSlotDays([2, 3, 4, 5, 6, 7]);
+    if (sample) {
+      setSlotStart(sample.startTime);
+      setSlotEnd(sample.endTime);
+    }
   };
 
   const toggleDay = (d: number) => {
@@ -810,29 +863,104 @@ export function PhtSetupPage() {
             </div>
           </form>
 
-          <div className="lg:col-span-7 ds-card overflow-x-auto max-h-[460px]">
-            <table className="w-full text-sm text-left">
-              <thead className="bg-[#1e293b] text-white sticky top-0">
-                <tr>
-                  <th className="px-3 py-2">Thứ</th>
-                  <th className="px-3 py-2">Buổi</th>
-                  <th className="px-3 py-2">Tiết</th>
-                  <th className="px-3 py-2">Khung giờ</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#cbd5e1]">
-                {timeSlots.map((ts) => (
-                  <tr key={ts.id}>
-                    <td className="px-3 py-2 font-semibold">Thứ {ts.dayOfWeek}</td>
-                    <td className="px-3 py-2">{ts.shift === 'MORNING' ? 'Sáng' : 'Chiều'}</td>
-                    <td className="px-3 py-2 font-mono">Tiết {ts.periodNumber}</td>
-                    <td className="px-3 py-2 font-mono text-xs">
-                      {ts.startTime} – {ts.endTime}
-                    </td>
+          <div className="lg:col-span-7 ds-card overflow-hidden">
+            <div className="bg-[#1e293b] text-white px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <span className="font-bold text-sm">Ma trận khung tiết (10 tiết × 6 thứ)</span>
+              <span className="text-xs text-[#cbd5e1]">
+                Bấm vào 1 ô để sửa riêng · Bấm tên hàng để chọn cả 6 thứ
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="bg-[#f1f5f9] text-[#0f172a] border-b border-[#94a3b8]">
+                    <th className="px-2.5 py-2 text-left font-bold border-r border-[#cbd5e1] min-w-[104px]">
+                      Buổi / Tiết
+                    </th>
+                    {[2, 3, 4, 5, 6, 7].map((d) => (
+                      <th key={d} className="px-2 py-2 text-center font-bold border-r last:border-r-0 border-[#cbd5e1] min-w-[92px]">
+                        Thứ {d}
+                      </th>
+                    ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {(['MORNING', 'AFTERNOON'] as const).map((shift) => (
+                    <React.Fragment key={shift}>
+                      <tr className={shift === 'MORNING' ? 'bg-[#eff6ff] border-b border-[#bfdbfe]' : 'bg-[#f0fdfa] border-y border-[#99f6e4]'}>
+                        <td
+                          colSpan={7}
+                          className={`px-3 py-1 font-bold text-[11px] uppercase tracking-wide ${
+                            shift === 'MORNING' ? 'text-[#1e3a8a]' : 'text-[#0f766e]'
+                          }`}
+                        >
+                          {shift === 'MORNING' ? 'Buổi sáng (Tiết 1 → Tiết 5)' : 'Buổi chiều (Tiết 1 → Tiết 5)'}
+                        </td>
+                      </tr>
+                      {[1, 2, 3, 4, 5].map((period) => {
+                        const rowSelected =
+                          slotShift === shift && slotPeriod === period && slotDays.length === 6;
+                        return (
+                          <tr key={`${shift}-${period}`} className="border-b border-[#cbd5e1] last:border-b-0">
+                            <td className="p-0 border-r border-[#cbd5e1]">
+                              <button
+                                type="button"
+                                onClick={() => selectRowSlots(shift, period)}
+                                title="Chọn cả 6 thứ để sửa hàng loạt"
+                                className={[
+                                  'w-full h-full px-2.5 py-2.5 text-left font-semibold transition-colors',
+                                  rowSelected
+                                    ? 'bg-[#1e3a8a] text-white'
+                                    : 'bg-[#f8fafc] text-[#0f172a] hover:bg-[#e2e8f0]',
+                                ].join(' ')}
+                              >
+                                {shift === 'MORNING' ? 'Sáng' : 'Chiều'} · Tiết {period}
+                              </button>
+                            </td>
+                            {[2, 3, 4, 5, 6, 7].map((day) => {
+                              const ts = timeSlots.find(
+                                (item) =>
+                                  item.shift === shift &&
+                                  item.periodNumber === period &&
+                                  item.dayOfWeek === day,
+                              );
+                              const cellSelected =
+                                slotShift === shift &&
+                                slotPeriod === period &&
+                                slotDays.includes(day);
+                              return (
+                                <td key={day} className="p-0 border-r last:border-r-0 border-[#cbd5e1]">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (ts) {
+                                        selectSingleSlot(ts);
+                                      } else {
+                                        setSlotShift(shift);
+                                        setSlotPeriod(period);
+                                        setSlotDays([day]);
+                                      }
+                                    }}
+                                    className={[
+                                      'w-full py-2.5 px-1.5 font-mono text-[11px] text-center transition-colors',
+                                      cellSelected
+                                        ? 'bg-[#dbeafe] text-[#1e3a8a] font-bold ring-1 ring-inset ring-[#2563eb]'
+                                        : 'bg-white text-[#1e293b] hover:bg-[#f1f5f9]',
+                                    ].join(' ')}
+                                  >
+                                    {ts ? `${ts.startTime} – ${ts.endTime}` : '—'}
+                                  </button>
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        );
+                      })}
+                    </React.Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
@@ -861,24 +989,104 @@ export function PhtSetupPage() {
                     <input type="number" step="0.5" min={0} max={40} value={rulePeriods} onChange={(e) => setRulePeriods(Number(e.target.value))} className="ds-input" />
                   </div>
                 </div>
-                <div className="grid grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold mb-1">Hệ số GDĐP</label>
-                    <input type="number" step="0.1" value={ruleGddp} onChange={(e) => setRuleGddp(Number(e.target.value))} className="ds-input" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold mb-1">Hệ số HĐTN-HN</label>
-                    <input type="number" step="0.1" value={ruleHdtn} onChange={(e) => setRuleHdtn(Number(e.target.value))} className="ds-input" />
-                  </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold mb-1">Hiệu lực từ</label>
                     <DateInputVi value={ruleDate} onChange={setRuleDate} />
                   </div>
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">Ghi chú (tùy chọn)</label>
+                    <input value={ruleNote} onChange={(e) => setRuleNote(e.target.value)} placeholder="VD: Áp dụng từ đầu năm" className="ds-input" />
+                  </div>
                 </div>
-                <input value={ruleNote} onChange={(e) => setRuleNote(e.target.value)} placeholder="Ghi chú (tùy chọn)" className="ds-input" />
                 <button type="submit" disabled={saving || !selectedYearId} className="ds-btn-primary w-full">
                   <Save className="w-4 h-4" />
                   <span>Lưu &amp; Áp dụng ngay</span>
+                </button>
+              </div>
+            </form>
+
+            {/* Thẻ cấu hình riêng Hệ số quy đổi 2 mức GDĐP & HĐTN-HN */}
+            <form onSubmit={handleSaveSpecialCoefs} className="ds-card overflow-hidden">
+              <div className="bg-[#0f766e] text-white px-4 py-3 font-bold text-sm">
+                Hệ số quy đổi GDĐP &amp; HĐTN-HN ({selectedYear?.name})
+              </div>
+              <div className="p-4 space-y-3">
+                <p className="text-xs text-[#475569]">
+                  Áp dụng tự động khi tạo hoặc xác nhận kế hoạch ở mục <strong>Hoạt động đặc thù</strong>.
+                </p>
+                <div className="overflow-x-auto border border-[#cbd5e1] rounded">
+                  <table className="w-full text-sm">
+                    <thead className="bg-[#f1f5f9] text-[#0f172a] border-b border-[#cbd5e1]">
+                      <tr>
+                        <th className="px-3 py-2 text-left font-bold text-xs">Phạm vi tổ chức</th>
+                        <th className="px-3 py-2 text-center font-bold text-xs w-28">GDĐP</th>
+                        <th className="px-3 py-2 text-center font-bold text-xs w-28">HĐTN-HN</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#cbd5e1]">
+                      <tr>
+                        <td className="px-3 py-2.5">
+                          <div className="font-semibold text-xs text-[#0f172a]">Theo lớp (GVCN phụ trách)</div>
+                          <div className="text-[11px] text-[#64748b]">Mặc định 1,0</div>
+                        </td>
+                        <td className="px-2 py-2">
+                          <input
+                            type="number"
+                            step="0.1"
+                            min={0.1}
+                            max={5}
+                            value={gddpClassCoef}
+                            onChange={(e) => setGddpClassCoef(Number(e.target.value))}
+                            className="ds-input text-center font-mono font-bold"
+                          />
+                        </td>
+                        <td className="px-2 py-2">
+                          <input
+                            type="number"
+                            step="0.1"
+                            min={0.1}
+                            max={5}
+                            value={hdtnClassCoef}
+                            onChange={(e) => setHdtnClassCoef(Number(e.target.value))}
+                            className="ds-input text-center font-mono font-bold"
+                          />
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="px-3 py-2.5">
+                          <div className="font-semibold text-xs text-[#0f172a]">Theo khối / Toàn trường (nhiều GV)</div>
+                          <div className="text-[11px] text-[#64748b]">Mặc định 1,5</div>
+                        </td>
+                        <td className="px-2 py-2">
+                          <input
+                            type="number"
+                            step="0.1"
+                            min={0.1}
+                            max={5}
+                            value={gddpGroupCoef}
+                            onChange={(e) => setGddpGroupCoef(Number(e.target.value))}
+                            className="ds-input text-center font-mono font-bold"
+                          />
+                        </td>
+                        <td className="px-2 py-2">
+                          <input
+                            type="number"
+                            step="0.1"
+                            min={0.1}
+                            max={5}
+                            value={hdtnGroupCoef}
+                            onChange={(e) => setHdtnGroupCoef(Number(e.target.value))}
+                            className="ds-input text-center font-mono font-bold"
+                          />
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <button type="submit" disabled={saving || !selectedYearId} className="ds-btn-primary w-full">
+                  <Save className="w-4 h-4" />
+                  <span>Lưu hệ số quy đổi</span>
                 </button>
               </div>
             </form>
@@ -895,7 +1103,7 @@ export function PhtSetupPage() {
                         <span className="font-semibold">{ROLE_LABELS[r.role]}</span>
                         <span className="ml-2 font-mono text-[#1e3a8a] font-bold">{r.standardPeriods} tiết/tuần</span>
                         <div className="text-xs text-[#475569]">
-                          Hiệu lực từ {formatDateVi(r.effectiveFrom)} · GDĐP ×{r.gddpCoefficient} · HĐTN ×{r.hdtnCoefficient}
+                          Hiệu lực từ {formatDateVi(r.effectiveFrom)}
                           {r.note ? ` · ${r.note}` : ''}
                         </div>
                       </div>
