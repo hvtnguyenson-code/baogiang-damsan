@@ -635,7 +635,7 @@ export function TeacherSchedulePage() {
                       <td className={`border-r border-black ${cellBottomClass} text-center py-[2.5px] print:py-[1.5px] px-0.5`}>
                         {row.period}
                       </td>
-                      <td className={`border-r border-black ${cellBottomClass} text-center py-[2.5px] print:py-[1.5px] px-0.5 truncate`}>
+                      <td className={`border-r border-black ${cellBottomClass} text-center py-[2.5px] print:py-[1.5px] px-0.5 break-words leading-tight`}>
                         {mItems.length > 0 && (distinctSubjectsCount > 1 || viewMode === 'class' || rIdx === 0 || mItems[0].subjectName)
                           ? mItems.map((it, i) => <div key={it.id || i}>{it.subjectName}</div>)
                           : ''}
@@ -666,7 +666,7 @@ export function TeacherSchedulePage() {
                             }
                           >
                             {formatOfficialLessonTitle(it)}
-                            {viewMode === 'class' && it.teacherName ? ` (${it.teacherName})` : ''}
+                            {viewMode === 'class' && !it.isSpecialMarker && it.teacherName ? ` (${it.teacherName})` : ''}
                           </div>
                         ))}
                       </td>
@@ -763,7 +763,13 @@ export function TeacherSchedulePage() {
                     </td>
                     <td className="px-3 py-2.5 font-bold text-[#1e3a8a]">{item.className}</td>
                     <td className="px-3 py-2.5 font-medium">{item.subjectName}</td>
-                    <td className="px-3 py-2.5">{item.teacherName}</td>
+                    <td className="px-3 py-2.5">
+                      {item.isSpecialMarker ? (
+                        <span className="italic text-[#64748b]">Theo kế hoạch tuần</span>
+                      ) : (
+                        item.teacherName
+                      )}
+                    </td>
                     <td className="px-3 py-2.5">
                       {item.isSpecialMarker ? (
                         <span className="text-xs italic text-[#475569]">

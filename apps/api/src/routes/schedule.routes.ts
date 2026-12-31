@@ -124,8 +124,8 @@ scheduleRouter.get('/years/:yearId/weekly', async (req, res, next) => {
         className: ev.className,
         subjectId: ev.subjectId,
         subjectName: ev.subjectName,
-        teacherId: ev.effectiveTeacherId,
-        teacherName: ev.effectiveTeacherName,
+        teacherId: ev.isSpecialMarker ? '' : ev.effectiveTeacherId,
+        teacherName: ev.isSpecialMarker ? '' : ev.effectiveTeacherName,
         source: ev.source,
         changeType: ev.changeType,
         changeReason: ev.changeReason,
@@ -214,6 +214,11 @@ scheduleRouter.get('/years/:yearId/weekly/export-excel', async (req, res, next) 
         if (!targetTeacherId) return true;
         return ev.effectiveTeacherId === targetTeacherId || ev.originalTeacherId === targetTeacherId;
       })
+      .map((ev) =>
+        ev.isSpecialMarker
+          ? { ...ev, effectiveTeacherId: '', effectiveTeacherName: '' }
+          : ev,
+      )
       .sort((a, b) => a.date.localeCompare(b.date) || a.shift.localeCompare(b.shift) || a.periodNumber - b.periodNumber);
 
     const fmtDate = (d: Date) => {
