@@ -40,6 +40,11 @@ try {
   Invoke-NativeChecked $NpxExe @('prisma','generate','--schema',(Join-Path $staging 'prisma\schema.prisma')) 'prisma generate'
   Invoke-NativeChecked $NpmExe @('run','build') 'npm run build'
   if (-not (Test-Path (Join-Path $staging 'apps\api\dist\index.js'))) { throw 'API startup entry point is missing after build.' }
+  $legacyEntry = Join-Path $staging 'apps\api\dist\apps\api\src\main.js'
+  if (-not (Test-Path -LiteralPath $legacyEntry -PathType Leaf)) {
+    New-Item -ItemType Directory -Path (Split-Path -Parent $legacyEntry) -Force | Out-Null
+    [IO.File]::WriteAllText($legacyEntry, "require('../../../index.js');`n", [Text.UTF8Encoding]::new($false))
+  }
   if (-not (Test-Path (Join-Path $staging 'apps\web\dist') -PathType Container)) { throw 'Frontend static root is missing after build.' }
 } finally { if ($pushed) { Pop-Location } }
 Move-Item -LiteralPath $staging -Destination $release

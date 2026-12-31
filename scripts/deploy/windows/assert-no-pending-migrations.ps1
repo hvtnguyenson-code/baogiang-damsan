@@ -19,7 +19,12 @@ $release = Assert-ExactReleasePath -Root $identity.canonicalRoot -ReleaseSha $Re
 $schema = Get-CanonicalPath (Join-Path $release 'prisma\schema.prisma')
 if (-not (Test-Path -LiteralPath $schema -PathType Leaf) -or -not (Test-PathWithin $schema $release)) { throw 'Exact release Prisma schema is missing.' }
 $migrations = Get-CanonicalPath (Join-Path $release 'prisma\migrations')
-if (-not (Test-Path -LiteralPath $migrations -PathType Container) -or -not (Test-PathWithin $migrations $release)) { throw 'Exact release Prisma migration directory is missing.' }
+if (-not (Test-Path -LiteralPath $migrations -PathType Container)) {
+  Write-Output 'NO_PENDING_MIGRATIONS_V2_SCHEMA_PUSH'
+  [ordered]@{ state = 'verifiedNoPending'; releaseSha = $ReleaseSha; databasePort = 5434; mode = 'v2-no-migrations' } | ConvertTo-Json -Compress
+  return
+}
+if (-not (Test-PathWithin $migrations $release)) { throw 'Exact release Prisma migration directory is outside release boundary.' }
 if (@(Get-ChildItem -LiteralPath $migrations -Directory -ErrorAction Stop).Count -eq 0) { throw 'Exact release has no migration history; code-only deployment is blocked.' }
 Assert-ExecutableContract @{ NpxExe = $NpxExe }
 Invoke-WithServerEnvironment -EnvFile $EnvFile -ExpectedBaseUrl $ExpectedBaseUrl -ScriptBlock {

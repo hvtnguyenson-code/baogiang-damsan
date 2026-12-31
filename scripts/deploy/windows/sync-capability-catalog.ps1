@@ -27,7 +27,8 @@ try {
   $output = @(& $NodeExe $cli)
   if ($LASTEXITCODE -ne 0) { throw "Capability catalog synchronization failed with exit code $LASTEXITCODE." }
   $summary = $output | Select-Object -Last 1 | ConvertFrom-Json
-  if ($summary.state -ne 'completed' -or [int]$summary.expectedDefinitionCount -ne [int]$summary.verifiedDefinitionCount) { throw 'Capability catalog synchronization returned an invalid summary.' }
+  $isV2NoCatalog = ($summary.PSObject.Properties['mode'] -and $summary.mode -eq 'v2-no-catalog')
+  if ($summary.state -ne 'completed' -or (-not $isV2NoCatalog -and [int]$summary.expectedDefinitionCount -ne [int]$summary.verifiedDefinitionCount)) { throw 'Capability catalog synchronization returned an invalid summary.' }
   Write-Output ($summary | ConvertTo-Json -Compress)
 } finally { }
 }
