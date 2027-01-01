@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
   Calendar,
   RefreshCw,
@@ -10,9 +10,11 @@ import {
   Printer,
   Download,
   FileText,
+  FileSpreadsheet,
   List,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
 } from 'lucide-react';
 import { apiRequest, ApiError } from '../lib/api';
 import { SearchableSelect } from '../components/SearchableSelect';
@@ -164,6 +166,26 @@ export function TeacherSchedulePage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [scheduleSearch, setScheduleSearch] = useState('');
+  const [exportOpen, setExportOpen] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!exportOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setExportOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setExportOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [exportOpen]);
 
   const loadSchedule = useCallback(async () => {
     if (!selectedYearId) return;
@@ -304,222 +326,267 @@ export function TeacherSchedulePage() {
     [data, selectedClassId],
   );
 
+  const exportQuery = data?.selectedWeek
+    ? `week=${data.selectedWeek.weekNumber}${
+        viewMode === 'class' && selectedClassId
+          ? `&classId=${encodeURIComponent(selectedClassId)}`
+          : selectedTeacherId
+            ? `&teacherId=${encodeURIComponent(selectedTeacherId)}`
+            : ''
+      }`
+    : '';
+  const canExport = Boolean(selectedYearId && data?.selectedWeek && data?.activeVersion);
+
   return (
-    <div className="space-y-4">
-      {/* Header điều khiển (ẩn khi in) */}
-      <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
-        <div>
-          <h1 className="text-xl font-bold text-[#0f172a]">Thời khóa biểu &amp; Lịch báo giảng tuần</h1>
-          <p className="text-sm text-[#334155]">
-            Tự động đồng bộ TKB, PPCT (Chính khóa &amp; Chuyên đề) và biến động theo đúng mẫu nộp BGH hàng tuần · Năm học:{' '}
-            <strong className="text-[#1e3a8a]">{selectedYear?.name ?? 'Chưa chọn'}</strong>
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => window.print()}
-            disabled={!data?.selectedWeek || !data?.activeVersion}
-            className="ds-btn-primary bg-[#0f766e] hover:bg-[#115e59]"
-          >
-            <Printer className="w-4 h-4" />
-            <span>In / Xuất PDF (A4)</span>
-          </button>
-          {selectedYearId && data?.selectedWeek && data?.activeVersion && (
-            <a
-              href={`/api/schedule/years/${selectedYearId}/weekly/export-excel?week=${data.selectedWeek.weekNumber}${
-                viewMode === 'class' && selectedClassId
-                  ? `&classId=${encodeURIComponent(selectedClassId)}`
-                  : selectedTeacherId
-                    ? `&teacherId=${encodeURIComponent(selectedTeacherId)}`
-                    : ''
-              }`}
-              className="ds-btn-secondary"
-            >
-              <Download className="w-4 h-4" />
-              <span>Tải Excel (A4)</span>
-            </a>
-          )}
-          <Link
-            to={
-              user && ['SUBJECT_HEAD', 'DEPUTY_PRINCIPAL', 'PRINCIPAL', 'ADMIN'].includes(user.role)
-                ? '/ttcm/day-thay?type=MAKEUP'
-                : '/day-bu-thay?type=MAKEUP'
-            }
-            className="ds-btn-primary"
-          >
-            <CalendarPlus className="w-4 h-4" />
-            <span>Khai báo dạy bù</span>
-          </Link>
-          <button type="button" onClick={() => void loadSchedule()} disabled={loading} className="ds-btn-secondary">
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-            <span>Làm mới</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Bộ lọc tuần, chuyển tuần nhanh & chọn kiểu hiển thị (ẩn khi in) */}
-      <div className="ds-card p-4 flex flex-wrap items-end gap-3 print:hidden">
-        <div className="flex items-end gap-1.5">
-          <button
-            type="button"
-            onClick={() => handleStepWeek(-1)}
-            disabled={currentWeekIdx <= 0}
-            title="Tuần trước"
-            className="min-h-[44px] px-2.5 rounded border border-[#94a3b8] bg-white text-[#1e293b] hover:bg-[#f1f5f9] disabled:opacity-40"
-          >
-            <ChevronLeft className="w-4 h-4" />
-          </button>
-          <div className="min-w-[235px]">
-            <label className="block text-xs font-semibold text-[#334155] mb-1">Tuần học</label>
-            <SearchableSelect
-              options={weeksList.map((w) => ({
-                value: String(w.weekNumber),
-                label: `Tuần ${w.weekNumber} (${formatDateVi(w.startDate)} – ${formatDateVi(w.endDate)})`,
-              }))}
-              value={weekNumber}
-              onChange={setWeekNumber}
-              placeholder="Chọn tuần học..."
-              searchPlaceholder="Gõ số tuần hoặc ngày..."
-            />
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start print:block">
+      {/* CỘT TRÁI (1/4, sticky): Điều khiển gọn + dropdown tải 3 định dạng + KPI */}
+      <aside className="lg:col-span-3 lg:sticky lg:top-4 space-y-3 print:hidden">
+        <div className="ds-card p-3.5 space-y-3">
+          <div>
+            <h1 className="text-base font-bold text-[#0f172a] leading-tight">Lịch báo giảng tuần</h1>
+            <p className="text-xs text-[#475569] mt-0.5">
+              Năm học: <strong className="text-[#1e3a8a]">{selectedYear?.name ?? 'Chưa chọn'}</strong>
+            </p>
           </div>
-          <button
-            type="button"
-            onClick={() => handleStepWeek(1)}
-            disabled={currentWeekIdx < 0 || currentWeekIdx >= weeksList.length - 1}
-            title="Tuần tiếp theo"
-            className="min-h-[44px] px-2.5 rounded border border-[#94a3b8] bg-white text-[#1e293b] hover:bg-[#f1f5f9] disabled:opacity-40"
-          >
-            <ChevronRight className="w-4 h-4" />
-          </button>
-        </div>
 
-        <div>
-          <label className="block text-xs font-semibold text-[#334155] mb-1">Kiểu hiển thị</label>
-          <div className="flex rounded overflow-hidden border border-[#94a3b8]">
-            <button
-              type="button"
-              onClick={() => setDisplayMode('official')}
-              className={`px-3 min-h-[44px] text-sm font-semibold inline-flex items-center gap-1.5 ${
-                displayMode === 'official' ? 'bg-[#0f766e] text-white' : 'bg-white text-[#1e293b]'
-              }`}
-            >
-              <FileText className="w-4 h-4" />
-              <span>Mẫu Lịch báo giảng</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setDisplayMode('list')}
-              className={`px-3 min-h-[44px] text-sm font-semibold inline-flex items-center gap-1.5 ${
-                displayMode === 'list' ? 'bg-[#1e3a8a] text-white' : 'bg-white text-[#1e293b]'
-              }`}
-            >
-              <List className="w-4 h-4" />
-              <span>Danh sách chi tiết</span>
-            </button>
-          </div>
-        </div>
-
-        {data?.canViewAll && (
-          <>
-            <div>
-              <label className="block text-xs font-semibold text-[#334155] mb-1">Chế độ xem</label>
-              <div className="flex rounded overflow-hidden border border-[#94a3b8]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setViewMode('teacher');
-                    setSelectedClassId('');
-                  }}
-                  className={`px-3 min-h-[44px] text-sm font-semibold ${
-                    viewMode === 'teacher' ? 'bg-[#1e3a8a] text-white' : 'bg-white text-[#1e293b]'
-                  }`}
-                >
-                  Theo Giáo viên
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setViewMode('class');
-                    if (!selectedClassId && data.classes[0]) {
-                      setSelectedClassId(data.classes[0].id);
-                    }
-                  }}
-                  className={`px-3 min-h-[44px] text-sm font-semibold ${
-                    viewMode === 'class' ? 'bg-[#1e3a8a] text-white' : 'bg-white text-[#1e293b]'
-                  }`}
-                >
-                  Theo Lớp học
-                </button>
+          {/* Chọn tuần + nút < / > */}
+          <div>
+            <label className="block text-[11px] font-semibold text-[#334155] mb-1">Tuần học</label>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => handleStepWeek(-1)}
+                disabled={currentWeekIdx <= 0}
+                title="Tuần trước"
+                className="min-h-[40px] px-2 rounded border border-[#94a3b8] bg-white text-[#1e293b] hover:bg-[#f1f5f9] disabled:opacity-40 shrink-0"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <div className="flex-1 min-w-0">
+                <SearchableSelect
+                  options={weeksList.map((w) => ({
+                    value: String(w.weekNumber),
+                    label: `Tuần ${w.weekNumber} (${formatDayMonth(w.startDate)}–${formatDayMonth(w.endDate)})`,
+                  }))}
+                  value={weekNumber}
+                  onChange={setWeekNumber}
+                  placeholder="Chọn tuần..."
+                  searchPlaceholder="Gõ số tuần..."
+                />
               </div>
+              <button
+                type="button"
+                onClick={() => handleStepWeek(1)}
+                disabled={currentWeekIdx < 0 || currentWeekIdx >= weeksList.length - 1}
+                title="Tuần tiếp theo"
+                className="min-h-[40px] px-2 rounded border border-[#94a3b8] bg-white text-[#1e293b] hover:bg-[#f1f5f9] disabled:opacity-40 shrink-0"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
             </div>
+          </div>
 
-            {viewMode === 'teacher' ? (
-              <div className="min-w-[230px]">
-                <label className="block text-xs font-semibold text-[#334155] mb-1">Giáo viên</label>
-                <SearchableSelect
-                  options={data.teachers.map((t) => ({
-                    value: t.id,
-                    label: t.fullName,
-                    sublabel: t.username,
-                  }))}
-                  value={selectedTeacherId}
-                  onChange={setSelectedTeacherId}
-                  emptyOptionLabel={`-- Lịch cá nhân (${user?.fullName ?? ''}) --`}
-                  searchPlaceholder="Gõ tên giáo viên..."
-                />
+          {/* Kiểu hiển thị */}
+          <div>
+            <label className="block text-[11px] font-semibold text-[#334155] mb-1">Kiểu hiển thị</label>
+            <div className="grid grid-cols-2 rounded overflow-hidden border border-[#94a3b8]">
+              <button
+                type="button"
+                onClick={() => setDisplayMode('official')}
+                className={`px-2 py-2 text-xs font-semibold inline-flex items-center justify-center gap-1 ${
+                  displayMode === 'official' ? 'bg-[#0f766e] text-white' : 'bg-white text-[#1e293b]'
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Mẫu A4</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDisplayMode('list')}
+                className={`px-2 py-2 text-xs font-semibold inline-flex items-center justify-center gap-1 ${
+                  displayMode === 'list' ? 'bg-[#1e3a8a] text-white' : 'bg-white text-[#1e293b]'
+                }`}
+              >
+                <List className="w-3.5 h-3.5" />
+                <span>Chi tiết</span>
+              </button>
+            </div>
+          </div>
+
+          {data?.canViewAll && (
+            <>
+              <div>
+                <label className="block text-[11px] font-semibold text-[#334155] mb-1">Chế độ xem</label>
+                <div className="grid grid-cols-2 rounded overflow-hidden border border-[#94a3b8]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewMode('teacher');
+                      setSelectedClassId('');
+                    }}
+                    className={`px-2 py-2 text-xs font-semibold ${
+                      viewMode === 'teacher' ? 'bg-[#1e3a8a] text-white' : 'bg-white text-[#1e293b]'
+                    }`}
+                  >
+                    Giáo viên
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewMode('class');
+                      if (!selectedClassId && data.classes[0]) {
+                        setSelectedClassId(data.classes[0].id);
+                      }
+                    }}
+                    className={`px-2 py-2 text-xs font-semibold ${
+                      viewMode === 'class' ? 'bg-[#1e3a8a] text-white' : 'bg-white text-[#1e293b]'
+                    }`}
+                  >
+                    Lớp học
+                  </button>
+                </div>
               </div>
-            ) : (
-              <div className="min-w-[160px]">
-                <label className="block text-xs font-semibold text-[#334155] mb-1">Lớp học</label>
-                <SearchableSelect
-                  options={data.classes.map((c) => ({
-                    value: c.id,
-                    label: `Lớp ${c.name}`,
-                  }))}
-                  value={selectedClassId}
-                  onChange={setSelectedClassId}
-                  placeholder="Chọn lớp..."
-                  searchPlaceholder="Gõ tên lớp..."
-                />
+
+              {viewMode === 'teacher' ? (
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#334155] mb-1">Giáo viên</label>
+                  <SearchableSelect
+                    options={data.teachers.map((t) => ({
+                      value: t.id,
+                      label: t.fullName,
+                      sublabel: t.username,
+                    }))}
+                    value={selectedTeacherId}
+                    onChange={setSelectedTeacherId}
+                    emptyOptionLabel={`Lịch cá nhân (${user?.fullName ?? ''})`}
+                    searchPlaceholder="Gõ tên giáo viên..."
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-[11px] font-semibold text-[#334155] mb-1">Lớp học</label>
+                  <SearchableSelect
+                    options={data.classes.map((c) => ({
+                      value: c.id,
+                      label: `Lớp ${c.name}`,
+                    }))}
+                    value={selectedClassId}
+                    onChange={setSelectedClassId}
+                    placeholder="Chọn lớp..."
+                    searchPlaceholder="Gõ tên lớp..."
+                  />
+                </div>
+              )}
+            </>
+          )}
+
+          {/* Dropdown tải 3 định dạng */}
+          <div className="relative" ref={exportMenuRef}>
+            <button
+              type="button"
+              disabled={!canExport}
+              onClick={() => setExportOpen((v) => !v)}
+              className="ds-btn-primary w-full bg-[#0f766e] hover:bg-[#115e59] justify-between"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Download className="w-4 h-4" />
+                <span>Tải Báo giảng</span>
+              </span>
+              <ChevronDown className="w-4 h-4" />
+            </button>
+            {exportOpen && canExport && (
+              <div className="absolute left-0 right-0 mt-1 z-40 rounded-md border border-[#cbd5e1] bg-white shadow-lg overflow-hidden text-sm">
+                <a
+                  href={`/api/schedule/years/${selectedYearId}/weekly/export-excel?${exportQuery}`}
+                  onClick={() => setExportOpen(false)}
+                  className="flex items-center gap-2 px-3 py-2.5 text-[#0f172a] hover:bg-[#f1f5f9] border-b border-[#e2e8f0]"
+                >
+                  <FileSpreadsheet className="w-4 h-4 text-[#065f46]" />
+                  <span>Tải Excel (.xlsx)</span>
+                </a>
+                <a
+                  href={`/api/schedule/years/${selectedYearId}/weekly/export-word?${exportQuery}`}
+                  onClick={() => setExportOpen(false)}
+                  className="flex items-center gap-2 px-3 py-2.5 text-[#0f172a] hover:bg-[#f1f5f9] border-b border-[#e2e8f0]"
+                >
+                  <FileText className="w-4 h-4 text-[#1e3a8a]" />
+                  <span>Tải Word (.docx)</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportOpen(false);
+                    window.print();
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-2.5 text-left text-[#0f172a] hover:bg-[#f1f5f9]"
+                >
+                  <Printer className="w-4 h-4 text-[#475569]" />
+                  <span>Tải PDF / In (A4)</span>
+                </button>
               </div>
             )}
-          </>
-        )}
+          </div>
 
-        {data?.activeVersion && (
-          <div className="ml-auto text-xs text-[#475569] bg-[#f1f5f9] border border-[#cbd5e1] rounded px-3 py-2">
-            TKB đang áp dụng: <strong className="text-[#0f172a]">{data.activeVersion.name}</strong> (từ tuần {data.activeVersion.effectiveWeek})
+          <div className="grid grid-cols-2 gap-2">
+            <Link
+              to={
+                user && ['SUBJECT_HEAD', 'DEPUTY_PRINCIPAL', 'PRINCIPAL', 'ADMIN'].includes(user.role)
+                  ? '/ttcm/day-thay?type=MAKEUP'
+                  : '/day-bu-thay?type=MAKEUP'
+              }
+              className="ds-btn-primary text-xs px-2 py-2"
+            >
+              <CalendarPlus className="w-3.5 h-3.5 shrink-0" />
+              <span>Dạy bù</span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => void loadSchedule()}
+              disabled={loading}
+              className="ds-btn-secondary text-xs px-2 py-2"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${loading ? 'animate-spin' : ''}`} />
+              <span>Làm mới</span>
+            </button>
+          </div>
+
+          {data?.activeVersion && (
+            <div className="text-[11px] text-[#475569] bg-[#f8fafc] border border-[#e2e8f0] rounded px-2.5 py-1.5">
+              TKB: <strong className="text-[#0f172a]">{data.activeVersion.name}</strong> (từ T{data.activeVersion.effectiveWeek})
+            </div>
+          )}
+        </div>
+
+        {/* 4 chỉ số KPI gọn dạng lưới 2×2 */}
+        <div className="grid grid-cols-2 gap-2">
+          <div className="ds-card p-2.5">
+            <div className="text-[10px] font-semibold text-[#475569]">TỔNG TIẾT</div>
+            <div className="text-xl font-bold text-[#0f172a] mt-0.5">{items.length}</div>
+          </div>
+          <div className="ds-card p-2.5">
+            <div className="text-[10px] font-semibold text-[#475569]">CHÍNH KHÓA/CĐ</div>
+            <div className="text-xl font-bold text-[#1e3a8a] mt-0.5">{mainCount}</div>
+          </div>
+          <div className="ds-card p-2.5">
+            <div className="text-[10px] font-semibold text-[#475569]">THAY / BÙ</div>
+            <div className="text-xl font-bold text-[#0f766e] mt-0.5">{subMakeupCount}</div>
+          </div>
+          <div className="ds-card p-2.5">
+            <div className="text-[10px] font-semibold text-[#475569]">NGHỈ / NGOẠI LỆ</div>
+            <div className="text-xl font-bold text-[#9f1239] mt-0.5">{offCount}</div>
+          </div>
+        </div>
+
+        {error && (
+          <div className="flex items-start gap-2 p-3 rounded border bg-[#fff1f2] border-[#9f1239] text-[#9f1239] text-xs font-medium">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{error}</span>
           </div>
         )}
-      </div>
+      </aside>
 
-      {error && (
-        <div className="flex items-center gap-2 p-3.5 rounded border bg-[#fff1f2] border-[#9f1239] text-[#9f1239] text-sm font-medium print:hidden">
-          <AlertCircle className="w-5 h-5 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
-
-      {/* KPI tổng quan tuần (ẩn khi in) */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 print:hidden">
-        <div className="ds-card p-3.5">
-          <div className="text-xs font-semibold text-[#475569]">TỔNG TIẾT TRONG TUẦN</div>
-          <div className="text-2xl font-bold text-[#0f172a] mt-1">{items.length}</div>
-        </div>
-        <div className="ds-card p-3.5">
-          <div className="text-xs font-semibold text-[#475569]">CHÍNH KHÓA / CHUYÊN ĐỀ</div>
-          <div className="text-2xl font-bold text-[#1e3a8a] mt-1">{mainCount}</div>
-        </div>
-        <div className="ds-card p-3.5">
-          <div className="text-xs font-semibold text-[#475569]">DẠY THAY / DẠY BÙ</div>
-          <div className="text-2xl font-bold text-[#0f766e] mt-1">{subMakeupCount}</div>
-        </div>
-        <div className="ds-card p-3.5">
-          <div className="text-xs font-semibold text-[#475569]">NGHỈ DẠY / NGOẠI LỆ</div>
-          <div className="text-2xl font-bold text-[#9f1239] mt-1">{offCount}</div>
-        </div>
-      </div>
+      {/* CỘT PHẢI (3/4): Tờ A4 Lịch báo giảng ngay sát đỉnh trang */}
+      <div className="lg:col-span-9 min-w-0 print:w-full">
 
       {/* Trạng thái thiếu tuần học hoặc thiếu TKB */}
       {data?.noWeeks ? (
@@ -811,6 +878,7 @@ export function TeacherSchedulePage() {
           )}
         </div>
       )}
+      </div>
     </div>
   );
 }

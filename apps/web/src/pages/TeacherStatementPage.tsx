@@ -1,8 +1,20 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { formatDateVi } from '../lib/date';
 import { DateInputVi } from '../components/DateInputVi';
 import { SearchableSelect } from '../components/SearchableSelect';
-import { Send, CheckCircle2, AlertCircle, FileCheck2, Printer, Download, AlertTriangle, Info } from 'lucide-react';
+import {
+  Send,
+  CheckCircle2,
+  AlertCircle,
+  FileCheck2,
+  Printer,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  ChevronDown,
+  AlertTriangle,
+  Info,
+} from 'lucide-react';
 import { apiRequest, ApiError } from '../lib/api';
 import { useWorkingYear } from '../context/WorkingYearContext';
 
@@ -196,6 +208,26 @@ export function TeacherStatementPage() {
   const [statements, setStatements] = useState<SavedStatement[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!exportOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setExportOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setExportOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [exportOpen]);
 
   const monthBuckets = useMemo(() => buildMonthWeekBuckets(weeks), [weeks]);
 
@@ -305,145 +337,217 @@ export function TeacherStatementPage() {
   };
 
   const today = new Date();
+  const canExport = Boolean(selectedYearId && fromDate && toDate);
+  const exportQuery = `fromDate=${encodeURIComponent(fromDate)}&toDate=${encodeURIComponent(
+    toDate,
+  )}&periodLabel=${encodeURIComponent(periodLabel)}&personalNote=${encodeURIComponent(personalNote)}`;
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3 print:hidden">
-        <div>
-          <h1 className="text-xl font-bold text-[#0f172a]">Bảng kê số tiết dạy cá nhân</h1>
-          <p className="text-sm text-[#334155]">
-            Mẫu 8 cột chuẩn Trường PTDTNT THPT Đam San · Tổng hợp theo từng tuần · Năm học:{' '}
-            <strong className="text-[#1e3a8a]">{selectedYear?.name ?? 'Chưa chọn'}</strong>
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {selectedYearId && fromDate && toDate && (
-            <a
-              href={`/api/statements/years/${selectedYearId}/my-export-excel?fromDate=${encodeURIComponent(fromDate)}&toDate=${encodeURIComponent(toDate)}&periodLabel=${encodeURIComponent(periodLabel)}`}
-              className="ds-btn-primary bg-[#0f766e] hover:bg-[#115e59]"
-            >
-              <Download className="w-4 h-4" />
-              <span>Tải Excel Bảng kê</span>
-            </a>
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start print:block">
+      {/* CỘT TRÁI (1/4, sticky): Bộ lọc kỳ + Gửi duyệt + Dropdown tải 3 định dạng + Lịch sử */}
+      <aside className="lg:col-span-3 lg:sticky lg:top-4 space-y-3 print:hidden">
+        <form onSubmit={handleSubmit} className="ds-card p-3.5 space-y-2.5">
+          <div>
+            <h1 className="text-base font-bold text-[#0f172a] leading-tight">Bảng kê số tiết dạy</h1>
+            <p className="text-xs text-[#475569] mt-0.5">
+              Năm học: <strong className="text-[#1e3a8a]">{selectedYear?.name ?? 'Chưa chọn'}</strong>
+            </p>
+          </div>
+
+          {weeks.length > 0 && (
+            <>
+              <div>
+                <label className="block text-[11px] font-semibold mb-1">Chọn nhanh theo Tháng</label>
+                <SearchableSelect
+                  options={monthBuckets.map((b) => ({
+                    value: b.key,
+                    label: b.label,
+                  }))}
+                  value={selectedMonthKey}
+                  onChange={handleSelectMonth}
+                  emptyOptionLabel="-- Tự chọn tuần/ngày --"
+                  searchPlaceholder="Gõ tháng (VD: 01/2027)..."
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">Từ tuần</label>
+                  <SearchableSelect
+                    options={weeks.map((w) => ({
+                      value: String(w.weekNumber),
+                      label: `T${String(w.weekNumber).padStart(2, '0')} (${shortDate(w.startDate.slice(0, 10))})`,
+                      sublabel: `HK${w.semester}`,
+                    }))}
+                    value={fromWeekNum}
+                    onChange={(v) => applyWeekRange(v, toWeekNum || v)}
+                    emptyOptionLabel="Đầu"
+                    searchPlaceholder="Tuần..."
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">Đến tuần</label>
+                  <SearchableSelect
+                    options={weeks.map((w) => ({
+                      value: String(w.weekNumber),
+                      label: `T${String(w.weekNumber).padStart(2, '0')} (${shortDate(w.endDate.slice(0, 10))})`,
+                      sublabel: `HK${w.semester}`,
+                    }))}
+                    value={toWeekNum}
+                    onChange={(v) => applyWeekRange(fromWeekNum || v, v)}
+                    emptyOptionLabel="Cuối"
+                    searchPlaceholder="Tuần..."
+                  />
+                </div>
+              </div>
+            </>
           )}
-          <button type="button" onClick={() => window.print()} className="ds-btn-secondary">
-            <Printer className="w-4 h-4" />
-            <span>In / Xuất PDF</span>
-          </button>
-        </div>
-      </div>
 
-      {notice && (
-        <div
-          role="status"
-          className={`flex items-start gap-2.5 p-3.5 rounded border text-sm font-medium print:hidden ${
-            notice.type === 'success'
-              ? 'bg-[#ecfdf5] border-[#065f46] text-[#065f46]'
-              : 'bg-[#fff1f2] border-[#9f1239] text-[#9f1239]'
-          }`}
-        >
-          {notice.type === 'success' ? <CheckCircle2 className="w-5 h-5 shrink-0" /> : <AlertCircle className="w-5 h-5 shrink-0" />}
-          <span>{notice.text}</span>
-        </div>
-      )}
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="block text-[11px] font-semibold mb-1">Từ ngày</label>
+              <DateInputVi
+                value={fromDate}
+                onChange={(v) => {
+                  setSelectedMonthKey('');
+                  setFromWeekNum('');
+                  setToWeekNum('');
+                  setFromDate(v);
+                }}
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold mb-1">Đến ngày</label>
+              <DateInputVi
+                value={toDate}
+                onChange={(v) => {
+                  setSelectedMonthKey('');
+                  setFromWeekNum('');
+                  setToWeekNum('');
+                  setToDate(v);
+                }}
+                required
+              />
+            </div>
+          </div>
 
-      {/* Chọn kỳ theo Tháng (gom tuần trọn vẹn 4-5 tuần) hoặc Khoảng Tuần & Gửi duyệt */}
-      <form onSubmit={handleSubmit} className="ds-card p-4 grid grid-cols-1 md:grid-cols-12 gap-3 items-end print:hidden">
-        {weeks.length > 0 && (
-          <>
-            <div className="md:col-span-6">
-              <label className="block text-xs font-semibold mb-1">
-                Chọn nhanh theo Tháng (tự gom đủ 4–5 tuần trọn vẹn, không chặt đôi tuần)
-              </label>
-              <SearchableSelect
-                options={monthBuckets.map((b) => ({
-                  value: b.key,
-                  label: b.label,
-                }))}
-                value={selectedMonthKey}
-                onChange={handleSelectMonth}
-                emptyOptionLabel="-- Tự chọn khoảng tuần hoặc ngày --"
-                searchPlaceholder="Gõ tháng (VD: 01/2027)..."
-              />
-            </div>
-            <div className="md:col-span-3">
-              <label className="block text-xs font-semibold mb-1">Từ tuần</label>
-              <SearchableSelect
-                options={weeks.map((w) => ({
-                  value: String(w.weekNumber),
-                  label: `Tuần ${String(w.weekNumber).padStart(2, '0')} (${shortDate(w.startDate.slice(0, 10))}→${shortDate(w.endDate.slice(0, 10))})${w.isHoliday ? ' [Nghỉ]' : ''}`,
-                  sublabel: `HK${w.semester}`,
-                }))}
-                value={fromWeekNum}
-                onChange={(v) => applyWeekRange(v, toWeekNum || v)}
-                emptyOptionLabel="-- Chọn tuần đầu --"
-                searchPlaceholder="Gõ số tuần..."
-              />
-            </div>
-            <div className="md:col-span-3">
-              <label className="block text-xs font-semibold mb-1">Đến tuần</label>
-              <SearchableSelect
-                options={weeks.map((w) => ({
-                  value: String(w.weekNumber),
-                  label: `Tuần ${String(w.weekNumber).padStart(2, '0')} (${shortDate(w.startDate.slice(0, 10))}→${shortDate(w.endDate.slice(0, 10))})${w.isHoliday ? ' [Nghỉ]' : ''}`,
-                  sublabel: `HK${w.semester}`,
-                }))}
-                value={toWeekNum}
-                onChange={(v) => applyWeekRange(fromWeekNum || v, v)}
-                emptyOptionLabel="-- Chọn tuần cuối --"
-                searchPlaceholder="Gõ số tuần..."
-              />
-            </div>
-          </>
-        )}
-        <div className="md:col-span-3">
-          <label className="block text-xs font-semibold mb-1">Từ ngày</label>
-          <DateInputVi
-            value={fromDate}
-            onChange={(v) => {
-              setSelectedMonthKey('');
-              setFromWeekNum('');
-              setToWeekNum('');
-              setFromDate(v);
-            }}
-            required
-          />
-        </div>
-        <div className="md:col-span-3">
-          <label className="block text-xs font-semibold mb-1">Đến ngày</label>
-          <DateInputVi
-            value={toDate}
-            onChange={(v) => {
-              setSelectedMonthKey('');
-              setFromWeekNum('');
-              setToWeekNum('');
-              setToDate(v);
-            }}
-            required
-          />
-        </div>
-        <div className="md:col-span-3">
-          <label className="block text-xs font-semibold mb-1">Tên kỳ bảng kê</label>
-          <input value={periodLabel} onChange={(e) => setPeriodLabel(e.target.value)} required className="ds-input" />
-        </div>
-        <div className="md:col-span-3">
-          <button type="submit" disabled={busy || !selectedYearId} className="ds-btn-primary w-full">
+          <div>
+            <label className="block text-[11px] font-semibold mb-1">Tên kỳ bảng kê</label>
+            <input value={periodLabel} onChange={(e) => setPeriodLabel(e.target.value)} required className="ds-input text-xs py-1.5" />
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-semibold mb-1">Ghi chú cá nhân</label>
+            <input
+              value={personalNote}
+              onChange={(e) => setPersonalNote(e.target.value)}
+              placeholder="Tập sự, con nhỏ, nghỉ ốm..."
+              className="ds-input text-xs py-1.5"
+            />
+          </div>
+
+          <button type="submit" disabled={busy || !selectedYearId} className="ds-btn-primary w-full text-xs py-2.5">
             <Send className="w-4 h-4" />
             <span>{busy ? 'Đang chốt...' : 'Chốt & Gửi duyệt'}</span>
           </button>
+
+          {/* Dropdown tải 3 định dạng */}
+          <div className="relative" ref={exportMenuRef}>
+            <button
+              type="button"
+              disabled={!canExport}
+              onClick={() => setExportOpen((v) => !v)}
+              className="ds-btn-primary w-full bg-[#0f766e] hover:bg-[#115e59] justify-between text-xs py-2.5"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Download className="w-4 h-4" />
+                <span>Tải Bảng kê</span>
+              </span>
+              <ChevronDown className="w-4 h-4" />
+            </button>
+            {exportOpen && canExport && (
+              <div className="absolute left-0 right-0 mt-1 z-40 rounded-md border border-[#cbd5e1] bg-white shadow-lg overflow-hidden text-sm">
+                <a
+                  href={`/api/statements/years/${selectedYearId}/my-export-excel?${exportQuery}`}
+                  onClick={() => setExportOpen(false)}
+                  className="flex items-center gap-2 px-3 py-2.5 text-[#0f172a] hover:bg-[#f1f5f9] border-b border-[#e2e8f0]"
+                >
+                  <FileSpreadsheet className="w-4 h-4 text-[#065f46]" />
+                  <span>Tải Excel (.xlsx)</span>
+                </a>
+                <a
+                  href={`/api/statements/years/${selectedYearId}/my-export-word?${exportQuery}`}
+                  onClick={() => setExportOpen(false)}
+                  className="flex items-center gap-2 px-3 py-2.5 text-[#0f172a] hover:bg-[#f1f5f9] border-b border-[#e2e8f0]"
+                >
+                  <FileText className="w-4 h-4 text-[#1e3a8a]" />
+                  <span>Tải Word (.docx)</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExportOpen(false);
+                    window.print();
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-2.5 text-left text-[#0f172a] hover:bg-[#f1f5f9]"
+                >
+                  <Printer className="w-4 h-4 text-[#475569]" />
+                  <span>Tải PDF / In (A4 ngang)</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </form>
+
+        {notice && (
+          <div
+            role="status"
+            className={`flex items-start gap-2 p-3 rounded border text-xs font-medium ${
+              notice.type === 'success'
+                ? 'bg-[#ecfdf5] border-[#065f46] text-[#065f46]'
+                : 'bg-[#fff1f2] border-[#9f1239] text-[#9f1239]'
+            }`}
+          >
+            {notice.type === 'success' ? <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" /> : <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />}
+            <span>{notice.text}</span>
+          </div>
+        )}
+
+        {/* Lịch sử bảng kê đã chốt (gọn ở cột trái) */}
+        <div className="ds-card overflow-hidden">
+          <div className="bg-[#1e293b] text-white px-3 py-2 font-bold text-xs flex items-center gap-1.5">
+            <FileCheck2 className="w-3.5 h-3.5" />
+            <span>Đã gửi ({statements.length})</span>
+          </div>
+          <div className="divide-y divide-[#cbd5e1] max-h-60 overflow-y-auto text-xs">
+            {statements.length === 0 ? (
+              <div className="p-3 text-center text-[#64748b]">Chưa chốt bảng kê nào.</div>
+            ) : (
+              statements.map((st) => {
+                const badge = STATUS_BADGE[st.status];
+                return (
+                  <div key={st.id} className="p-2.5 space-y-1 hover:bg-[#f8fafc]">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-bold text-[#0f172a] leading-tight">{st.periodLabel}</span>
+                      <span className="font-mono font-bold text-[#1e3a8a] shrink-0">{st.taughtPeriods}t</span>
+                    </div>
+                    <div className="text-[11px] text-[#64748b]">
+                      {formatDateVi(st.fromDate)} → {formatDateVi(st.toDate)}
+                    </div>
+                    <span className={`inline-block text-[10px] font-bold px-1.5 py-0.5 rounded ${badge.cls}`}>
+                      {badge.label}
+                    </span>
+                    {st.reviewNote && <div className="text-[11px] italic text-[#64748b]">"{st.reviewNote}"</div>}
+                  </div>
+                );
+              })
+            )}
+          </div>
         </div>
-        <div className="md:col-span-12">
-          <label className="block text-xs font-semibold mb-1">
-            Ghi chú cá nhân (Tập sự, con nhỏ, đi học, nghỉ ốm,...)
-          </label>
-          <input
-            value={personalNote}
-            onChange={(e) => setPersonalNote(e.target.value)}
-            placeholder="Để trống nếu không có ghi chú đặc biệt"
-            className="ds-input"
-          />
-        </div>
-      </form>
+      </aside>
+
+      {/* CỘT PHẢI (3/4): Bảng kê số tiết dạy A4 ngang sát đỉnh trang */}
+      <div className="lg:col-span-9 min-w-0 space-y-3 print:w-full print:space-y-0">
 
       {/* Cảnh báo nếu tài khoản chưa có tiết trên TKB hoặc TKB chưa phủ kỳ */}
       {preview &&
@@ -709,55 +813,6 @@ export function TeacherStatementPage() {
           </div>
         </div>
       )}
-
-      {/* Lịch sử bảng kê đã chốt */}
-      <div className="ds-card overflow-x-auto print:hidden">
-        <div className="bg-[#1e293b] text-white px-4 py-3 font-bold text-sm flex items-center gap-2">
-          <FileCheck2 className="w-4 h-4" />
-          <span>Lịch sử bảng kê đã gửi ({statements.length})</span>
-        </div>
-        <table className="w-full text-sm text-left">
-          <thead className="bg-[#f1f5f9] border-b border-[#94a3b8]">
-            <tr>
-              <th className="px-3 py-2">Kỳ báo cáo</th>
-              <th className="px-3 py-2 text-right">Tổng số tiết</th>
-              <th className="px-3 py-2">Trạng thái &amp; Phản hồi</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[#cbd5e1]">
-            {statements.length === 0 ? (
-              <tr>
-                <td colSpan={3} className="px-4 py-6 text-center text-[#475569]">
-                  Bạn chưa chốt bảng kê nào trong năm học này.
-                </td>
-              </tr>
-            ) : (
-              statements.map((st) => {
-                const badge = STATUS_BADGE[st.status];
-                return (
-                  <tr key={st.id} className="hover:bg-[#f8fafc]">
-                    <td className="px-3 py-2.5">
-                      <div className="font-bold">{st.periodLabel}</div>
-                      <div className="text-xs text-[#475569]">
-                        {formatDateVi(st.fromDate)} → {formatDateVi(st.toDate)}
-                      </div>
-                    </td>
-                    <td className="px-3 py-2.5 text-right font-mono font-bold text-[#1e3a8a]">{st.taughtPeriods} tiết</td>
-                    <td className="px-3 py-2.5">
-                      <span className={`inline-block text-xs font-bold px-2 py-0.5 rounded ${badge.cls}`}>
-                        {badge.label}
-                      </span>
-                      {st.approver && (
-                        <div className="text-xs text-[#475569] mt-0.5">Người duyệt: {st.approver.fullName}</div>
-                      )}
-                      {st.reviewNote && <div className="text-xs italic text-[#64748b]">"{st.reviewNote}"</div>}
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
       </div>
     </div>
   );

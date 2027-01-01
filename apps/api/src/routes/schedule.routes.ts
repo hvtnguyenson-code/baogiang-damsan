@@ -1,5 +1,20 @@
 import { Router } from 'express';
 import ExcelJS from 'exceljs';
+import {
+  AlignmentType,
+  BorderStyle,
+  Document,
+  Packer,
+  Paragraph,
+  Table,
+  TableCell,
+  TableLayoutType,
+  TableRow,
+  TextRun,
+  VerticalAlign,
+  VerticalMergeType,
+  WidthType,
+} from 'docx';
 import { UserRole } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { requireAuth } from '../middleware/auth';
@@ -445,6 +460,490 @@ scheduleRouter.get('/years/:yearId/weekly/export-excel', async (req, res, next) 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="Lich_Bao_Giang_Tuan_${selectedWeek.weekNumber}.xlsx"`);
     res.send(Buffer.from(buffer));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Xuất Word (.docx) Lịch báo giảng tuần chuẩn mẫu Trường PTDTNT THPT Đam San (1 trang A4 dọc)
+scheduleRouter.get('/years/:yearId/weekly/export-word', async (req, res, next) => {
+  try {
+    const yearId = String(req.params.yearId);
+    const requestedWeek = req.query.week ? Number(req.query.week) : undefined;
+    const requestedTeacherId =
+      typeof req.query.teacherId === 'string' && req.query.teacherId ? req.query.teacherId : undefined;
+    const requestedClassId =
+      typeof req.query.classId === 'string' && req.query.classId ? req.query.classId : undefined;
+
+    const canViewAll = (
+      [UserRole.ADMIN, UserRole.PRINCIPAL, UserRole.DEPUTY_PRINCIPAL, UserRole.SUBJECT_HEAD] as UserRole[]
+    ).includes(req.user!.role);
+    const targetTeacherId = requestedClassId
+      ? undefined
+      : canViewAll && requestedTeacherId
+        ? requestedTeacherId
+        : req.user!.id;
+
+    const [weeks, targetTeacher, headedGroup, targetClass] = await Promise.all([
+      prisma.academicWeek.findMany({ where: { academicYearId: yearId }, orderBy: { weekNumber: 'asc' } }),
+      targetTeacherId
+        ? prisma.user.findUnique({
+            where: { id: targetTeacherId },
+            select: {
+              id: true,
+              fullName: true,
+              subjectGroup: { select: { name: true, headTeacher: { select: { fullName: true } } } },
+            },
+          })
+        : Promise.resolve(null),
+      targetTeacherId
+        ? prisma.subjectGroup.findFirst({ where: { headTeacherId: targetTeacherId }, select: { name: true } })
+        : Promise.resolve(null),
+      requestedClassId
+        ? prisma.schoolClass.findUnique({ where: { id: requestedClassId }, select: { name: true } })
+        : Promise.resolve(null),
+    ]);
+
+    if (weeks.length === 0) {
+      res.status(400).json({ error: 'Năm học chưa có danh sách tuần học.' });
+      return;
+    }
+
+    const todayStr = isoDate(new Date());
+    const selectedWeek =
+      weeks.find((w) => w.weekNumber === requestedWeek) ??
+      weeks.find((w) => isoDate(w.startDate) <= todayStr && todayStr <= isoDate(w.endDate)) ??
+      weeks[0];
+
+    const ledger = await buildYearTeachingLedger(yearId, selectedWeek.weekNumber);
+    const rawEvents = ledger.eventsByWeek.get(selectedWeek.weekNumber) ?? [];
+    const items = rawEvents
+      .filter((ev) => {
+        if (requestedClassId) return ev.classId === requestedClassId;
+        if (ev.isSpecialMarker) return false;
+        if (!targetTeacherId) return true;
+        return ev.effectiveTeacherId === targetTeacherId || ev.originalTeacherId === targetTeacherId;
+      })
+      .map((ev) => (ev.isSpecialMarker ? { ...ev, effectiveTeacherId: '', effectiveTeacherName: '' } : ev))
+      .sort((a, b) => a.date.localeCompare(b.date) || a.shift.localeCompare(b.shift) || a.periodNumber - b.periodNumber);
+
+    const fmtDate = (d: Date) => {
+      const [y, m, day] = isoDate(d).split('-');
+      return `${day}/${m}/${y}`;
+    };
+    const fmtDayMonth = (d: Date) => {
+      const [, m, day] = isoDate(d).split('-');
+      return `${day}/${m}`;
+    };
+
+    const byDayMorning = new Map<string, typeof items>();
+    const byDayAfternoon = new Map<number, typeof items>();
+    for (const it of items) {
+      if (it.shift === 'MORNING' && it.periodNumber >= 1 && it.periodNumber <= 5) {
+        const k = `${it.dayOfWeek}-${it.periodNumber}`;
+        const arr = byDayMorning.get(k) ?? [];
+        arr.push(it);
+        byDayMorning.set(k, arr);
+      } else {
+        const arr = byDayAfternoon.get(it.dayOfWeek) ?? [];
+        arr.push(it);
+        byDayAfternoon.set(it.dayOfWeek, arr);
+      }
+    }
+
+    const FONT = 'Times New Roman';
+    const noBorder = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
+    const noBorders = { top: noBorder, bottom: noBorder, left: noBorder, right: noBorder };
+    const solidThin = { style: BorderStyle.SINGLE, size: 4, color: '000000' };
+    const solidMed = { style: BorderStyle.SINGLE, size: 8, color: '000000' };
+    const dottedThin = { style: BorderStyle.DOTTED, size: 4, color: '64748B' };
+
+    const makeText = (
+      text: string,
+      opts?: { bold?: boolean; italic?: boolean; underline?: boolean; size?: number },
+    ) =>
+      new TextRun({
+        text,
+        font: FONT,
+        size: opts?.size ?? 22,
+        bold: opts?.bold ?? false,
+        italics: opts?.italic ?? false,
+        underline: opts?.underline ? {} : undefined,
+      });
+
+    const makeLines = (
+      lines: string[],
+      align: (typeof AlignmentType)[keyof typeof AlignmentType],
+      size = 20,
+      bold = false,
+    ) =>
+      (lines.length > 0 ? lines : ['']).map(
+        (line) =>
+          new Paragraph({
+            alignment: align,
+            spacing: { before: 15, after: 15, line: 220 },
+            children: [makeText(line, { size, bold })],
+          }),
+      );
+
+    // Chiều rộng khả dụng A4 dọc với lề ~10mm (567 twips mỗi bên): 11906 - 1134 = 10772 twips
+    const colWidths = [540, 540, 1080, 760, 860, 4292, 2700];
+
+    const tableRows: TableRow[] = [
+      new TableRow({
+        tableHeader: true,
+        children: ['Thứ', 'Tiết', 'Môn', 'Lớp', 'PPCT', 'Tên bài dạy', 'Ghi chú'].map((label, idx) =>
+          new TableCell({
+            width: { size: colWidths[idx], type: WidthType.DXA },
+            verticalAlign: VerticalAlign.CENTER,
+            borders: {
+              top: solidMed,
+              bottom: solidMed,
+              left: idx === 0 ? solidMed : solidThin,
+              right: idx === 6 ? solidMed : solidThin,
+            },
+            margins: { top: 40, bottom: 40, left: 40, right: 40 },
+            children: [
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                spacing: { before: 0, after: 0 },
+                children: [makeText(label, { bold: true, size: 22 })],
+              }),
+            ],
+          }),
+        ),
+      }),
+    ];
+
+    for (const day of [2, 3, 4, 5, 6, 7]) {
+      const afList = (byDayAfternoon.get(day) ?? []).sort((a, b) => a.periodNumber - b.periodNumber);
+      const noteBuckets: string[][] = [[], [], [], [], []];
+
+      for (let pIdx = 0; pIdx < 5; pIdx++) {
+        const mItems = byDayMorning.get(`${day}-${pIdx + 1}`) ?? [];
+        for (const m of mItems) {
+          if (m.source === 'MAKEUP') noteBuckets[pIdx].push(`Dạy bù${m.changeReason ? `: ${m.changeReason}` : ''}`);
+          else if (m.statusBadge.startsWith('Dạy thay') || m.statusBadge.startsWith('Quản lớp')) {
+            noteBuckets[pIdx].push(m.note ? `${m.statusBadge} (${m.note})` : m.statusBadge);
+          } else if (m.note && m.changeType !== 'SCHOOL_EXCEPTION' && m.changeType !== 'ABSENCE') {
+            noteBuckets[pIdx].push(m.note);
+          }
+        }
+      }
+      afList.forEach((af, afIdx) => {
+        const tag = af.source === 'MAKEUP' ? 'Dạy bù' : af.changeType === 'SUBSTITUTION' ? 'Dạy thay' : 'Chiều';
+        const ppctPart = af.ppctNumber
+          ? af.ppctType === 'SPECIALIZED'
+            ? ` · CĐ ${af.ppctNumber}`
+            : ` · PPCT ${af.ppctNumber}`
+          : '';
+        const titlePart = af.ppctTitle ? `: ${af.ppctTitle}` : '';
+        const reasonPart = af.changeReason ? ` (${af.changeReason})` : '';
+        const text = `Chiều T${af.periodNumber} · ${af.className} [${tag}${ppctPart}${titlePart}]${reasonPart}`;
+        const freeIdx = noteBuckets.findIndex((b) => b.length === 0);
+        noteBuckets[freeIdx >= 0 ? freeIdx : Math.min(4, afIdx)].push(text);
+      });
+
+      for (let pIdx = 0; pIdx < 5; pIdx++) {
+        const p = pIdx + 1;
+        const mItems = byDayMorning.get(`${day}-${p}`) ?? [];
+        const isLast = pIdx === 4;
+        const bottomBorder = isLast ? solidThin : dottedThin;
+
+        const subjLines = mItems.map((m) => m.subjectName);
+        const clsLines = mItems.map((m) => m.className);
+        const ppctLines = mItems
+          .map((m) => {
+            if (
+              m.isSpecialMarker ||
+              m.changeType === 'ABSENCE' ||
+              m.changeType === 'SCHOOL_EXCEPTION' ||
+              m.changeType === 'SUPERVISION'
+            )
+              return '';
+            if (m.ppctCapped) return 'Hết';
+            if (m.ppctType === 'SPECIALIZED') return m.ppctNumber ? `CĐ ${m.ppctNumber}` : 'CĐ';
+            return m.ppctNumber ? String(m.ppctNumber) : '';
+          })
+          .filter(Boolean);
+        const titleLines = mItems
+          .map((m) => {
+            if (m.changeType === 'SCHOOL_EXCEPTION') return m.changeReason ? `Nghỉ: ${m.changeReason}` : 'Nghỉ lễ';
+            if (m.changeType === 'ABSENCE') return m.changeReason ? `Nghỉ dạy (${m.changeReason})` : 'Nghỉ dạy';
+            if (m.isSpecialMarker) return `${m.subjectName} (GDĐP/HĐTN)`;
+            if (m.ppctCapped) return 'Đã hoàn thành trần PPCT';
+            const baseTitle = m.ppctTitle ?? (m.ppctType === 'SPECIALIZED' ? 'Chuyên đề' : '');
+            return requestedClassId && !m.isSpecialMarker && m.effectiveTeacherName
+              ? `${baseTitle} (${m.effectiveTeacherName})`
+              : baseTitle;
+          })
+          .filter(Boolean);
+        const noteLines = noteBuckets[pIdx];
+
+        const cells: TableCell[] = [
+          new TableCell({
+            width: { size: colWidths[0], type: WidthType.DXA },
+            verticalMerge: pIdx === 0 ? VerticalMergeType.RESTART : VerticalMergeType.CONTINUE,
+            verticalAlign: VerticalAlign.CENTER,
+            borders: {
+              top: pIdx === 0 ? solidThin : undefined,
+              bottom: solidThin,
+              left: solidMed,
+              right: solidThin,
+            },
+            children:
+              pIdx === 0
+                ? [
+                    new Paragraph({
+                      alignment: AlignmentType.CENTER,
+                      spacing: { before: 0, after: 0 },
+                      children: [makeText(String(day), { bold: true, size: 22 })],
+                    }),
+                  ]
+                : [new Paragraph({ children: [] })],
+          }),
+          new TableCell({
+            width: { size: colWidths[1], type: WidthType.DXA },
+            verticalAlign: VerticalAlign.CENTER,
+            borders: { top: pIdx === 0 ? solidThin : dottedThin, bottom: bottomBorder, left: solidThin, right: solidThin },
+            margins: { top: 20, bottom: 20, left: 20, right: 20 },
+            children: makeLines([String(p)], AlignmentType.CENTER, 20),
+          }),
+          new TableCell({
+            width: { size: colWidths[2], type: WidthType.DXA },
+            verticalAlign: VerticalAlign.CENTER,
+            borders: { top: pIdx === 0 ? solidThin : dottedThin, bottom: bottomBorder, left: solidThin, right: solidThin },
+            margins: { top: 20, bottom: 20, left: 30, right: 30 },
+            children: makeLines(subjLines, AlignmentType.CENTER, 20),
+          }),
+          new TableCell({
+            width: { size: colWidths[3], type: WidthType.DXA },
+            verticalAlign: VerticalAlign.CENTER,
+            borders: { top: pIdx === 0 ? solidThin : dottedThin, bottom: bottomBorder, left: solidThin, right: solidThin },
+            margins: { top: 20, bottom: 20, left: 20, right: 20 },
+            children: makeLines(clsLines, AlignmentType.CENTER, 20),
+          }),
+          new TableCell({
+            width: { size: colWidths[4], type: WidthType.DXA },
+            verticalAlign: VerticalAlign.CENTER,
+            borders: { top: pIdx === 0 ? solidThin : dottedThin, bottom: bottomBorder, left: solidThin, right: solidThin },
+            margins: { top: 20, bottom: 20, left: 20, right: 20 },
+            children: makeLines(ppctLines, AlignmentType.CENTER, 20),
+          }),
+          new TableCell({
+            width: { size: colWidths[5], type: WidthType.DXA },
+            verticalAlign: VerticalAlign.CENTER,
+            borders: { top: pIdx === 0 ? solidThin : dottedThin, bottom: bottomBorder, left: solidThin, right: solidThin },
+            margins: { top: 20, bottom: 20, left: 50, right: 40 },
+            children: makeLines(titleLines, AlignmentType.LEFT, 20),
+          }),
+          new TableCell({
+            width: { size: colWidths[6], type: WidthType.DXA },
+            verticalAlign: VerticalAlign.CENTER,
+            borders: { top: pIdx === 0 ? solidThin : dottedThin, bottom: bottomBorder, left: solidThin, right: solidMed },
+            margins: { top: 20, bottom: 20, left: 40, right: 40 },
+            children: makeLines(noteLines, AlignmentType.LEFT, 19),
+          }),
+        ];
+
+        tableRows.push(new TableRow({ children: cells }));
+      }
+    }
+
+    const groupName = targetTeacher?.subjectGroup?.name ?? headedGroup?.name ?? '';
+    const headName = targetTeacher?.subjectGroup?.headTeacher?.fullName ?? (headedGroup ? targetTeacher?.fullName ?? '' : '');
+
+    const doc = new Document({
+      sections: [
+        {
+          properties: {
+            page: {
+              size: { width: 11906, height: 16838 }, // A4 Portrait
+              margin: { top: 567, bottom: 567, left: 567, right: 567 },
+            },
+          },
+          children: [
+            new Table({
+              width: { size: 100, type: WidthType.PERCENTAGE },
+              borders: noBorders,
+              rows: [
+                new TableRow({
+                  children: [
+                    new TableCell({
+                      width: { size: 48, type: WidthType.PERCENTAGE },
+                      borders: noBorders,
+                      children: [
+                        new Paragraph({
+                          alignment: AlignmentType.CENTER,
+                          spacing: { before: 0, after: 20 },
+                          children: [makeText('SỞ GIÁO DỤC VÀ ĐÀO TẠO ĐẮK LẮK', { size: 21 })],
+                        }),
+                        new Paragraph({
+                          alignment: AlignmentType.CENTER,
+                          spacing: { before: 0, after: 0 },
+                          children: [makeText('TRƯỜNG PTDTNT THPT ĐAM SAN', { bold: true, underline: true, size: 21 })],
+                        }),
+                      ],
+                    }),
+                    new TableCell({
+                      width: { size: 52, type: WidthType.PERCENTAGE },
+                      borders: noBorders,
+                      children: [
+                        new Paragraph({
+                          alignment: AlignmentType.CENTER,
+                          spacing: { before: 0, after: 20 },
+                          children: [makeText('CỘNG HOÀ XÃ HỘI CHỦ NGHĨA VIỆT NAM', { bold: true, size: 21 })],
+                        }),
+                        new Paragraph({
+                          alignment: AlignmentType.CENTER,
+                          spacing: { before: 0, after: 0 },
+                          children: [makeText('Độc lập - Tự do - Hạnh phúc', { bold: true, underline: true, size: 21 })],
+                        }),
+                      ],
+                    }),
+                  ],
+                }),
+              ],
+            }),
+            new Paragraph({
+              alignment: AlignmentType.CENTER,
+              spacing: { before: 140, after: 80 },
+              children: [makeText('LỊCH BÁO GIẢNG', { bold: true, size: 28 })],
+            }),
+            new Table({
+              width: { size: 100, type: WidthType.PERCENTAGE },
+              borders: noBorders,
+              rows: [
+                new TableRow({
+                  children: [
+                    new TableCell({
+                      width: { size: 50, type: WidthType.PERCENTAGE },
+                      borders: noBorders,
+                      children: [
+                        new Paragraph({
+                          spacing: { before: 0, after: 30 },
+                          children: [
+                            makeText(
+                              `TUẦN HỌC THỨ: ${selectedWeek.weekNumber}${targetClass ? `   ·   Lớp: ${targetClass.name}` : ''}`,
+                              { bold: true, size: 22 },
+                            ),
+                          ],
+                        }),
+                      ],
+                    }),
+                    new TableCell({
+                      width: { size: 50, type: WidthType.PERCENTAGE },
+                      borders: noBorders,
+                      children: [
+                        new Paragraph({
+                          alignment: AlignmentType.RIGHT,
+                          spacing: { before: 0, after: 30 },
+                          children: [
+                            makeText(
+                              `Từ ngày: ${fmtDayMonth(selectedWeek.startDate)} đến ngày: ${fmtDate(selectedWeek.endDate)}`,
+                              { bold: true, size: 22 },
+                            ),
+                          ],
+                        }),
+                      ],
+                    }),
+                  ],
+                }),
+                ...(targetTeacher
+                  ? [
+                      new TableRow({
+                        children: [
+                          new TableCell({
+                            width: { size: 55, type: WidthType.PERCENTAGE },
+                            borders: noBorders,
+                            children: [
+                              new Paragraph({
+                                spacing: { before: 0, after: 60 },
+                                children: [
+                                  makeText('Họ và tên giáo viên: ', { size: 22 }),
+                                  makeText(targetTeacher.fullName, { bold: true, size: 22 }),
+                                ],
+                              }),
+                            ],
+                          }),
+                          new TableCell({
+                            width: { size: 45, type: WidthType.PERCENTAGE },
+                            borders: noBorders,
+                            children: [
+                              new Paragraph({
+                                alignment: AlignmentType.RIGHT,
+                                spacing: { before: 0, after: 60 },
+                                children: [
+                                  makeText('Tổ chuyên môn: ', { size: 22 }),
+                                  makeText(groupName, { bold: true, size: 22 }),
+                                ],
+                              }),
+                            ],
+                          }),
+                        ],
+                      }),
+                    ]
+                  : []),
+              ],
+            }),
+            new Table({
+              width: { size: 10772, type: WidthType.DXA },
+              layout: TableLayoutType.FIXED,
+              rows: tableRows,
+            }),
+            new Paragraph({ spacing: { before: 120, after: 0 }, children: [] }),
+            new Table({
+              width: { size: 100, type: WidthType.PERCENTAGE },
+              borders: noBorders,
+              rows: [
+                new TableRow({
+                  children: [
+                    new TableCell({
+                      width: { size: 50, type: WidthType.PERCENTAGE },
+                      borders: noBorders,
+                      children: [
+                        new Paragraph({
+                          alignment: AlignmentType.CENTER,
+                          spacing: { before: 0, after: 640 },
+                          children: [makeText('GIÁO VIÊN', { bold: true, size: 22 })],
+                        }),
+                        new Paragraph({
+                          alignment: AlignmentType.CENTER,
+                          spacing: { before: 0, after: 0 },
+                          children: [makeText(targetTeacher?.fullName ?? '', { bold: true, size: 22 })],
+                        }),
+                      ],
+                    }),
+                    new TableCell({
+                      width: { size: 50, type: WidthType.PERCENTAGE },
+                      borders: noBorders,
+                      children: [
+                        new Paragraph({
+                          alignment: AlignmentType.CENTER,
+                          spacing: { before: 0, after: 640 },
+                          children: [makeText('TỔ TRƯỞNG', { bold: true, size: 22 })],
+                        }),
+                        new Paragraph({
+                          alignment: AlignmentType.CENTER,
+                          spacing: { before: 0, after: 0 },
+                          children: [makeText(targetTeacher ? headName : '', { bold: true, size: 22 })],
+                        }),
+                      ],
+                    }),
+                  ],
+                }),
+              ],
+            }),
+          ],
+        },
+      ],
+    });
+
+    const buffer = await Packer.toBuffer(doc);
+    const weekPad = String(selectedWeek.weekNumber).padStart(2, '0');
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    res.setHeader('Content-Disposition', `attachment; filename="Lich_Bao_Giang_Tuan_${weekPad}.docx"`);
+    res.send(buffer);
   } catch (err) {
     next(err);
   }

@@ -36,7 +36,18 @@ async function main() {
         create: { code: s.code, name: s.name, shortName: s.shortName, subjectGroupId: null },
       });
     }
-    console.log('DB đã có dữ liệu thật -> Chỉ đồng bộ danh mục 17 môn học, không tạo lại tổ/giáo viên mẫu.');
+    const defaultUnionDuties = [
+      { code: 'BI_THU_DOAN', name: 'Bí thư Đoàn trường', reducedPeriodsPerWeek: 0, isCoordinatorRole: false },
+      { code: 'PHO_BI_THU_DOAN', name: 'Phó Bí thư Đoàn trường', reducedPeriodsPerWeek: 0, isCoordinatorRole: false },
+    ];
+    for (const d of defaultUnionDuties) {
+      await prisma.dutyCatalog.upsert({
+        where: { code: d.code },
+        update: {},
+        create: d,
+      });
+    }
+    console.log('DB đã có dữ liệu thật -> Chỉ đồng bộ danh mục 17 môn học và 2 kiêm nhiệm Đoàn trường mặc định, không tạo lại tổ/giáo viên mẫu.');
     return;
   }
 
@@ -147,6 +158,8 @@ async function main() {
     { code: 'GVCN', name: 'Giáo viên chủ nhiệm', reducedPeriodsPerWeek: 4, isCoordinatorRole: false },
     { code: 'TTCM', name: 'Tổ trưởng chuyên môn', reducedPeriodsPerWeek: 3, isCoordinatorRole: false },
     { code: 'TPCM', name: 'Tổ phó chuyên môn', reducedPeriodsPerWeek: 1, isCoordinatorRole: false },
+    { code: 'BI_THU_DOAN', name: 'Bí thư Đoàn trường', reducedPeriodsPerWeek: 0, isCoordinatorRole: false },
+    { code: 'PHO_BI_THU_DOAN', name: 'Phó Bí thư Đoàn trường', reducedPeriodsPerWeek: 0, isCoordinatorRole: false },
   ];
   for (const d of duties) {
     await prisma.dutyCatalog.upsert({
