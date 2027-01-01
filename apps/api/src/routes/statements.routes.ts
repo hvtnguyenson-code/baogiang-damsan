@@ -1453,7 +1453,7 @@ statementsRouter.get('/years/:yearId/my-export-excel', async (req, res, next) =>
 
     const h2 = ws.getRow(9);
     h2.values = ['', '1', '2', '3', '4', '5', '6', '7', '8=3-4+5+6+7'];
-    h2.font = { ...baseFont, italic: true, size: 10 };
+    h2.font = { ...baseFont, italic: true, size: 13 };
     h2.alignment = { horizontal: 'center', vertical: 'middle' };
 
     [h1, h2].forEach((r) => {
@@ -1648,12 +1648,12 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
             verticalAlign: VerticalAlign.CENTER,
             borders: cellBorders,
             shading: { fill: 'F1F5F9' },
-            margins: { top: 40, bottom: 40, left: 35, right: 35 },
+            margins: { top: 30, bottom: 30, left: 30, right: 30 },
             children: [
               new Paragraph({
                 alignment: AlignmentType.CENTER,
-                spacing: { before: 0, after: 0 },
-                children: [makeText(lbl, { bold: true, size: 19 })],
+                spacing: { before: 0, after: 20, line: 240 },
+                children: [makeText(lbl, { bold: true, size: 26 })],
               }),
             ],
           }),
@@ -1667,12 +1667,12 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
             verticalAlign: VerticalAlign.CENTER,
             borders: cellBorders,
             shading: { fill: 'F8FAFC' },
-            margins: { top: 20, bottom: 20, left: 25, right: 25 },
+            margins: { top: 20, bottom: 20, left: 20, right: 20 },
             children: [
               new Paragraph({
                 alignment: AlignmentType.CENTER,
-                spacing: { before: 0, after: 0 },
-                children: [makeText(num, { italic: true, size: 18 })],
+                spacing: { before: 0, after: 0, line: 240 },
+                children: [makeText(num, { italic: true, size: 26 })],
               }),
             ],
           }),
@@ -1716,8 +1716,8 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
               width: { size: colWidths[idx], type: WidthType.DXA },
               verticalAlign: VerticalAlign.CENTER,
               borders: cellBorders,
-              margins: { top: 28, bottom: 28, left: 38, right: 38 },
-              children: makeLines(rc.lines, rc.align, 19, rc.bold),
+              margins: { top: 24, bottom: 24, left: 32, right: 32 },
+              children: makeLines(rc.lines, rc.align, 26, rc.bold),
             }),
           ),
         }),
@@ -1734,12 +1734,12 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
             verticalAlign: VerticalAlign.CENTER,
             borders: { top: med, bottom: med, left: thin, right: thin },
             shading: { fill: 'F1F5F9' },
-            margins: { top: 45, bottom: 45, left: 40, right: 40 },
+            margins: { top: 35, bottom: 35, left: 35, right: 35 },
             children: [
               new Paragraph({
                 alignment: AlignmentType.CENTER,
-                spacing: { before: 0, after: 0 },
-                children: [makeText('TỔNG SỐ TIẾT', { bold: true, size: 21 })],
+                spacing: { before: 0, after: 0, line: 240 },
+                children: [makeText('TỔNG SỐ TIẾT', { bold: true, size: 26 })],
               }),
             ],
           }),
@@ -1748,12 +1748,12 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
             verticalAlign: VerticalAlign.CENTER,
             borders: { top: med, bottom: med, left: thin, right: thin },
             shading: { fill: 'F1F5F9' },
-            margins: { top: 45, bottom: 45, left: 40, right: 40 },
+            margins: { top: 35, bottom: 35, left: 35, right: 35 },
             children: [
               new Paragraph({
                 alignment: AlignmentType.CENTER,
-                spacing: { before: 0, after: 0 },
-                children: [makeText(String(calc.taughtPeriods), { bold: true, size: 22 })],
+                spacing: { before: 0, after: 0, line: 240 },
+                children: [makeText(String(calc.taughtPeriods), { bold: true, size: 26 })],
               }),
             ],
           }),
@@ -1768,6 +1768,16 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
     const headName = teacherFull?.subjectGroup?.headTeacher?.fullName ?? '';
 
     const doc = new Document({
+      styles: {
+        default: {
+          document: {
+            run: {
+              font: FONT,
+              size: 26,
+            },
+          },
+        },
+      },
       sections: [
         {
           properties: {
@@ -1777,7 +1787,7 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
                 height: 16838,
                 orientation: PageOrientation.LANDSCAPE,
               },
-              margin: { top: 567, bottom: 567, left: 567, right: 567 },
+              margin: { top: 520, bottom: 520, left: 650, right: 650 },
             },
           },
           children: [
@@ -1793,13 +1803,13 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
                       children: [
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          spacing: { before: 0, after: 20 },
-                          children: [makeText('SỞ GIÁO DỤC VÀ ĐÀO TẠO ĐẮK LẮK', { size: 20 })],
+                          spacing: { before: 0, after: 20, line: 240 },
+                          children: [makeText('SỞ GIÁO DỤC VÀ ĐÀO TẠO ĐẮK LẮK', { size: 26 })],
                         }),
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          spacing: { before: 0, after: 0 },
-                          children: [makeText('TRƯỜNG PTDTNT THPT ĐAM SAN', { bold: true, underline: true, size: 20 })],
+                          spacing: { before: 0, after: 0, line: 240 },
+                          children: [makeText('TRƯỜNG PTDTNT THPT ĐAM SAN', { bold: true, underline: true, size: 26 })],
                         }),
                       ],
                     }),
@@ -1809,13 +1819,13 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
                       children: [
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          spacing: { before: 0, after: 20 },
-                          children: [makeText('CỘNG HOÀ XÃ HỘI CHỦ NGHĨA VIỆT NAM', { bold: true, size: 20 })],
+                          spacing: { before: 0, after: 20, line: 240 },
+                          children: [makeText('CỘNG HOÀ XÃ HỘI CHỦ NGHĨA VIỆT NAM', { bold: true, size: 26 })],
                         }),
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          spacing: { before: 0, after: 0 },
-                          children: [makeText('Độc lập - Tự do - Hạnh phúc', { bold: true, underline: true, size: 20 })],
+                          spacing: { before: 0, after: 0, line: 240 },
+                          children: [makeText('Độc lập - Tự do - Hạnh phúc', { bold: true, underline: true, size: 26 })],
                         }),
                       ],
                     }),
@@ -1825,50 +1835,50 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
             }),
             new Paragraph({
               alignment: AlignmentType.CENTER,
-              spacing: { before: 120, after: 30 },
+              spacing: { before: 100, after: 30, line: 240 },
               children: [makeText('BẢNG KÊ SỐ TIẾT DẠY', { bold: true, size: 28 })],
             }),
             new Paragraph({
               alignment: AlignmentType.CENTER,
-              spacing: { before: 0, after: 60 },
+              spacing: { before: 0, after: 40, line: 240 },
               children: [
                 makeText(`${periodLabel || `${fromDate} – ${toDate}`} · Năm học ${year?.name ?? ''}`, {
                   italic: true,
-                  size: 20,
+                  size: 26,
                 }),
               ],
             }),
             new Paragraph({
-              spacing: { before: 0, after: personalNote ? 20 : 60 },
+              spacing: { before: 0, after: personalNote ? 20 : 40, line: 240 },
               children: [
-                makeText('Họ và tên: ', { size: 20 }),
-                makeText(calc.teacher.fullName, { bold: true, size: 20 }),
-                makeText('     |     Chức vụ: ', { size: 20 }),
-                makeText(roleLabel[calc.teacher.role], { bold: true, size: 20 }),
-                makeText('     |     Tổ chuyên môn: ', { size: 20 }),
-                makeText(calc.teacher.subjectGroupName ?? '', { bold: true, size: 20 }),
+                makeText('Họ và tên: ', { size: 26 }),
+                makeText(calc.teacher.fullName, { bold: true, size: 26 }),
+                makeText('     |     Chức vụ: ', { size: 26 }),
+                makeText(roleLabel[calc.teacher.role], { bold: true, size: 26 }),
+                makeText('     |     Tổ chuyên môn: ', { size: 26 }),
+                makeText(calc.teacher.subjectGroupName ?? '', { bold: true, size: 26 }),
               ],
             }),
             ...(personalNote
               ? [
                   new Paragraph({
-                    spacing: { before: 0, after: 60 },
+                    spacing: { before: 0, after: 40, line: 240 },
                     children: [
-                      makeText('Ghi chú: ', { bold: true, size: 20 }),
-                      makeText(personalNote, { size: 20 }),
+                      makeText('Ghi chú: ', { bold: true, size: 26 }),
+                      makeText(personalNote, { size: 26 }),
                     ],
                   }),
                 ]
               : []),
             new Table({
-              width: { size: 15704, type: WidthType.DXA },
+              width: { size: 15538, type: WidthType.DXA },
               layout: TableLayoutType.FIXED,
               rows: tableRows,
             }),
             new Paragraph({
               alignment: AlignmentType.RIGHT,
-              spacing: { before: 120, after: 40 },
-              children: [makeText(dateLine, { italic: true, size: 20 })],
+              spacing: { before: 100, after: 40, line: 240 },
+              children: [makeText(dateLine, { italic: true, size: 26 })],
             }),
             new Table({
               width: { size: 100, type: WidthType.PERCENTAGE },
@@ -1882,12 +1892,13 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
                       children: [
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          spacing: { before: 0, after: 600 },
-                          children: [makeText('NGƯỜI KÊ', { bold: true, size: 20 })],
+                          spacing: { before: 0, after: 560, line: 240 },
+                          children: [makeText('NGƯỜI KÊ', { bold: true, size: 26 })],
                         }),
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          children: [makeText(calc.teacher.fullName, { bold: true, size: 20 })],
+                          spacing: { before: 0, after: 0, line: 240 },
+                          children: [makeText(calc.teacher.fullName, { bold: true, size: 26 })],
                         }),
                       ],
                     }),
@@ -1897,12 +1908,13 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
                       children: [
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          spacing: { before: 0, after: 600 },
-                          children: [makeText('TỔ TRƯỞNG', { bold: true, size: 20 })],
+                          spacing: { before: 0, after: 560, line: 240 },
+                          children: [makeText('TỔ TRƯỞNG', { bold: true, size: 26 })],
                         }),
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          children: [makeText(headName, { bold: true, size: 20 })],
+                          spacing: { before: 0, after: 0, line: 240 },
+                          children: [makeText(headName, { bold: true, size: 26 })],
                         }),
                       ],
                     }),
@@ -1912,8 +1924,8 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
                       children: [
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          spacing: { before: 0, after: 600 },
-                          children: [makeText('HIỆU TRƯỞNG', { bold: true, size: 20 })],
+                          spacing: { before: 0, after: 560, line: 240 },
+                          children: [makeText('HIỆU TRƯỞNG', { bold: true, size: 26 })],
                         }),
                       ],
                     }),

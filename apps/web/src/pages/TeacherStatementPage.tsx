@@ -399,19 +399,19 @@ export function TeacherStatementPage() {
                   searchPlaceholder="Gõ tháng (VD: 01/2027)..."
                 />
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-2">
                 <div>
                   <label className="block text-[11px] font-semibold mb-1">Từ tuần</label>
                   <SearchableSelect
                     options={weeks.map((w) => ({
                       value: String(w.weekNumber),
-                      label: `T${String(w.weekNumber).padStart(2, '0')} (${shortDate(w.startDate.slice(0, 10))})`,
+                      label: `Tuần ${String(w.weekNumber).padStart(2, '0')} (${shortDate(w.startDate.slice(0, 10))} → ${shortDate(w.endDate.slice(0, 10))})`,
                       sublabel: `HK${w.semester}`,
                     }))}
                     value={fromWeekNum}
                     onChange={(v) => applyWeekRange(v, toWeekNum || v)}
-                    emptyOptionLabel="Đầu"
-                    searchPlaceholder="Tuần..."
+                    emptyOptionLabel="-- Chọn tuần đầu --"
+                    searchPlaceholder="Gõ số tuần..."
                   />
                 </div>
                 <div>
@@ -419,20 +419,20 @@ export function TeacherStatementPage() {
                   <SearchableSelect
                     options={weeks.map((w) => ({
                       value: String(w.weekNumber),
-                      label: `T${String(w.weekNumber).padStart(2, '0')} (${shortDate(w.endDate.slice(0, 10))})`,
+                      label: `Tuần ${String(w.weekNumber).padStart(2, '0')} (${shortDate(w.startDate.slice(0, 10))} → ${shortDate(w.endDate.slice(0, 10))})`,
                       sublabel: `HK${w.semester}`,
                     }))}
                     value={toWeekNum}
                     onChange={(v) => applyWeekRange(fromWeekNum || v, v)}
-                    emptyOptionLabel="Cuối"
-                    searchPlaceholder="Tuần..."
+                    emptyOptionLabel="-- Chọn tuần cuối --"
+                    searchPlaceholder="Gõ số tuần..."
                   />
                 </div>
               </div>
             </>
           )}
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-2">
             <div>
               <label className="block text-[11px] font-semibold mb-1">Từ ngày</label>
               <DateInputVi

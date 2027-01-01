@@ -604,12 +604,12 @@ scheduleRouter.get('/years/:yearId/weekly/export-word', async (req, res, next) =
               left: idx === 0 ? solidMed : solidThin,
               right: idx === 6 ? solidMed : solidThin,
             },
-            margins: { top: 40, bottom: 40, left: 40, right: 40 },
+            margins: { top: 25, bottom: 25, left: 30, right: 30 },
             children: [
               new Paragraph({
                 alignment: AlignmentType.CENTER,
-                spacing: { before: 0, after: 0 },
-                children: [makeText(label, { bold: true, size: 22 })],
+                spacing: { before: 0, after: 0, line: 220 },
+                children: [makeText(label, { bold: true, size: 24 })],
               }),
             ],
           }),
@@ -698,8 +698,8 @@ scheduleRouter.get('/years/:yearId/weekly/export-word', async (req, res, next) =
                 ? [
                     new Paragraph({
                       alignment: AlignmentType.CENTER,
-                      spacing: { before: 0, after: 0 },
-                      children: [makeText(String(day), { bold: true, size: 22 })],
+                      spacing: { before: 0, after: 0, line: 220 },
+                      children: [makeText(String(day), { bold: true, size: 24 })],
                     }),
                   ]
                 : [new Paragraph({ children: [] })],
@@ -708,43 +708,43 @@ scheduleRouter.get('/years/:yearId/weekly/export-word', async (req, res, next) =
             width: { size: colWidths[1], type: WidthType.DXA },
             verticalAlign: VerticalAlign.CENTER,
             borders: { top: pIdx === 0 ? solidThin : dottedThin, bottom: bottomBorder, left: solidThin, right: solidThin },
-            margins: { top: 20, bottom: 20, left: 20, right: 20 },
-            children: makeLines([String(p)], AlignmentType.CENTER, 20),
+            margins: { top: 15, bottom: 15, left: 15, right: 15 },
+            children: makeLines([String(p)], AlignmentType.CENTER, 24),
           }),
           new TableCell({
             width: { size: colWidths[2], type: WidthType.DXA },
             verticalAlign: VerticalAlign.CENTER,
             borders: { top: pIdx === 0 ? solidThin : dottedThin, bottom: bottomBorder, left: solidThin, right: solidThin },
-            margins: { top: 20, bottom: 20, left: 30, right: 30 },
-            children: makeLines(subjLines, AlignmentType.CENTER, 20),
+            margins: { top: 15, bottom: 15, left: 25, right: 25 },
+            children: makeLines(subjLines, AlignmentType.CENTER, 24),
           }),
           new TableCell({
             width: { size: colWidths[3], type: WidthType.DXA },
             verticalAlign: VerticalAlign.CENTER,
             borders: { top: pIdx === 0 ? solidThin : dottedThin, bottom: bottomBorder, left: solidThin, right: solidThin },
-            margins: { top: 20, bottom: 20, left: 20, right: 20 },
-            children: makeLines(clsLines, AlignmentType.CENTER, 20),
+            margins: { top: 15, bottom: 15, left: 15, right: 15 },
+            children: makeLines(clsLines, AlignmentType.CENTER, 24),
           }),
           new TableCell({
             width: { size: colWidths[4], type: WidthType.DXA },
             verticalAlign: VerticalAlign.CENTER,
             borders: { top: pIdx === 0 ? solidThin : dottedThin, bottom: bottomBorder, left: solidThin, right: solidThin },
-            margins: { top: 20, bottom: 20, left: 20, right: 20 },
-            children: makeLines(ppctLines, AlignmentType.CENTER, 20),
+            margins: { top: 15, bottom: 15, left: 15, right: 15 },
+            children: makeLines(ppctLines, AlignmentType.CENTER, 24),
           }),
           new TableCell({
             width: { size: colWidths[5], type: WidthType.DXA },
             verticalAlign: VerticalAlign.CENTER,
             borders: { top: pIdx === 0 ? solidThin : dottedThin, bottom: bottomBorder, left: solidThin, right: solidThin },
-            margins: { top: 20, bottom: 20, left: 50, right: 40 },
-            children: makeLines(titleLines, AlignmentType.LEFT, 20),
+            margins: { top: 15, bottom: 15, left: 40, right: 30 },
+            children: makeLines(titleLines, AlignmentType.LEFT, 24),
           }),
           new TableCell({
             width: { size: colWidths[6], type: WidthType.DXA },
             verticalAlign: VerticalAlign.CENTER,
             borders: { top: pIdx === 0 ? solidThin : dottedThin, bottom: bottomBorder, left: solidThin, right: solidMed },
-            margins: { top: 20, bottom: 20, left: 40, right: 40 },
-            children: makeLines(noteLines, AlignmentType.LEFT, 19),
+            margins: { top: 15, bottom: 15, left: 30, right: 30 },
+            children: makeLines(noteLines, AlignmentType.LEFT, 24),
           }),
         ];
 
@@ -756,12 +756,22 @@ scheduleRouter.get('/years/:yearId/weekly/export-word', async (req, res, next) =
     const headName = targetTeacher?.subjectGroup?.headTeacher?.fullName ?? (headedGroup ? targetTeacher?.fullName ?? '' : '');
 
     const doc = new Document({
+      styles: {
+        default: {
+          document: {
+            run: {
+              font: FONT,
+              size: 26,
+            },
+          },
+        },
+      },
       sections: [
         {
           properties: {
             page: {
               size: { width: 11906, height: 16838 }, // A4 Portrait
-              margin: { top: 567, bottom: 567, left: 567, right: 567 },
+              margin: { top: 480, bottom: 480, left: 520, right: 520 },
             },
           },
           children: [
@@ -777,13 +787,13 @@ scheduleRouter.get('/years/:yearId/weekly/export-word', async (req, res, next) =
                       children: [
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          spacing: { before: 0, after: 20 },
-                          children: [makeText('SỞ GIÁO DỤC VÀ ĐÀO TẠO ĐẮK LẮK', { size: 21 })],
+                          spacing: { before: 0, after: 15, line: 240 },
+                          children: [makeText('SỞ GIÁO DỤC VÀ ĐÀO TẠO ĐẮK LẮK', { size: 26 })],
                         }),
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          spacing: { before: 0, after: 0 },
-                          children: [makeText('TRƯỜNG PTDTNT THPT ĐAM SAN', { bold: true, underline: true, size: 21 })],
+                          spacing: { before: 0, after: 0, line: 240 },
+                          children: [makeText('TRƯỜNG PTDTNT THPT ĐAM SAN', { bold: true, underline: true, size: 26 })],
                         }),
                       ],
                     }),
@@ -793,13 +803,13 @@ scheduleRouter.get('/years/:yearId/weekly/export-word', async (req, res, next) =
                       children: [
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          spacing: { before: 0, after: 20 },
-                          children: [makeText('CỘNG HOÀ XÃ HỘI CHỦ NGHĨA VIỆT NAM', { bold: true, size: 21 })],
+                          spacing: { before: 0, after: 15, line: 240 },
+                          children: [makeText('CỘNG HOÀ XÃ HỘI CHỦ NGHĨA VIỆT NAM', { bold: true, size: 26 })],
                         }),
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          spacing: { before: 0, after: 0 },
-                          children: [makeText('Độc lập - Tự do - Hạnh phúc', { bold: true, underline: true, size: 21 })],
+                          spacing: { before: 0, after: 0, line: 240 },
+                          children: [makeText('Độc lập - Tự do - Hạnh phúc', { bold: true, underline: true, size: 26 })],
                         }),
                       ],
                     }),
@@ -809,7 +819,7 @@ scheduleRouter.get('/years/:yearId/weekly/export-word', async (req, res, next) =
             }),
             new Paragraph({
               alignment: AlignmentType.CENTER,
-              spacing: { before: 140, after: 80 },
+              spacing: { before: 90, after: 40, line: 240 },
               children: [makeText('LỊCH BÁO GIẢNG', { bold: true, size: 28 })],
             }),
             new Table({
@@ -823,11 +833,11 @@ scheduleRouter.get('/years/:yearId/weekly/export-word', async (req, res, next) =
                       borders: noBorders,
                       children: [
                         new Paragraph({
-                          spacing: { before: 0, after: 30 },
+                          spacing: { before: 0, after: 20, line: 240 },
                           children: [
                             makeText(
                               `TUẦN HỌC THỨ: ${selectedWeek.weekNumber}${targetClass ? `   ·   Lớp: ${targetClass.name}` : ''}`,
-                              { bold: true, size: 22 },
+                              { bold: true, size: 26 },
                             ),
                           ],
                         }),
@@ -839,11 +849,11 @@ scheduleRouter.get('/years/:yearId/weekly/export-word', async (req, res, next) =
                       children: [
                         new Paragraph({
                           alignment: AlignmentType.RIGHT,
-                          spacing: { before: 0, after: 30 },
+                          spacing: { before: 0, after: 20, line: 240 },
                           children: [
                             makeText(
                               `Từ ngày: ${fmtDayMonth(selectedWeek.startDate)} đến ngày: ${fmtDate(selectedWeek.endDate)}`,
-                              { bold: true, size: 22 },
+                              { bold: true, size: 26 },
                             ),
                           ],
                         }),
@@ -860,10 +870,10 @@ scheduleRouter.get('/years/:yearId/weekly/export-word', async (req, res, next) =
                             borders: noBorders,
                             children: [
                               new Paragraph({
-                                spacing: { before: 0, after: 60 },
+                                spacing: { before: 0, after: 40, line: 240 },
                                 children: [
-                                  makeText('Họ và tên giáo viên: ', { size: 22 }),
-                                  makeText(targetTeacher.fullName, { bold: true, size: 22 }),
+                                  makeText('Họ và tên giáo viên: ', { size: 26 }),
+                                  makeText(targetTeacher.fullName, { bold: true, size: 26 }),
                                 ],
                               }),
                             ],
@@ -874,10 +884,10 @@ scheduleRouter.get('/years/:yearId/weekly/export-word', async (req, res, next) =
                             children: [
                               new Paragraph({
                                 alignment: AlignmentType.RIGHT,
-                                spacing: { before: 0, after: 60 },
+                                spacing: { before: 0, after: 40, line: 240 },
                                 children: [
-                                  makeText('Tổ chuyên môn: ', { size: 22 }),
-                                  makeText(groupName, { bold: true, size: 22 }),
+                                  makeText('Tổ chuyên môn: ', { size: 26 }),
+                                  makeText(groupName, { bold: true, size: 26 }),
                                 ],
                               }),
                             ],
@@ -889,11 +899,11 @@ scheduleRouter.get('/years/:yearId/weekly/export-word', async (req, res, next) =
               ],
             }),
             new Table({
-              width: { size: 10772, type: WidthType.DXA },
+              width: { size: 10866, type: WidthType.DXA },
               layout: TableLayoutType.FIXED,
               rows: tableRows,
             }),
-            new Paragraph({ spacing: { before: 120, after: 0 }, children: [] }),
+            new Paragraph({ spacing: { before: 80, after: 0 }, children: [] }),
             new Table({
               width: { size: 100, type: WidthType.PERCENTAGE },
               borders: noBorders,
@@ -906,13 +916,13 @@ scheduleRouter.get('/years/:yearId/weekly/export-word', async (req, res, next) =
                       children: [
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          spacing: { before: 0, after: 640 },
-                          children: [makeText('GIÁO VIÊN', { bold: true, size: 22 })],
+                          spacing: { before: 0, after: 560, line: 240 },
+                          children: [makeText('GIÁO VIÊN', { bold: true, size: 26 })],
                         }),
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          spacing: { before: 0, after: 0 },
-                          children: [makeText(targetTeacher?.fullName ?? '', { bold: true, size: 22 })],
+                          spacing: { before: 0, after: 0, line: 240 },
+                          children: [makeText(targetTeacher?.fullName ?? '', { bold: true, size: 26 })],
                         }),
                       ],
                     }),
@@ -922,13 +932,13 @@ scheduleRouter.get('/years/:yearId/weekly/export-word', async (req, res, next) =
                       children: [
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          spacing: { before: 0, after: 640 },
-                          children: [makeText('TỔ TRƯỞNG', { bold: true, size: 22 })],
+                          spacing: { before: 0, after: 560, line: 240 },
+                          children: [makeText('TỔ TRƯỞNG', { bold: true, size: 26 })],
                         }),
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          spacing: { before: 0, after: 0 },
-                          children: [makeText(targetTeacher ? headName : '', { bold: true, size: 22 })],
+                          spacing: { before: 0, after: 0, line: 240 },
+                          children: [makeText(targetTeacher ? headName : '', { bold: true, size: 26 })],
                         }),
                       ],
                     }),
