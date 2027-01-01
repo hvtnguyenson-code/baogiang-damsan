@@ -438,27 +438,37 @@ async function computeTeacherStatement(
         getDutyModeMap(),
       ]);
 
-  // 1. Tiết tiêu chuẩn/tuần & hệ số GDĐP/HĐTN từ bảng cấu hình PHT (giữ nguyên theo tuần, không chia ngày)
-  // Nếu chưa có bản ghi với effectiveFrom <= toDate (VD: xem tháng đầu năm trước ngày tạo rule),
-  // fallback lấy bản ghi WorkloadRule sớm nhất của đúng vai trò trong năm học đó.
-  let activeRule = workloadRules[0] ?? null;
-  if (!activeRule) {
-    const earliestRules = preloaded
-      ? preloaded.allWorkloadRules
-          .filter((r) => allowedRoles.includes(r.role))
-          .sort((a, b) => a.effectiveFrom.getTime() - b.effectiveFrom.getTime())
-      : await prisma.workloadRule.findMany({
-          where: {
-            academicYearId: yearId,
-            role: { in: allowedRoles },
-          },
-          orderBy: { effectiveFrom: 'asc' },
-        });
-    activeRule =
-      earliestRules.find((r) => r.role === effectiveRole) ??
-      earliestRules[0] ??
-      null;
-  }
+  // 1. Tải toàn bộ WorkloadRule của vai trò giáo viên trong năm học để phân giải ĐÚNG từng tuần
+  const allYearRulesForRole = preloaded
+    ? preloaded.allWorkloadRules.filter((r) => allowedRoles.includes(r.role))
+    : await prisma.workloadRule.findMany({
+        where: {
+          academicYearId: yearId,
+          role: { in: allowedRoles },
+        },
+        orderBy: { effectiveFrom: 'desc' },
+      });
+
+  const resolveWorkloadRuleForWeek = (weekStartIso: string, weekEndIso: string) => {
+    const matching = allYearRulesForRole
+      .filter(
+        (r) =>
+          isoDate(r.effectiveFrom) <= weekEndIso &&
+          (!r.effectiveTo || isoDate(r.effectiveTo) >= weekStartIso),
+      )
+      .sort((a, b) => b.effectiveFrom.getTime() - a.effectiveFrom.getTime());
+    const exactRoleMatch = matching.find((r) => r.role === effectiveRole);
+    if (exactRoleMatch) return exactRoleMatch;
+    if (matching.length > 0) return matching[0];
+
+    // Fallback về bản ghi sớm nhất của vai trò (chỉ khi tuần nằm trước ngày hiệu lực đầu tiên)
+    const earliest = [...allYearRulesForRole].sort(
+      (a, b) => a.effectiveFrom.getTime() - b.effectiveFrom.getTime(),
+    );
+    return earliest.find((r) => r.role === effectiveRole) ?? earliest[0] ?? null;
+  };
+
+  let activeRule = resolveWorkloadRuleForWeek(fromDateStr, toDateStr) ?? workloadRules[0] ?? null;
   const standardPeriodsPerWeek = activeRule ? activeRule.standardPeriods : 0;
   const gddpCoefficient = activeRule ? activeRule.gddpCoefficient : 1;
   const hdtnCoefficient = activeRule ? activeRule.hdtnCoefficient : 1;
@@ -568,11 +578,8 @@ async function computeTeacherStatement(
     const bStart = new Date(b.startDate);
     const bEnd = new Date(b.endDate);
 
-    // Xác định quy tắc & kiêm nhiệm hiệu lực trong tuần này
-    const weekRule =
-      workloadRules.find(
-        (r) => isoDate(r.effectiveFrom) <= b.endDate && (!r.effectiveTo || isoDate(r.effectiveTo) >= b.startDate),
-      ) ?? activeRule;
+    // Xác định quy tắc & kiêm nhiệm hiệu lực ĐÚNG cho tuần này
+    const weekRule = resolveWorkloadRuleForWeek(b.startDate, b.endDate);
     const weekStandard = b.isHoliday || b.isNoQuota ? 0 : weekRule ? weekRule.standardPeriods : 0;
 
     const weekDutyIds = new Set<string>();

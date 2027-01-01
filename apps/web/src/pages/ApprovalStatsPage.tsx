@@ -105,6 +105,7 @@ const ROLE_VI: Record<string, string> = {
 interface StatRow {
   teacher: { id: string; fullName: string; subjectGroupName: string | null };
   weeksCount: number;
+  weeklyRows?: { standardPeriods: number; isHoliday?: boolean }[];
   standardPeriodsPerWeek: number;
   totalReducedPerWeek: number;
   quotaPeriods: number;
@@ -710,7 +711,19 @@ export function ApprovalStatsPage() {
                             <td className="px-2.5 py-2 text-right font-mono">
                               <div className="font-semibold text-[#0f172a]">{r.quotaPeriods}</div>
                               <div className="text-[10px] text-[#64748b] font-sans">
-                                {r.standardPeriodsPerWeek}×{r.weeksCount}t
+                                {(() => {
+                                  const stds = Array.from(
+                                    new Set(
+                                      (r.weeklyRows ?? [])
+                                        .filter((wr) => !wr.isHoliday && wr.standardPeriods > 0)
+                                        .map((wr) => wr.standardPeriods),
+                                    ),
+                                  ).sort((a, b) => a - b);
+                                  if (stds.length > 1) {
+                                    return `${stds[0]}–${stds[stds.length - 1]}t · ${r.weeksCount} tuần`;
+                                  }
+                                  return `${stds[0] ?? r.standardPeriodsPerWeek}×${r.weeksCount}t`;
+                                })()}
                               </div>
                             </td>
                             <td

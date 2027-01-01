@@ -62,6 +62,9 @@ interface DutyAssignment {
   effectiveTo?: string | null;
   user: { id: string; fullName: string };
   duty: { id: string; code?: string; name: string; reducedPeriodsPerWeek: number; isCoordinatorRole?: boolean };
+  calculationMode?: 'FIXED_PERIODS' | 'PERCENT_OF_QUOTA';
+  percentOfQuota?: number | null;
+  effectiveReducedPeriods?: number;
 }
 
 interface MatrixPreview {
@@ -1094,7 +1097,15 @@ export function PhtAssignmentsPage() {
                               )}
                             </div>
                             <div className="text-xs text-[#475569]">
-                              +{da.duty.reducedPeriodsPerWeek} tiết/tuần · Hiệu lực từ {formatDateVi(da.effectiveFrom)}
+                              {da.calculationMode === 'PERCENT_OF_QUOTA' ? (
+                                <span className="font-semibold text-[#6d28d9]">
+                                  {da.percentOfQuota ?? 0}% ĐM (+
+                                  {Number((da.effectiveReducedPeriods ?? 0).toFixed(2)).toString().replace('.', ',')} tiết/tuần)
+                                </span>
+                              ) : (
+                                <>+{da.duty.reducedPeriodsPerWeek} tiết/tuần</>
+                              )}{' '}
+                              · Hiệu lực từ {formatDateVi(da.effectiveFrom)}
                               {da.scopeNote ? ` · ${da.scopeNote}` : ''}
                             </div>
                           </div>

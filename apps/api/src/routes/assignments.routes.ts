@@ -7,6 +7,7 @@ import { prisma } from '../lib/prisma';
 import { recordAudit } from '../lib/audit';
 import { todayVnIso } from '../lib/vn-time';
 import { requireAuth, requireRoles } from '../middleware/auth';
+import { getDutyModeInfo, getDutyModeMap, resolveDutyPeriods } from '../lib/duty-calc';
 
 export const assignmentsRouter = Router();
 
@@ -178,7 +179,7 @@ assignmentsRouter.post('/staff/:userId/group', async (req, res, next) => {
 assignmentsRouter.get('/years/:yearId/overview', async (req, res, next) => {
   try {
     const yearId = String(req.params.yearId);
-    const [teachingAssignments, classes, dutyAssignments] = await Promise.all([
+    const [teachingAssignments, classes, rawDutyAssignments, dutyModeMap, workloadRules, headedGroups] = await Promise.all([
       prisma.teachingAssignment.findMany({
         where: { academicYearId: yearId },
         include: {
@@ -195,12 +196,46 @@ assignmentsRouter.get('/years/:yearId/overview', async (req, res, next) => {
       prisma.dutyAssignment.findMany({
         where: { academicYearId: yearId },
         include: {
-          user: { select: { id: true, fullName: true, username: true } },
+          user: { select: { id: true, fullName: true, username: true, role: true } },
           duty: { select: { id: true, code: true, name: true, reducedPeriodsPerWeek: true, isCoordinatorRole: true } },
         },
         orderBy: { createdAt: 'desc' },
       }),
+      getDutyModeMap(),
+      prisma.workloadRule.findMany({
+        where: { academicYearId: yearId },
+        orderBy: { effectiveFrom: 'desc' },
+      }),
+      prisma.subjectGroup.findMany({
+        where: { headTeacherId: { not: null } },
+        select: { headTeacherId: true },
+      }),
     ]);
+
+    const headTeacherIds = new Set(headedGroups.map((g) => g.headTeacherId).filter((id): id is string => Boolean(id)));
+    const resolveCurrentStandard = (userId: string, role: UserRole): number => {
+      const effectiveRole: UserRole =
+        role === UserRole.TEACHER && headTeacherIds.has(userId) ? UserRole.SUBJECT_HEAD : role;
+      const allowed: UserRole[] =
+        effectiveRole === UserRole.SUBJECT_HEAD ? [UserRole.SUBJECT_HEAD, UserRole.TEACHER] : [effectiveRole];
+      const match =
+        workloadRules.find((r) => r.role === effectiveRole) ??
+        workloadRules.find((r) => allowed.includes(r.role)) ??
+        null;
+      return match?.standardPeriods ?? 0;
+    };
+
+    const dutyAssignments = rawDutyAssignments.map((da) => {
+      const modeInfo = getDutyModeInfo(da.duty.id, dutyModeMap);
+      const standardPeriods = resolveCurrentStandard(da.userId, da.user.role);
+      const effectiveReducedPeriods = resolveDutyPeriods(da.duty, standardPeriods, dutyModeMap);
+      return {
+        ...da,
+        calculationMode: modeInfo.calculationMode,
+        percentOfQuota: modeInfo.percentOfQuota,
+        effectiveReducedPeriods,
+      };
+    });
 
     res.json({ teachingAssignments, classes, dutyAssignments });
   } catch (err) {
