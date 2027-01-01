@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { DateInputVi } from '../components/DateInputVi';
 import { todayVnIso } from '../lib/date';
 import { SearchableSelect } from '../components/SearchableSelect';
-import { Plus, Search, XCircle, CheckCircle2, AlertCircle, Users, CalendarOff, ArrowLeftRight, ShieldCheck , Download } from 'lucide-react';
+import { Plus, Search, XCircle, CheckCircle2, AlertCircle, Users, CalendarOff, ArrowLeftRight, ShieldCheck, Download, CalendarClock, AlertTriangle, Trash2 } from 'lucide-react';
 import { apiRequest, ApiError } from '../lib/api';
 import { matchesVi } from '../lib/search';
 import { useWorkingYear } from '../context/WorkingYearContext';
@@ -72,6 +72,44 @@ interface FreeTeacher extends TeacherOption {
   crossGroup?: boolean;
 }
 
+interface MakeupConflictItem {
+  classId: string;
+  className: string;
+  periodNumber: number;
+  subjectName: string;
+  teacherId: string;
+  teacherName: string;
+  source?: 'TKB' | 'MAKEUP';
+}
+
+interface SchoolMakeupPreview {
+  sourceLessonsCount: number;
+  affectedClassesCount: number;
+  affectedTeachersCount: number;
+  conflicts: MakeupConflictItem[];
+  relocateConflicts: MakeupConflictItem[];
+}
+
+interface SchoolMakeupBatch {
+  batchId: string;
+  sourceDate: string;
+  sourceShift: 'MORNING' | 'AFTERNOON';
+  targetDate: string;
+  targetShift: 'MORNING' | 'AFTERNOON';
+  scope: 'SCHOOL' | 'GRADE' | 'CLASS';
+  gradeLevel: number | null;
+  conflictResolution: 'TEACHER_FLEX' | 'RELOCATE_TO_DATE';
+  relocateDate: string | null;
+  relocateShift: 'MORNING' | 'AFTERNOON' | null;
+  reason: string;
+  createdCount: number;
+  conflictCount: number;
+  affectedClassesCount: number;
+  affectedTeachersCount: number;
+  activeRecordCount: number;
+  createdAt: string;
+}
+
 const CHANGE_LABELS: Record<ChangeType, string> = {
   ABSENCE: 'Nghỉ dạy (không chạy PPCT · ghi nợ dạy bù)',
   SUBSTITUTION: 'Dạy thay cùng môn (tính tiết + chạy PPCT)',
@@ -81,9 +119,9 @@ const CHANGE_LABELS: Record<ChangeType, string> = {
 
 const QUICK_REASONS = [
   'Nghỉ lễ theo quy định',
-  'Hội thao / Văn nghệ toàn trường',
-  'Thi thử / Khảo sát chất lượng',
-  'Họp chuyên môn / Hội nghị',
+  'Nghỉ đột xuất công tác trường',
+  'Thi thử / Kiểm tra tập trung',
+  'Hội thao / Ngoại khóa',
 ];
 
 function formatDateVi(iso: string): string {
@@ -110,6 +148,7 @@ export function ChangesMakeupPage({ mode = 'personal' }: { mode?: 'personal' | '
   const [searchParams] = useSearchParams();
   const initialTypeParam = searchParams.get('type')?.toUpperCase();
   const [activeTab, setActiveTab] = useState<'changes' | 'exceptions'>('changes');
+  const [exSubTab, setExSubTab] = useState<'holiday' | 'bulk_makeup'>('holiday');
 
   const [changes, setChanges] = useState<ScheduleChangeItem[]>([]);
   const [exceptionGroups, setExceptionGroups] = useState<ExceptionGroup[]>([]);
@@ -172,13 +211,31 @@ export function ChangesMakeupPage({ mode = 'personal' }: { mode?: 'personal' | '
   const [exCustomPeriods, setExCustomPeriods] = useState<number[]>([1, 2]);
   const [exReason, setExReason] = useState('');
 
+  // State Mục con 2 (Tab 2): Dạy bù toàn trường (Sáng -> Chiều)
+  const [bmSourceDate, setBmSourceDate] = useState(todayIso);
+  const [bmSourceShift, setBmSourceShift] = useState<'MORNING' | 'AFTERNOON'>('MORNING');
+  const [bmTargetDate, setBmTargetDate] = useState(todayIso);
+  const [bmTargetShift, setBmTargetShift] = useState<'MORNING' | 'AFTERNOON'>('AFTERNOON');
+  const [bmScope, setBmScope] = useState<'SCHOOL' | 'GRADE' | 'CLASS'>('SCHOOL');
+  const [bmGradeLevel, setBmGradeLevel] = useState<number>(10);
+  const [bmClassIds, setBmClassIds] = useState<string[]>([]);
+  const [bmReason, setBmReason] = useState('');
+  const [bmConflictResolution, setBmConflictResolution] = useState<'TEACHER_FLEX' | 'RELOCATE_TO_DATE'>('TEACHER_FLEX');
+  const [bmRelocateDate, setBmRelocateDate] = useState('');
+  const [bmRelocateShift, setBmRelocateShift] = useState<'MORNING' | 'AFTERNOON'>('AFTERNOON');
+  const [bmPreview, setBmPreview] = useState<SchoolMakeupPreview | null>(null);
+  const [bmPreviewLoading, setBmPreviewLoading] = useState(false);
+  const [bmApplying, setBmApplying] = useState(false);
+  const [bmShowConflicts, setBmShowConflicts] = useState(false);
+  const [bulkBatches, setBulkBatches] = useState<SchoolMakeupBatch[]>([]);
+
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const loadData = useCallback(async () => {
     if (!selectedYearId) return;
     try {
-      const [res, debtRes] = await Promise.all([
+      const [res, debtRes, batchRes] = await Promise.all([
         apiRequest<{
           changes: ScheduleChangeItem[];
           exceptionGroups?: ExceptionGroup[];
@@ -191,8 +248,12 @@ export function ChangesMakeupPage({ mode = 'personal' }: { mode?: 'personal' | '
           userSubjectGroupName?: string | null;
         }>(`/api/changes/years/${selectedYearId}`),
         apiRequest<{ debts: DebtItem[]; totalRemainingDebt: number }>(`/api/changes/years/${selectedYearId}/debts`),
+        apiRequest<{ batches: SchoolMakeupBatch[] }>(
+          `/api/changes/school-makeup/batches?academicYearId=${encodeURIComponent(selectedYearId)}`,
+        ).catch(() => ({ batches: [] })),
       ]);
       setChanges(res.changes);
+      setBulkBatches(batchRes.batches ?? []);
       setExceptionGroups(res.exceptionGroups ?? []);
       setDebts(debtRes.debts);
       setTotalRemainingDebt(debtRes.totalRemainingDebt);
@@ -526,6 +587,159 @@ export function ChangesMakeupPage({ mode = 'personal' }: { mode?: 'personal' | '
     [exceptionGroups, exceptionSearch],
   );
 
+  const handlePreviewBulkMakeup = useCallback(
+    async (overrideRelocateDate?: string, overrideRelocateShift?: 'MORNING' | 'AFTERNOON') => {
+      if (!selectedYearId || !bmSourceDate || !bmTargetDate) return;
+      if (bmScope === 'CLASS' && bmClassIds.length === 0) {
+        setNotice({ type: 'error', text: 'Vui lòng chọn ít nhất 1 lớp trước khi kiểm tra lịch.' });
+        return;
+      }
+      setBmPreviewLoading(true);
+      setNotice(null);
+      try {
+        const relDate = overrideRelocateDate !== undefined ? overrideRelocateDate : bmRelocateDate;
+        const relShift = overrideRelocateShift ?? bmRelocateShift;
+        const res = await apiRequest<SchoolMakeupPreview>('/api/changes/school-makeup/preview', {
+          method: 'POST',
+          body: JSON.stringify({
+            academicYearId: selectedYearId,
+            sourceDate: bmSourceDate,
+            sourceShift: bmSourceShift,
+            targetDate: bmTargetDate,
+            targetShift: bmTargetShift,
+            scope: bmScope,
+            gradeLevel: bmScope === 'GRADE' ? bmGradeLevel : undefined,
+            classIds: bmScope === 'CLASS' ? bmClassIds : undefined,
+            relocateDate: relDate && /^\d{4}-\d{2}-\d{2}$/.test(relDate) ? relDate : undefined,
+            relocateShift: relDate && /^\d{4}-\d{2}-\d{2}$/.test(relDate) ? relShift : undefined,
+          }),
+        });
+        setBmPreview(res);
+      } catch (err) {
+        setNotice({
+          type: 'error',
+          text: err instanceof ApiError ? err.message : 'Không quét được lịch dạy bù toàn trường.',
+        });
+      } finally {
+        setBmPreviewLoading(false);
+      }
+    },
+    [
+      selectedYearId,
+      bmSourceDate,
+      bmSourceShift,
+      bmTargetDate,
+      bmTargetShift,
+      bmScope,
+      bmGradeLevel,
+      bmClassIds,
+      bmRelocateDate,
+      bmRelocateShift,
+    ],
+  );
+
+  useEffect(() => {
+    setBmPreview(null);
+  }, [bmSourceDate, bmSourceShift, bmTargetDate, bmTargetShift, bmScope, bmGradeLevel, bmClassIds]);
+
+  const handleApplyBulkMakeup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedYearId) return;
+    if (!bmReason.trim()) {
+      setNotice({ type: 'error', text: 'Vui lòng nhập lý do bố trí dạy bù toàn trường.' });
+      return;
+    }
+    if (bmPreview && bmPreview.conflicts.length > 0 && bmConflictResolution === 'RELOCATE_TO_DATE' && !bmRelocateDate) {
+      setNotice({ type: 'error', text: 'Vui lòng chọn ngày chuyển tới cho các tiết buổi chiều bị cấn lịch.' });
+      return;
+    }
+    setBmApplying(true);
+    setNotice(null);
+    try {
+      const res = await apiRequest<{
+        batchId: string;
+        createdCount: number;
+        conflictCount: number;
+        notifiedTeachersCount: number;
+      }>('/api/changes/school-makeup', {
+        method: 'POST',
+        body: JSON.stringify({
+          academicYearId: selectedYearId,
+          sourceDate: bmSourceDate,
+          sourceShift: bmSourceShift,
+          targetDate: bmTargetDate,
+          targetShift: bmTargetShift,
+          scope: bmScope,
+          gradeLevel: bmScope === 'GRADE' ? bmGradeLevel : undefined,
+          classIds: bmScope === 'CLASS' ? bmClassIds : undefined,
+          reason: bmReason.trim(),
+          conflictResolution: bmConflictResolution,
+          relocateDate: bmConflictResolution === 'RELOCATE_TO_DATE' && bmRelocateDate ? bmRelocateDate : undefined,
+          relocateShift: bmConflictResolution === 'RELOCATE_TO_DATE' ? bmRelocateShift : undefined,
+        }),
+      });
+      setNotice({
+        type: 'success',
+        text: `Đã bố trí đợt dạy bù ${res.batchId}: ${res.createdCount} tiết bù${
+          res.conflictCount > 0 ? `, xử lý ${res.conflictCount} tiết cấn lịch (${res.notifiedTeachersCount} GV nhận thông báo chuông)` : ''
+        }.`,
+      });
+      setBmPreview(null);
+      setBmReason('');
+      setBmRelocateDate('');
+      await loadData();
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof ApiError ? err.message : 'Không áp dụng được lịch dạy bù toàn trường.',
+      });
+    } finally {
+      setBmApplying(false);
+    }
+  };
+
+  const handleDeleteBulkBatch = async (batch: SchoolMakeupBatch) => {
+    if (!selectedYearId) return;
+    if (
+      !window.confirm(
+        `Hủy toàn bộ đợt dạy bù ${batch.batchId} (${batch.createdCount} tiết bù và ${batch.conflictCount} tiết điều chỉnh)?`,
+      )
+    ) {
+      return;
+    }
+    setNotice(null);
+    try {
+      const res = await apiRequest<{ deletedCount: number }>(
+        `/api/changes/school-makeup/${encodeURIComponent(batch.batchId)}?academicYearId=${encodeURIComponent(selectedYearId)}`,
+        { method: 'DELETE' },
+      );
+      setNotice({
+        type: 'success',
+        text: `Đã hủy đợt dạy bù ${batch.batchId} (${res.deletedCount} bản ghi đã được gỡ bỏ).`,
+      });
+      await loadData();
+    } catch (err) {
+      setNotice({
+        type: 'error',
+        text: err instanceof ApiError ? err.message : 'Không hủy được đợt dạy bù.',
+      });
+    }
+  };
+
+  const handleOpenMakeupForHoliday = (g: ExceptionGroup) => {
+    setBmSourceDate(g.fromDate);
+    if (g.sessionLabel.toLowerCase().includes('chiều') && !g.sessionLabel.toLowerCase().includes('sáng')) {
+      setBmSourceShift('AFTERNOON');
+      setBmTargetShift('MORNING');
+    } else {
+      setBmSourceShift('MORNING');
+      setBmTargetShift('AFTERNOON');
+    }
+    setBmReason(`Dạy bù đợt ${g.reason}`);
+    setBmScope('SCHOOL');
+    setExSubTab('bulk_makeup');
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -607,7 +821,7 @@ export function ChangesMakeupPage({ mode = 'personal' }: { mode?: 'personal' | '
           }`}
         >
           <CalendarOff className="w-4 h-4" />
-          <span>Nghỉ học / Lịch đặc biệt ({activeExceptionCount} đợt đang áp dụng)</span>
+          <span>Lịch nghỉ &amp; Dạy bù toàn trường ({activeExceptionCount + bulkBatches.length})</span>
         </button>
       </div>
 
@@ -1139,8 +1353,38 @@ export function ChangesMakeupPage({ mode = 'personal' }: { mode?: 'personal' | '
         </>
       )}
 
-      {/* TAB 2: KHAI BÁO LỊCH NGHỈ HỌC / NGOẠI LỆ ĐẶC BIỆT */}
+      {/* TAB 2: LỊCH NGHỈ & DẠY BÙ TOÀN TRƯỜNG */}
       {activeTab === 'exceptions' && (
+        <div className="space-y-4">
+          {/* Pill switcher 2 mục con */}
+          <div className="inline-flex flex-wrap gap-1.5 p-1 rounded-lg bg-[#f1f5f9] border border-[#cbd5e1]">
+            <button
+              type="button"
+              onClick={() => setExSubTab('holiday')}
+              className={`px-3.5 py-2 rounded-md text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition-colors ${
+                exSubTab === 'holiday'
+                  ? 'bg-[#9f1239] text-white shadow-sm'
+                  : 'text-[#334155] hover:bg-white'
+              }`}
+            >
+              <CalendarOff className="w-4 h-4" />
+              <span>Lịch nghỉ lễ / Nghỉ đột xuất ({activeExceptionCount})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setExSubTab('bulk_makeup')}
+              className={`px-3.5 py-2 rounded-md text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition-colors ${
+                exSubTab === 'bulk_makeup'
+                  ? 'bg-[#0f766e] text-white shadow-sm'
+                  : 'text-[#334155] hover:bg-white'
+              }`}
+            >
+              <CalendarClock className="w-4 h-4" />
+              <span>Dạy bù toàn trường (Sáng → Chiều) ({bulkBatches.length})</span>
+            </button>
+          </div>
+
+          {exSubTab === 'holiday' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {canManageExceptions && (
             <form onSubmit={handleSubmitException} className="lg:col-span-5 ds-card overflow-hidden h-fit">
@@ -1149,6 +1393,51 @@ export function ChangesMakeupPage({ mode = 'personal' }: { mode?: 'personal' | '
                 <span>Khai báo Nghỉ học / Lịch đặc biệt</span>
               </div>
               <div className="p-4 space-y-3.5">
+                {/* Nút chọn nhanh mẫu */}
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExToDate(exFromDate);
+                      setExSessionMode('FULL_DAY');
+                    }}
+                    className="text-[11px] font-semibold px-2.5 py-1 rounded border border-[#cbd5e1] bg-[#f8fafc] hover:bg-[#fee2e2] hover:border-[#9f1239] text-[#334155]"
+                  >
+                    Nghỉ cả ngày
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExToDate(exFromDate);
+                      setExSessionMode('MORNING');
+                    }}
+                    className="text-[11px] font-semibold px-2.5 py-1 rounded border border-[#cbd5e1] bg-[#f8fafc] hover:bg-[#fee2e2] hover:border-[#9f1239] text-[#334155]"
+                  >
+                    Chỉ buổi Sáng
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExToDate(exFromDate);
+                      setExSessionMode('AFTERNOON');
+                    }}
+                    className="text-[11px] font-semibold px-2.5 py-1 rounded border border-[#cbd5e1] bg-[#f8fafc] hover:bg-[#fee2e2] hover:border-[#9f1239] text-[#334155]"
+                  >
+                    Chỉ buổi Chiều
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const d = new Date(`${exFromDate}T00:00:00Z`);
+                      d.setUTCDate(d.getUTCDate() + 2);
+                      setExToDate(d.toISOString().slice(0, 10));
+                      setExSessionMode('FULL_DAY');
+                    }}
+                    className="text-[11px] font-semibold px-2.5 py-1 rounded border border-[#cbd5e1] bg-[#f8fafc] hover:bg-[#fee2e2] hover:border-[#9f1239] text-[#334155]"
+                  >
+                    Nghỉ nhiều ngày
+                  </button>
+                </div>
                 {/* Phạm vi */}
                 <div>
                   <label className="block text-xs font-semibold mb-1.5">1. Phạm vi áp dụng</label>
@@ -1477,15 +1766,25 @@ export function ChangesMakeupPage({ mode = 'personal' }: { mode?: 'personal' | '
                         {g.status === 'CONFIRMED' ? 'Đang hiệu lực' : 'Đã hủy'}
                       </span>
                       {canManageExceptions && g.status === 'CONFIRMED' && (
-                        <button
-                          type="button"
-                          onClick={() => void handleCancelExceptionGroup(g)}
-                          title="Hủy cả đợt nghỉ này"
-                          className="text-xs font-semibold text-[#9f1239] hover:bg-[#fff1f2] border border-[#fda4af] px-2.5 py-1 rounded inline-flex items-center gap-1"
-                        >
-                          <XCircle className="w-3.5 h-3.5" />
-                          <span>Hủy đợt</span>
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenMakeupForHoliday(g)}
+                            className="text-xs font-semibold text-[#0f766e] hover:bg-[#f0fdfa] border border-[#5eead4] px-2.5 py-1 rounded inline-flex items-center gap-1"
+                          >
+                            <CalendarClock className="w-3.5 h-3.5" />
+                            <span>Bố trí bù đợt này</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleCancelExceptionGroup(g)}
+                            title="Hủy cả đợt nghỉ này"
+                            className="text-xs font-semibold text-[#9f1239] hover:bg-[#fff1f2] border border-[#fda4af] px-2.5 py-1 rounded inline-flex items-center gap-1"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            <span>Hủy đợt nghỉ</span>
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -1493,6 +1792,342 @@ export function ChangesMakeupPage({ mode = 'personal' }: { mode?: 'personal' | '
               )}
             </div>
           </div>
+        </div>
+          )}
+
+          {/* MỤC CON 2: DẠY BÙ TOÀN TRƯỜNG (SÁNG -> CHIỀU CÓ QUÉT XUNG ĐỘT) */}
+          {exSubTab === 'bulk_makeup' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              {canManageExceptions && (
+                <form onSubmit={handleApplyBulkMakeup} className="lg:col-span-6 ds-card overflow-hidden h-fit">
+                  <div className="bg-[#0f766e] text-white px-4 py-3 font-bold text-sm flex items-center gap-2">
+                    <CalendarClock className="w-4 h-4" />
+                    <span>Bố trí Dạy bù toàn trường (Sáng → Chiều)</span>
+                  </div>
+                  <div className="p-4 space-y-4">
+                    {/* Bước 1 */}
+                    <div className="space-y-3">
+                      <div className="text-xs font-bold uppercase text-[#0f766e]">Bước 1 — Chọn lịch gốc &amp; buổi dạy bù</div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded bg-[#f8fafc] border border-[#cbd5e1]">
+                        <div className="space-y-1.5">
+                          <label className="block text-[11px] font-semibold text-[#475569]">Ngày bị nghỉ (lịch gốc)</label>
+                          <DateInputVi value={bmSourceDate} onChange={setBmSourceDate} required />
+                          <select
+                            value={bmSourceShift}
+                            onChange={(e) => setBmSourceShift(e.target.value as 'MORNING' | 'AFTERNOON')}
+                            className="ds-input text-xs"
+                          >
+                            <option value="MORNING">Buổi Sáng</option>
+                            <option value="AFTERNOON">Buổi Chiều</option>
+                          </select>
+                        </div>
+                        <div className="space-y-1.5">
+                          <label className="block text-[11px] font-semibold text-[#475569]">Ngày dạy bù (chuyển tới)</label>
+                          <DateInputVi value={bmTargetDate} onChange={setBmTargetDate} required />
+                          <select
+                            value={bmTargetShift}
+                            onChange={(e) => setBmTargetShift(e.target.value as 'MORNING' | 'AFTERNOON')}
+                            className="ds-input text-xs"
+                          >
+                            <option value="AFTERNOON">Buổi Chiều</option>
+                            <option value="MORNING">Buổi Sáng</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(
+                          [
+                            ['SCHOOL', 'Toàn trường'],
+                            ['GRADE', 'Theo khối'],
+                            ['CLASS', 'Chọn lớp'],
+                          ] as const
+                        ).map(([val, lbl]) => (
+                          <button
+                            key={val}
+                            type="button"
+                            onClick={() => setBmScope(val)}
+                            className={`py-2 px-2 rounded text-xs font-bold border ${
+                              bmScope === val
+                                ? 'bg-[#1e3a8a] text-white border-[#1e3a8a]'
+                                : 'bg-white text-[#1e293b] border-[#94a3b8]'
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+
+                      {bmScope === 'GRADE' && (
+                        <div className="grid grid-cols-3 gap-2">
+                          {[10, 11, 12].map((g) => (
+                            <button
+                              key={g}
+                              type="button"
+                              onClick={() => setBmGradeLevel(g)}
+                              className={`py-1.5 rounded text-xs font-bold border ${
+                                bmGradeLevel === g
+                                  ? 'bg-[#2563eb] text-white border-[#1d4ed8]'
+                                  : 'bg-white text-[#334155] border-[#cbd5e1]'
+                              }`}
+                            >
+                              Khối {g}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {bmScope === 'CLASS' && (
+                        <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5 p-2 rounded border border-[#cbd5e1] bg-[#f8fafc]">
+                          {classes.map((c) => {
+                            const active = bmClassIds.includes(c.id);
+                            return (
+                              <button
+                                key={c.id}
+                                type="button"
+                                onClick={() =>
+                                  setBmClassIds((prev) =>
+                                    prev.includes(c.id) ? prev.filter((x) => x !== c.id) : [...prev, c.id],
+                                  )
+                                }
+                                className={`text-xs font-semibold py-1 rounded border ${
+                                  active
+                                    ? 'bg-[#2563eb] text-white border-[#1d4ed8]'
+                                    : 'bg-white text-[#1e293b] border-[#cbd5e1]'
+                                }`}
+                              >
+                                {c.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="block text-xs font-semibold mb-1">Lý do bố trí dạy bù *</label>
+                        <input
+                          value={bmReason}
+                          onChange={(e) => setBmReason(e.target.value)}
+                          required
+                          placeholder="VD: Dạy bù sáng Thứ 2 nghỉ lễ vào chiều Thứ 4..."
+                          className="ds-input"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Bước 2 */}
+                    <div className="space-y-2.5 pt-2 border-t border-[#e2e8f0]">
+                      <div className="text-xs font-bold uppercase text-[#0f766e]">Bước 2 — Quét xung đột buổi dạy bù</div>
+                      <button
+                        type="button"
+                        disabled={bmPreviewLoading || !selectedYearId}
+                        onClick={() => void handlePreviewBulkMakeup()}
+                        className="ds-btn-secondary w-full text-xs border-[#0f766e] text-[#0f766e] hover:bg-[#f0fdfa]"
+                      >
+                        <Search className="w-4 h-4" />
+                        <span>
+                          {bmPreviewLoading ? 'Đang quét lịch & xung đột...' : 'Kiểm tra lịch & Quét trùng buổi chiều'}
+                        </span>
+                      </button>
+
+                      {bmPreview && (
+                        <div className="space-y-2.5">
+                          <div className="p-3 rounded bg-[#eff6ff] border border-[#93c5fd] text-xs text-[#1e3a8a]">
+                            Sẽ bố trí dạy bù <strong>{bmPreview.sourceLessonsCount} tiết</strong> (
+                            <strong>{bmPreview.affectedClassesCount} lớp</strong>,{' '}
+                            <strong>{bmPreview.affectedTeachersCount} giáo viên</strong>).
+                          </div>
+
+                          {bmPreview.conflicts.length === 0 ? (
+                            <div className="p-2.5 rounded bg-[#ecfdf5] border border-[#6ee7b7] text-xs text-[#065f46] font-medium">
+                              ✓ Không có xung đột lịch tại buổi {bmTargetShift === 'AFTERNOON' ? 'Chiều' : 'Sáng'} ngày{' '}
+                              {formatDateVi(bmTargetDate)}.
+                            </div>
+                          ) : (
+                            <div className="p-3 rounded bg-[#fff7ed] border border-[#fb923c] space-y-2.5 text-xs">
+                              <div className="flex items-start justify-between gap-2 text-[#9a3412] font-bold">
+                                <div className="flex items-start gap-1.5">
+                                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                                  <span>
+                                    Phát hiện {bmPreview.conflicts.length} tiết buổi{' '}
+                                    {bmTargetShift === 'AFTERNOON' ? 'Chiều' : 'Sáng'} ngày {formatDateVi(bmTargetDate)} đang bị trùng
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setBmShowConflicts((v) => !v)}
+                                  className="underline shrink-0 font-semibold"
+                                >
+                                  {bmShowConflicts ? 'Ẩn bớt' : 'Xem chi tiết'}
+                                </button>
+                              </div>
+
+                              {bmShowConflicts && (
+                                <ul className="max-h-40 overflow-y-auto bg-white border border-[#fed7aa] rounded p-2 space-y-1 text-[11px] text-[#334155]">
+                                  {bmPreview.conflicts.map((c, idx) => (
+                                    <li key={idx}>
+                                      <strong>{c.className}</strong> · T{c.periodNumber} · {c.subjectName} ({c.teacherName})
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+
+                              <div className="space-y-2 pt-1">
+                                <label className="flex items-start gap-2 p-2 rounded bg-white border border-[#fed7aa] cursor-pointer">
+                                  <input
+                                    type="radio"
+                                    name="bmConflictMode"
+                                    checked={bmConflictResolution === 'TEACHER_FLEX'}
+                                    onChange={() => setBmConflictResolution('TEACHER_FLEX')}
+                                    className="mt-0.5"
+                                  />
+                                  <span>
+                                    <strong className="text-[#0f172a]">
+                                      Để GV có tiết buổi chiều tự khai báo dạy bù linh hoạt
+                                    </strong>
+                                    <span className="block text-[11px] text-[#64748b]">
+                                      Hệ thống tạm nghỉ các tiết bị cấn và gửi thông báo chuông nhắc GV tự bố trí bù.
+                                    </span>
+                                  </span>
+                                </label>
+
+                                <label className="flex items-start gap-2 p-2 rounded bg-white border border-[#fed7aa] cursor-pointer">
+                                  <input
+                                    type="radio"
+                                    name="bmConflictMode"
+                                    checked={bmConflictResolution === 'RELOCATE_TO_DATE'}
+                                    onChange={() => setBmConflictResolution('RELOCATE_TO_DATE')}
+                                    className="mt-0.5"
+                                  />
+                                  <span className="flex-1">
+                                    <strong className="text-[#0f172a]">
+                                      PHT chuyển trực tiếp các tiết buổi chiều bị cấn sang 1 buổi chiều khác
+                                    </strong>
+                                  </span>
+                                </label>
+
+                                {bmConflictResolution === 'RELOCATE_TO_DATE' && (
+                                  <div className="p-2.5 rounded bg-white border border-[#cbd5e1] space-y-2">
+                                    <div className="grid grid-cols-2 gap-2">
+                                      <div>
+                                        <span className="block text-[11px] text-[#475569] mb-0.5">Ngày chuyển tới *</span>
+                                        <DateInputVi
+                                          value={bmRelocateDate}
+                                          onChange={(val) => {
+                                            setBmRelocateDate(val);
+                                            if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
+                                              void handlePreviewBulkMakeup(val, bmRelocateShift);
+                                            }
+                                          }}
+                                        />
+                                      </div>
+                                      <div>
+                                        <span className="block text-[11px] text-[#475569] mb-0.5">Buổi</span>
+                                        <select
+                                          value={bmRelocateShift}
+                                          onChange={(e) => {
+                                            const sh = e.target.value as 'MORNING' | 'AFTERNOON';
+                                            setBmRelocateShift(sh);
+                                            if (/^\d{4}-\d{2}-\d{2}$/.test(bmRelocateDate)) {
+                                              void handlePreviewBulkMakeup(bmRelocateDate, sh);
+                                            }
+                                          }}
+                                          className="ds-input text-xs"
+                                        >
+                                          <option value="AFTERNOON">Buổi Chiều</option>
+                                          <option value="MORNING">Buổi Sáng</option>
+                                        </select>
+                                      </div>
+                                    </div>
+                                    {bmRelocateDate && (
+                                      <div className="text-[11px]">
+                                        {bmPreview.relocateConflicts.length === 0 ? (
+                                          <span className="text-[#065f46] font-semibold">
+                                            ✓ Ngày {formatDateVi(bmRelocateDate)} còn trống lịch cho các tiết được dời sang.
+                                          </span>
+                                        ) : (
+                                          <span className="text-[#9f1239] font-semibold">
+                                            ⚠ Ngày {formatDateVi(bmRelocateDate)} đang trùng{' '}
+                                            {bmPreview.relocateConflicts.length} tiết — nên chọn ngày khác trống hơn.
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Bước 3 */}
+                    <div className="pt-2 border-t border-[#e2e8f0]">
+                      <button
+                        type="submit"
+                        disabled={bmApplying || !bmPreview || bmPreview.sourceLessonsCount === 0}
+                        className="ds-btn-primary w-full bg-[#0f766e] hover:bg-[#115e59] disabled:opacity-50"
+                      >
+                        <CalendarClock className="w-4 h-4" />
+                        <span>{bmApplying ? 'Đang áp dụng...' : 'Áp dụng lịch dạy bù toàn trường'}</span>
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              )}
+
+              <div className={`${canManageExceptions ? 'lg:col-span-6' : 'lg:col-span-12'} ds-card overflow-hidden h-fit`}>
+                <div className="bg-[#1e293b] text-white px-4 py-3 font-bold text-sm flex items-center justify-between">
+                  <span>Các đợt dạy bù toàn trường đã thiết lập ({bulkBatches.length})</span>
+                </div>
+                <div className="divide-y divide-[#cbd5e1]">
+                  {bulkBatches.length === 0 ? (
+                    <div className="p-8 text-center text-sm text-[#475569]">
+                      Chưa có đợt dạy bù toàn trường nào được thiết lập.
+                    </div>
+                  ) : (
+                    bulkBatches.map((b) => (
+                      <div key={b.batchId} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#f8fafc]">
+                        <div className="space-y-1 text-xs">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono font-bold px-2 py-0.5 rounded bg-[#f0fdfa] text-[#0f766e] border border-[#5eead4]">
+                              {b.batchId}
+                            </span>
+                            <span className="font-bold text-sm text-[#0f172a]">{b.reason}</span>
+                          </div>
+                          <div className="text-[#334155]">
+                            {b.sourceShift === 'MORNING' ? 'Sáng' : 'Chiều'}{' '}
+                            <strong>{formatDateVi(b.sourceDate)}</strong> →{' '}
+                            {b.targetShift === 'AFTERNOON' ? 'Chiều' : 'Sáng'}{' '}
+                            <strong>{formatDateVi(b.targetDate)}</strong> · {b.createdCount} tiết bù ({b.affectedClassesCount} lớp, {b.affectedTeachersCount} GV)
+                          </div>
+                          {b.conflictCount > 0 && (
+                            <div className="text-[11px] text-[#9a3412]">
+                              Đã xử lý {b.conflictCount} tiết cấn lịch:{' '}
+                              {b.conflictResolution === 'RELOCATE_TO_DATE' && b.relocateDate
+                                ? `Dời sang ${b.relocateShift === 'AFTERNOON' ? 'Chiều' : 'Sáng'} ${formatDateVi(b.relocateDate)}`
+                                : 'GV tự khai báo dạy bù linh hoạt'}
+                            </div>
+                          )}
+                        </div>
+                        {canManageExceptions && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteBulkBatch(b)}
+                            className="text-xs font-semibold text-[#9f1239] hover:bg-[#fff1f2] border border-[#fda4af] px-2.5 py-1.5 rounded inline-flex items-center gap-1 shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Hủy cả đợt</span>
+                          </button>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

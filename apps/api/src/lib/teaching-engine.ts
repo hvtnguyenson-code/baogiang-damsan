@@ -77,6 +77,12 @@ export interface LedgerSlotEvent {
   note: string | null;
 }
 
+function stripSystemTags(s: string | null | undefined): string | null {
+  if (!s) return null;
+  const cleaned = s.replace(/\s*\[BULK_MAKEUP:[^\]]+\]\s*/g, ' ').replace(/\s+/g, ' ').trim();
+  return cleaned.length > 0 ? cleaned : null;
+}
+
 export interface YearTeachingLedger {
   weeks: {
     id: string;
@@ -553,7 +559,7 @@ export async function buildYearTeachingLedger(
         source: 'TKB',
         changeId: change?.id ?? null,
         changeType: change?.changeType ?? null,
-        changeReason: change?.reason ?? null,
+        changeReason: stripSystemTags(change?.reason),
         isSpecialMarker: entry.isSpecialMarker,
         ppctType,
         ppctNumber,
@@ -572,9 +578,10 @@ export async function buildYearTeachingLedger(
       const teacherName = ch.substituteTeacher?.fullName ?? ch.originalTeacher?.fullName ?? 'Giáo viên';
       const subjInfo = ch.classId ? teacherClassSubjectMap.get(`${teacherId}-${ch.classId}`) : undefined;
 
+      const cleanReason = stripSystemTags(ch.reason);
       let ppctType: PpctType | null = null;
       let ppctNumber: number | null = null;
-      let ppctTitle: string | null = ch.reason ?? 'Trả nợ tiết theo kế hoạch';
+      let ppctTitle: string | null = cleanReason ?? 'Trả nợ tiết theo kế hoạch';
       let ppctCapped = false;
       let countsAsTaught = true;
       let statusBadge = 'Dạy bù';
@@ -613,7 +620,7 @@ export async function buildYearTeachingLedger(
         source: 'MAKEUP',
         changeId: ch.id,
         changeType: ScheduleChangeType.MAKEUP,
-        changeReason: ch.reason ?? null,
+        changeReason: cleanReason,
         isSpecialMarker: false,
         ppctType,
         ppctNumber,
@@ -621,7 +628,7 @@ export async function buildYearTeachingLedger(
         ppctCapped,
         countsAsTaught,
         statusBadge,
-        note: ch.reason,
+        note: cleanReason,
       });
     }
 

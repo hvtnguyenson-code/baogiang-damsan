@@ -1427,3 +1427,617 @@ changesRouter.get('/years/:yearId/export-excel', async (req, res, next) => {
     next(err);
   }
 });
+
+// ============================================================================
+// BỐ TRÍ DẠY BÙ TOÀN TRƯỜNG (SÁNG -> CHIỀU) & QUÉT XUNG ĐỘT TỰ ĐỘNG
+// ============================================================================
+
+const BULK_MAKEUP_AUDIT_ACTION = 'SCHOOL_MAKEUP_CREATED';
+const BULK_MAKEUP_TAG_REGEX = /\s*\[BULK_MAKEUP:([^\]]+)\]\s*/g;
+
+function stripBulkMakeupTag(text: string | null | undefined): string {
+  if (!text) return '';
+  return text.replace(BULK_MAKEUP_TAG_REGEX, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function normalizeViSimple(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isExcludedMakeupSubject(subjectCode: string | null | undefined, subjectName: string | null | undefined, isSpecialMarker: boolean): boolean {
+  if (isSpecialMarker) return true;
+  const c = (subjectCode ?? '').toUpperCase().trim();
+  if (c === 'SHL' || c === 'CC') return true;
+  const n = normalizeViSimple(subjectName ?? '');
+  return (
+    n === 'shl' ||
+    n.includes('sinh hoat lop') ||
+    n.includes('sinh hoat') ||
+    n === 'cc' ||
+    n.includes('chao co')
+  );
+}
+
+function getDayOfWeekVnFromIso(dateIso: string): number {
+  const d = new Date(`${dateIso}T00:00:00Z`);
+  const day = d.getUTCDay();
+  return day === 0 ? 8 : day + 1;
+}
+
+function shiftLabelVi(shift: SessionShift): string {
+  return shift === SessionShift.MORNING ? 'Sáng' : 'Chiều';
+}
+
+const schoolMakeupBaseSchema = z.object({
+  academicYearId: z.string().min(1),
+  sourceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày bị nghỉ không hợp lệ.'),
+  sourceShift: z.nativeEnum(SessionShift),
+  targetDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày dạy bù không hợp lệ.'),
+  targetShift: z.nativeEnum(SessionShift),
+  scope: z.enum(['SCHOOL', 'GRADE', 'CLASS']),
+  gradeLevel: z.number().int().min(10).max(12).optional(),
+  classIds: z.array(z.string().min(1)).optional(),
+  relocateDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày chuyển tới không hợp lệ.').optional(),
+  relocateShift: z.nativeEnum(SessionShift).optional(),
+});
+
+const schoolMakeupApplySchema = schoolMakeupBaseSchema.extend({
+  reason: z.string().trim().min(2, 'Vui lòng nhập lý do bố trí dạy bù toàn trường.').max(250),
+  conflictResolution: z.enum(['TEACHER_FLEX', 'RELOCATE_TO_DATE']).default('TEACHER_FLEX'),
+});
+
+async function computeSchoolMakeupPlan(params: z.infer<typeof schoolMakeupBaseSchema>) {
+  const { academicYearId, sourceDate, sourceShift, targetDate, targetShift, scope, gradeLevel, classIds, relocateDate, relocateShift } = params;
+
+  const [weeks, allVersions, allClasses] = await Promise.all([
+    prisma.academicWeek.findMany({
+      where: { academicYearId },
+      orderBy: { weekNumber: 'asc' },
+    }),
+    prisma.timetableVersion.findMany({
+      where: { academicYearId, isActive: true },
+      orderBy: [{ effectiveDate: 'asc' }, { effectiveWeek: 'asc' }],
+      include: {
+        entries: {
+          include: {
+            timeSlot: true,
+            class: { select: { id: true, name: true, gradeLevel: true } },
+            subject: { select: { id: true, code: true, name: true } },
+            teacher: { select: { id: true, fullName: true } },
+          },
+        },
+      },
+    }),
+    prisma.schoolClass.findMany({
+      where: { academicYearId },
+      orderBy: [{ gradeLevel: 'asc' }, { name: 'asc' }],
+      select: { id: true, name: true, gradeLevel: true },
+    }),
+  ]);
+
+  const pickVersionForDate = (dateIso: string) => {
+    const w = weeks.find((wk) => isoDate(wk.startDate) <= dateIso && dateIso <= isoDate(wk.endDate));
+    let matched: (typeof allVersions)[0] | null = null;
+    for (const v of allVersions) {
+      if (isoDate(v.effectiveDate) <= dateIso || (w && v.effectiveWeek <= w.weekNumber)) {
+        matched = v;
+      }
+    }
+    return matched ?? allVersions[allVersions.length - 1] ?? null;
+  };
+
+  const allowedClassIds = new Set<string>(
+    scope === 'SCHOOL'
+      ? allClasses.map((c) => c.id)
+      : scope === 'GRADE'
+        ? allClasses.filter((c) => c.gradeLevel === gradeLevel).map((c) => c.id)
+        : (classIds ?? []).filter((id) => allClasses.some((c) => c.id === id)),
+  );
+
+  const sourceVersion = pickVersionForDate(sourceDate);
+  const sourceDow = getDayOfWeekVnFromIso(sourceDate);
+
+  const sourceLessons = (sourceVersion?.entries ?? [])
+    .filter(
+      (e) =>
+        allowedClassIds.has(e.classId) &&
+        e.timeSlot.dayOfWeek === sourceDow &&
+        e.timeSlot.shift === sourceShift &&
+        !isExcludedMakeupSubject(e.subject?.code, e.subject?.name, e.isSpecialMarker),
+    )
+    .map((e) => ({
+      classId: e.classId,
+      className: e.class.name,
+      periodNumber: e.timeSlot.periodNumber,
+      subjectName: e.subject?.name ?? 'Môn học',
+      teacherId: e.teacherId,
+      teacherName: e.teacher.fullName,
+    }))
+    .sort((a, b) => a.className.localeCompare(b.className, 'vi') || a.periodNumber - b.periodNumber);
+
+  const affectedClassSet = new Set(sourceLessons.map((l) => l.classId));
+  const affectedTeacherSet = new Set(sourceLessons.map((l) => l.teacherId));
+
+  // Quét xung đột tại targetDate + targetShift
+  const targetVersion = pickVersionForDate(targetDate);
+  const targetDow = getDayOfWeekVnFromIso(targetDate);
+  const targetDateObj = new Date(targetDate);
+
+  const [targetExistingChanges, relocateExistingChanges] = await Promise.all([
+    prisma.scheduleChange.findMany({
+      where: {
+        academicYearId,
+        date: targetDateObj,
+        shift: targetShift,
+        status: ChangeStatus.CONFIRMED,
+        changeType: { in: [ScheduleChangeType.SCHOOL_EXCEPTION, ScheduleChangeType.MAKEUP] },
+      },
+      include: {
+        class: { select: { id: true, name: true } },
+        originalTeacher: { select: { id: true, fullName: true } },
+        substituteTeacher: { select: { id: true, fullName: true } },
+      },
+    }),
+    relocateDate
+      ? prisma.scheduleChange.findMany({
+          where: {
+            academicYearId,
+            date: new Date(relocateDate),
+            shift: relocateShift ?? SessionShift.AFTERNOON,
+            status: ChangeStatus.CONFIRMED,
+            changeType: { in: [ScheduleChangeType.SCHOOL_EXCEPTION, ScheduleChangeType.MAKEUP] },
+          },
+          include: {
+            class: { select: { id: true, name: true } },
+            originalTeacher: { select: { id: true, fullName: true } },
+            substituteTeacher: { select: { id: true, fullName: true } },
+          },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const isCancelledByException = (
+    changes: typeof targetExistingChanges,
+    classId: string,
+    periodNumber: number,
+  ) =>
+    changes.some(
+      (ch) =>
+        ch.changeType === ScheduleChangeType.SCHOOL_EXCEPTION &&
+        ch.periodNumber === periodNumber &&
+        (!ch.classId || ch.classId === classId),
+    );
+
+  const conflicts: {
+    classId: string;
+    className: string;
+    periodNumber: number;
+    subjectName: string;
+    teacherId: string;
+    teacherName: string;
+    source: 'TKB' | 'MAKEUP';
+  }[] = [];
+
+  for (const e of targetVersion?.entries ?? []) {
+    if (
+      !affectedClassSet.has(e.classId) ||
+      e.timeSlot.dayOfWeek !== targetDow ||
+      e.timeSlot.shift !== targetShift
+    ) {
+      continue;
+    }
+    if (isExcludedMakeupSubject(e.subject?.code, e.subject?.name, e.isSpecialMarker)) continue;
+    if (isCancelledByException(targetExistingChanges, e.classId, e.timeSlot.periodNumber)) continue;
+    conflicts.push({
+      classId: e.classId,
+      className: e.class.name,
+      periodNumber: e.timeSlot.periodNumber,
+      subjectName: e.subject?.name ?? 'Môn học',
+      teacherId: e.teacherId,
+      teacherName: e.teacher.fullName,
+      source: 'TKB',
+    });
+  }
+
+  for (const ch of targetExistingChanges) {
+    if (ch.changeType !== ScheduleChangeType.MAKEUP) continue;
+    if (!ch.classId || !affectedClassSet.has(ch.classId)) continue;
+    const tid = ch.substituteTeacherId ?? ch.originalTeacherId ?? '';
+    const tname = ch.substituteTeacher?.fullName ?? ch.originalTeacher?.fullName ?? 'Giáo viên';
+    conflicts.push({
+      classId: ch.classId,
+      className: ch.class?.name ?? 'Lớp',
+      periodNumber: ch.periodNumber,
+      subjectName: stripBulkMakeupTag(ch.reason) || 'Tiết dạy bù',
+      teacherId: tid,
+      teacherName: tname,
+      source: 'MAKEUP',
+    });
+  }
+
+  conflicts.sort((a, b) => a.className.localeCompare(b.className, 'vi') || a.periodNumber - b.periodNumber);
+
+  // Quét xung đột ở ngày chuyển tới (cho phương án B)
+  const relocateConflicts: {
+    classId: string;
+    className: string;
+    periodNumber: number;
+    subjectName: string;
+    teacherId: string;
+    teacherName: string;
+  }[] = [];
+
+  if (relocateDate && conflicts.length > 0) {
+    const rShift = relocateShift ?? SessionShift.AFTERNOON;
+    const relVersion = pickVersionForDate(relocateDate);
+    const relDow = getDayOfWeekVnFromIso(relocateDate);
+    const conflictKeys = new Set(conflicts.map((c) => `${c.classId}::${c.periodNumber}`));
+
+    for (const e of relVersion?.entries ?? []) {
+      if (e.timeSlot.dayOfWeek !== relDow || e.timeSlot.shift !== rShift) continue;
+      if (!conflictKeys.has(`${e.classId}::${e.timeSlot.periodNumber}`)) continue;
+      if (isCancelledByException(relocateExistingChanges, e.classId, e.timeSlot.periodNumber)) continue;
+      relocateConflicts.push({
+        classId: e.classId,
+        className: e.class.name,
+        periodNumber: e.timeSlot.periodNumber,
+        subjectName: e.subject?.name ?? 'Môn học',
+        teacherId: e.teacherId,
+        teacherName: e.teacher.fullName,
+      });
+    }
+    for (const ch of relocateExistingChanges) {
+      if (ch.changeType !== ScheduleChangeType.MAKEUP || !ch.classId) continue;
+      if (!conflictKeys.has(`${ch.classId}::${ch.periodNumber}`)) continue;
+      relocateConflicts.push({
+        classId: ch.classId,
+        className: ch.class?.name ?? 'Lớp',
+        periodNumber: ch.periodNumber,
+        subjectName: stripBulkMakeupTag(ch.reason) || 'Tiết dạy bù',
+        teacherId: ch.substituteTeacherId ?? ch.originalTeacherId ?? '',
+        teacherName: ch.substituteTeacher?.fullName ?? ch.originalTeacher?.fullName ?? 'Giáo viên',
+      });
+    }
+    relocateConflicts.sort((a, b) => a.className.localeCompare(b.className, 'vi') || a.periodNumber - b.periodNumber);
+  }
+
+  return {
+    sourceLessons,
+    sourceLessonsCount: sourceLessons.length,
+    affectedClassesCount: affectedClassSet.size,
+    affectedTeachersCount: affectedTeacherSet.size,
+    conflicts,
+    relocateConflicts,
+  };
+}
+
+// 1. Xem trước & quét xung đột dạy bù toàn trường
+changesRouter.post('/school-makeup/preview', async (req, res, next) => {
+  try {
+    if (!isSchoolWideCoordinator(req.user!.role)) {
+      res.status(403).json({ error: 'Chỉ Ban Giám hiệu (PHT / Hiệu trưởng) hoặc Admin mới có quyền bố trí dạy bù toàn trường.' });
+      return;
+    }
+    const parsed = schoolMakeupBaseSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Thông tin xem trước dạy bù không hợp lệ.' });
+      return;
+    }
+    const plan = await computeSchoolMakeupPlan(parsed.data);
+    res.json({
+      sourceLessonsCount: plan.sourceLessonsCount,
+      affectedClassesCount: plan.affectedClassesCount,
+      affectedTeachersCount: plan.affectedTeachersCount,
+      conflicts: plan.conflicts,
+      relocateConflicts: plan.relocateConflicts,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 2. Thực thi đợt dạy bù toàn trường (trong 1 transaction)
+changesRouter.post('/school-makeup', async (req, res, next) => {
+  try {
+    if (!isSchoolWideCoordinator(req.user!.role)) {
+      res.status(403).json({ error: 'Chỉ Ban Giám hiệu (PHT / Hiệu trưởng) hoặc Admin mới có quyền bố trí dạy bù toàn trường.' });
+      return;
+    }
+    const parsed = schoolMakeupApplySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Thông tin dạy bù toàn trường không hợp lệ.' });
+      return;
+    }
+    const data = parsed.data;
+    const plan = await computeSchoolMakeupPlan(data);
+    if (plan.sourceLessonsCount === 0) {
+      res.status(400).json({ error: 'Không tìm thấy tiết học chính khóa / chuyên đề nào ở buổi nguồn để bố trí dạy bù.' });
+      return;
+    }
+
+    if (data.conflictResolution === 'RELOCATE_TO_DATE' && plan.conflicts.length > 0 && !data.relocateDate) {
+      res.status(400).json({ error: 'Vui lòng chọn ngày chuyển tới cho các tiết buổi chiều bị cấn lịch.' });
+      return;
+    }
+
+    const batchId = `BM-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+    const tag = `[BULK_MAKEUP:${batchId}]`;
+    const rShift = data.relocateShift ?? SessionShift.AFTERNOON;
+    const targetDateObj = new Date(data.targetDate);
+    const targetDateVi = formatDateVi(data.targetDate);
+    const relocateDateVi = data.relocateDate ? formatDateVi(data.relocateDate) : '';
+
+    const toCreate: {
+      academicYearId: string;
+      changeType: ScheduleChangeType;
+      status: ChangeStatus;
+      date: Date;
+      shift: SessionShift;
+      periodNumber: number;
+      classId: string | null;
+      originalTeacherId: string | null;
+      substituteTeacherId: string | null;
+      consumesPpct: boolean;
+      reason: string;
+      createdById: string;
+    }[] = [];
+
+    const notificationsToCreate: { userId: string; title: string; message: string; link: string }[] = [];
+
+    if (plan.conflicts.length > 0) {
+      if (data.conflictResolution === 'TEACHER_FLEX') {
+        const affectedByTeacher = new Map<string, string[]>();
+        for (const c of plan.conflicts) {
+          toCreate.push({
+            academicYearId: data.academicYearId,
+            changeType: ScheduleChangeType.SCHOOL_EXCEPTION,
+            status: ChangeStatus.CONFIRMED,
+            date: targetDateObj,
+            shift: data.targetShift,
+            periodNumber: c.periodNumber,
+            classId: c.classId,
+            originalTeacherId: c.teacherId || null,
+            substituteTeacherId: null,
+            consumesPpct: false,
+            reason: `Nhường lịch dạy bù toàn trường — GV tự khai báo dạy bù linh hoạt ${tag}`,
+            createdById: req.user!.id,
+          });
+          if (c.teacherId) {
+            const list = affectedByTeacher.get(c.teacherId) ?? [];
+            list.push(`${c.className} (T${c.periodNumber})`);
+            affectedByTeacher.set(c.teacherId, list);
+          }
+        }
+        for (const [tid, classesTxt] of affectedByTeacher.entries()) {
+          notificationsToCreate.push({
+            userId: tid,
+            title: `Nhường lịch dạy bù toàn trường (${targetDateVi})`,
+            message: `Buổi ${shiftLabelVi(data.targetShift)} ngày ${targetDateVi}, các tiết ${classesTxt.join(', ')} được tạm nghỉ để nhường lịch dạy bù toàn trường (${data.reason}). Thầy/Cô vui lòng chủ động khai báo dạy bù linh hoạt.`,
+            link: '/day-bu-thay',
+          });
+        }
+      } else {
+        const relDateObj = new Date(data.relocateDate!);
+        const affectedByTeacher = new Map<string, string[]>();
+        for (const c of plan.conflicts) {
+          toCreate.push({
+            academicYearId: data.academicYearId,
+            changeType: ScheduleChangeType.SCHOOL_EXCEPTION,
+            status: ChangeStatus.CONFIRMED,
+            date: targetDateObj,
+            shift: data.targetShift,
+            periodNumber: c.periodNumber,
+            classId: c.classId,
+            originalTeacherId: c.teacherId || null,
+            substituteTeacherId: null,
+            consumesPpct: false,
+            reason: `Dời sang ${shiftLabelVi(rShift)} ngày ${relocateDateVi} do lịch bù toàn trường ${tag}`,
+            createdById: req.user!.id,
+          });
+          toCreate.push({
+            academicYearId: data.academicYearId,
+            changeType: ScheduleChangeType.MAKEUP,
+            status: ChangeStatus.CONFIRMED,
+            date: relDateObj,
+            shift: rShift,
+            periodNumber: c.periodNumber,
+            classId: c.classId,
+            originalTeacherId: c.teacherId || null,
+            substituteTeacherId: c.teacherId || null,
+            consumesPpct: true,
+            reason: `Lịch ${shiftLabelVi(data.targetShift).toLowerCase()} dời từ ngày ${targetDateVi} ${tag}`,
+            createdById: req.user!.id,
+          });
+          if (c.teacherId) {
+            const list = affectedByTeacher.get(c.teacherId) ?? [];
+            list.push(`${c.className} (T${c.periodNumber})`);
+            affectedByTeacher.set(c.teacherId, list);
+          }
+        }
+        for (const [tid, classesTxt] of affectedByTeacher.entries()) {
+          notificationsToCreate.push({
+            userId: tid,
+            title: `Dời lịch dạy buổi ${shiftLabelVi(data.targetShift)} sang ${relocateDateVi}`,
+            message: `Các tiết ${classesTxt.join(', ')} buổi ${shiftLabelVi(data.targetShift)} ngày ${targetDateVi} đã được chuyển sang buổi ${shiftLabelVi(rShift)} ngày ${relocateDateVi} do bố trí dạy bù toàn trường (${data.reason}).`,
+            link: '/lich-day',
+          });
+        }
+      }
+    }
+
+    // Sinh loạt tiết bù chính từ sourceLessons
+    for (const lesson of plan.sourceLessons) {
+      toCreate.push({
+        academicYearId: data.academicYearId,
+        changeType: ScheduleChangeType.MAKEUP,
+        status: ChangeStatus.CONFIRMED,
+        date: targetDateObj,
+        shift: data.targetShift,
+        periodNumber: lesson.periodNumber,
+        classId: lesson.classId,
+        originalTeacherId: lesson.teacherId,
+        substituteTeacherId: lesson.teacherId,
+        consumesPpct: true,
+        reason: `${data.reason} ${tag}`,
+        createdById: req.user!.id,
+      });
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.scheduleChange.createMany({ data: toCreate });
+      if (notificationsToCreate.length > 0) {
+        await tx.notification.createMany({ data: notificationsToCreate });
+      }
+    });
+
+    await recordAudit({
+      actorId: req.user!.id,
+      action: BULK_MAKEUP_AUDIT_ACTION,
+      entityType: 'AcademicYear',
+      entityId: data.academicYearId,
+      summary: `Bố trí dạy bù toàn trường ${batchId}: ${shiftLabelVi(data.sourceShift)} ${formatDateVi(data.sourceDate)} → ${shiftLabelVi(data.targetShift)} ${targetDateVi} (${plan.sourceLessonsCount} tiết, ${plan.conflicts.length} tiết cấn lịch)`,
+      metadata: {
+        batchId,
+        sourceDate: data.sourceDate,
+        sourceShift: data.sourceShift,
+        targetDate: data.targetDate,
+        targetShift: data.targetShift,
+        scope: data.scope,
+        gradeLevel: data.gradeLevel ?? null,
+        conflictResolution: data.conflictResolution,
+        relocateDate: data.relocateDate ?? null,
+        relocateShift: data.relocateDate ? rShift : null,
+        reason: data.reason,
+        createdCount: plan.sourceLessonsCount,
+        conflictCount: plan.conflicts.length,
+        affectedClassesCount: plan.affectedClassesCount,
+        affectedTeachersCount: plan.affectedTeachersCount,
+      },
+      req,
+    });
+
+    res.status(201).json({
+      batchId,
+      createdCount: plan.sourceLessonsCount,
+      conflictCount: plan.conflicts.length,
+      notifiedTeachersCount: notificationsToCreate.length,
+      affectedClassesCount: plan.affectedClassesCount,
+      affectedTeachersCount: plan.affectedTeachersCount,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 3. Liệt kê các đợt dạy bù toàn trường đang hiệu lực
+changesRouter.get('/school-makeup/batches', async (req, res, next) => {
+  try {
+    const academicYearId = String(req.query.academicYearId ?? req.query.yearId ?? '');
+    if (!academicYearId) {
+      res.status(400).json({ error: 'Thiếu academicYearId.' });
+      return;
+    }
+
+    const [logs, activeRows] = await Promise.all([
+      prisma.auditLog.findMany({
+        where: {
+          action: BULK_MAKEUP_AUDIT_ACTION,
+          entityType: 'AcademicYear',
+          entityId: academicYearId,
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+      }),
+      prisma.scheduleChange.findMany({
+        where: {
+          academicYearId,
+          reason: { contains: '[BULK_MAKEUP:' },
+        },
+        select: { id: true, reason: true },
+      }),
+    ]);
+
+    const countByBatch = new Map<string, number>();
+    const tagRe = /\[BULK_MAKEUP:([^\]]+)\]/;
+    for (const r of activeRows) {
+      const m = (r.reason ?? '').match(tagRe);
+      if (!m) continue;
+      countByBatch.set(m[1], (countByBatch.get(m[1]) ?? 0) + 1);
+    }
+
+    const batches = logs
+      .map((l) => {
+        const meta = (l.metadata ?? {}) as Record<string, unknown>;
+        const batchId = String(meta.batchId ?? '');
+        const activeRecordCount = countByBatch.get(batchId) ?? 0;
+        if (!batchId || activeRecordCount === 0) return null;
+        return {
+          batchId,
+          sourceDate: String(meta.sourceDate ?? ''),
+          sourceShift: String(meta.sourceShift ?? 'MORNING'),
+          targetDate: String(meta.targetDate ?? ''),
+          targetShift: String(meta.targetShift ?? 'AFTERNOON'),
+          scope: String(meta.scope ?? 'SCHOOL'),
+          gradeLevel: meta.gradeLevel ? Number(meta.gradeLevel) : null,
+          conflictResolution: String(meta.conflictResolution ?? 'TEACHER_FLEX'),
+          relocateDate: meta.relocateDate ? String(meta.relocateDate) : null,
+          relocateShift: meta.relocateShift ? String(meta.relocateShift) : null,
+          reason: String(meta.reason ?? ''),
+          createdCount: Number(meta.createdCount ?? 0),
+          conflictCount: Number(meta.conflictCount ?? 0),
+          affectedClassesCount: Number(meta.affectedClassesCount ?? 0),
+          affectedTeachersCount: Number(meta.affectedTeachersCount ?? 0),
+          activeRecordCount,
+          createdAt: l.createdAt.toISOString(),
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+
+    res.json({ batches });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// 4. Hủy cả đợt dạy bù toàn trường (xóa cả MAKEUP & SCHOOL_EXCEPTION đi kèm)
+changesRouter.delete('/school-makeup/:batchId', async (req, res, next) => {
+  try {
+    if (!isSchoolWideCoordinator(req.user!.role)) {
+      res.status(403).json({ error: 'Chỉ Ban Giám hiệu (PHT / Hiệu trưởng) hoặc Admin mới có quyền hủy đợt dạy bù toàn trường.' });
+      return;
+    }
+    const batchId = String(req.params.batchId);
+    const academicYearId = String(req.query.academicYearId ?? req.query.yearId ?? '');
+    const tag = `[BULK_MAKEUP:${batchId}]`;
+
+    const result = await prisma.$transaction(async (tx) => {
+      return tx.scheduleChange.deleteMany({
+        where: {
+          ...(academicYearId ? { academicYearId } : {}),
+          reason: { contains: tag },
+        },
+      });
+    });
+
+    await recordAudit({
+      actorId: req.user!.id,
+      action: 'SCHOOL_MAKEUP_DELETED',
+      entityType: 'AcademicYear',
+      entityId: academicYearId || batchId,
+      summary: `Hủy đợt dạy bù toàn trường ${batchId} (${result.count} bản ghi)`,
+      metadata: { batchId, deletedCount: result.count },
+      req,
+    });
+
+    res.json({ ok: true, deletedCount: result.count });
+  } catch (err) {
+    next(err);
+  }
+});
