@@ -54,6 +54,20 @@ interface ScheduleItem {
   statusBadge: string;
   note: string | null;
   isSpecialMarker: boolean;
+  isExcludedFromQuota?: boolean;
+}
+
+interface WeeklySummary {
+  scheduledPeriods: number;
+  absentPeriods: number;
+  makeupPeriods: number;
+  substitutePeriods: number;
+  dutyPeriods: number;
+  dutyDetails: string[];
+  specialActivityPeriods: number;
+  specialActivityDetails: string[];
+  standardPeriods: number;
+  totalPeriods: number;
 }
 
 interface TeacherInfo {
@@ -71,6 +85,7 @@ interface WeeklyResponse {
   teacherInfo?: TeacherInfo | null;
   noWeeks?: boolean;
   items: ScheduleItem[];
+  weeklySummary?: WeeklySummary | null;
   classes: { id: string; name: string }[];
   teachers: { id: string; fullName: string; username: string }[];
   canViewAll: boolean;
@@ -174,6 +189,7 @@ export function TeacherSchedulePage() {
   const [error, setError] = useState<string | null>(null);
   const [scheduleSearch, setScheduleSearch] = useState('');
   const [exportOpen, setExportOpen] = useState(false);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -427,21 +443,31 @@ export function TeacherSchedulePage() {
     }
   };
 
+  const ws = data?.weeklySummary ?? null;
+  const modeShortLabel =
+    displayMode === 'cards' ? 'Sổ ĐB' : displayMode === 'official' ? 'Mẫu A4' : 'Chi tiết';
+  const contextShortLabel =
+    viewMode === 'class' && selectedClassName
+      ? `Lớp ${selectedClassName}`
+      : data?.teacherInfo?.fullName && data.teacherInfo.id !== user?.id
+        ? data.teacherInfo.fullName
+        : '';
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start print:block">
-      {/* CỘT TRÁI (1/4, sticky): Điều khiển gọn + dropdown tải 3 định dạng + KPI */}
-      <aside className="lg:col-span-3 lg:sticky lg:top-4 space-y-3 print:hidden">
-        <div className="ds-card p-3.5 space-y-3">
-          <div>
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-4 items-start print:block">
+      {/* CỘT TRÁI (1/4, sticky): Điều khiển gọn + dropdown tải 3 định dạng + 6 thẻ thống kê */}
+      <aside className="lg:col-span-3 lg:sticky lg:top-4 space-y-2.5 lg:space-y-3 print:hidden">
+        <div className="ds-card p-3 lg:p-3.5 space-y-2.5 lg:space-y-3">
+          <div className="hidden md:block">
             <h1 className="text-base font-bold text-[#0f172a] leading-tight">Lịch báo giảng tuần</h1>
             <p className="text-xs text-[#475569] mt-0.5">
               Năm học: <strong className="text-[#1e3a8a]">{selectedYear?.name ?? 'Chưa chọn'}</strong>
             </p>
           </div>
 
-          {/* Chọn tuần + nút < / > */}
+          {/* Chọn tuần + nút < / > (luôn hiển thị trên cả Mobile & Desktop) */}
           <div>
-            <label className="block text-[11px] font-semibold text-[#334155] mb-1">Tuần học</label>
+            <label className="hidden md:block text-[11px] font-semibold text-[#334155] mb-1">Tuần học</label>
             <div className="flex items-center gap-1">
               <button
                 type="button"
@@ -476,6 +502,27 @@ export function TeacherSchedulePage() {
             </div>
           </div>
 
+          {/* Hàng 2 gọn trên Mobile: tóm tắt trạng thái + nút Tùy chọn / Tải */}
+          <div className="md:hidden flex items-center justify-between gap-2 pt-0.5">
+            <div className="flex items-center gap-1.5 min-w-0 text-xs">
+              <span className="px-2 py-0.5 rounded bg-[#eff6ff] text-[#1e3a8a] border border-[#bfdbfe] font-bold shrink-0">
+                {modeShortLabel}
+              </span>
+              {contextShortLabel && (
+                <span className="text-[#334155] font-semibold truncate">{contextShortLabel}</span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setMobileFiltersOpen((v) => !v)}
+              className="min-h-[36px] px-2.5 rounded border border-[#94a3b8] bg-[#f8fafc] hover:bg-[#e2e8f0] text-xs font-bold text-[#0f172a] inline-flex items-center gap-1 shrink-0"
+            >
+              <span>{mobileFiltersOpen ? 'Thu gọn ▴' : 'Tùy chọn / Tải ▾'}</span>
+            </button>
+          </div>
+
+          {/* Khối điều khiển đầy đủ: MẶC ĐỊNH THU GỌN trên Mobile, LUÔN MỞ SẴN trên Desktop */}
+          <div className={`${mobileFiltersOpen ? 'block' : 'hidden'} md:block space-y-3 pt-1 md:pt-0`}>
           {/* Kiểu hiển thị */}
           <div>
             <label className="block text-[11px] font-semibold text-[#334155] mb-1">Kiểu hiển thị</label>
@@ -664,27 +711,79 @@ export function TeacherSchedulePage() {
               TKB: <strong className="text-[#0f172a]">{data.activeVersion.name}</strong> (từ T{data.activeVersion.effectiveWeek})
             </div>
           )}
+          </div>
         </div>
 
-        {/* 4 chỉ số KPI gọn dạng lưới 2×2 */}
-        <div className="grid grid-cols-2 gap-2">
-          <div className="ds-card p-2.5">
-            <div className="text-[10px] font-semibold text-[#475569]">TỔNG TIẾT</div>
-            <div className="text-xl font-bold text-[#0f172a] mt-0.5">{items.length}</div>
+        {/* Bộ 6 thẻ thống kê tuần chuẩn thực tế (lưới 2×3) */}
+        {ws ? (
+          <div className="grid grid-cols-2 gap-2">
+            {/* Ô 1: Tổng dạy & kiêm nhiệm (nổi bật) */}
+            <div className="ds-card p-2.5 bg-blue-50 border-blue-300">
+              <div className="text-[10px] font-bold text-[#1e3a8a] leading-tight">TỔNG DẠY &amp; KIÊM NHIỆM</div>
+              <div className="text-xl font-extrabold text-[#1e3a8a] mt-0.5 leading-tight">{ws.totalPeriods}</div>
+              <div className="text-[10px] text-[#334155] leading-tight mt-0.5 break-words">
+                Định mức: {ws.standardPeriods}t/tuần
+                {ws.specialActivityPeriods > 0 && ws.specialActivityDetails.length > 0 && (
+                  <span> · gồm {ws.specialActivityDetails.join(', ')}</span>
+                )}
+              </div>
+            </div>
+
+            {/* Ô 2: Tiết theo TKB (đã trừ SHL) */}
+            <div className="ds-card p-2.5">
+              <div className="text-[10px] font-bold text-[#475569] leading-tight">TIẾT THEO TKB</div>
+              <div className="text-xl font-bold text-[#1e3a8a] mt-0.5 leading-tight">{ws.scheduledPeriods}</div>
+              <div className="text-[10px] text-[#64748b] leading-tight mt-0.5">Đã trừ SHL</div>
+            </div>
+
+            {/* Ô 3: Kiêm nhiệm / CN */}
+            <div className="ds-card p-2.5">
+              <div className="text-[10px] font-bold text-[#475569] leading-tight">KIÊM NHIỆM / CN</div>
+              <div className="text-xl font-bold text-purple-700 mt-0.5 leading-tight">{ws.dutyPeriods}</div>
+              <div className="text-[10px] text-[#64748b] leading-tight mt-0.5 break-words">
+                {ws.dutyDetails.length > 0 ? ws.dutyDetails.join(' · ') : 'Không có'}
+              </div>
+            </div>
+
+            {/* Ô 4: Nghỉ / Không dạy */}
+            <div className="ds-card p-2.5">
+              <div className="text-[10px] font-bold text-[#475569] leading-tight">NGHỈ / KHÔNG DẠY</div>
+              <div className="text-xl font-bold text-rose-600 mt-0.5 leading-tight">{ws.absentPeriods}</div>
+            </div>
+
+            {/* Ô 5: Dạy bù */}
+            <div className="ds-card p-2.5">
+              <div className="text-[10px] font-bold text-[#475569] leading-tight">DẠY BÙ</div>
+              <div className="text-xl font-bold text-emerald-600 mt-0.5 leading-tight">{ws.makeupPeriods}</div>
+            </div>
+
+            {/* Ô 6: Dạy thay / Coi lớp */}
+            <div className="ds-card p-2.5">
+              <div className="text-[10px] font-bold text-[#475569] leading-tight">DẠY THAY / COI LỚP</div>
+              <div className="text-xl font-bold text-amber-600 mt-0.5 leading-tight">{ws.substitutePeriods}</div>
+            </div>
           </div>
-          <div className="ds-card p-2.5">
-            <div className="text-[10px] font-semibold text-[#475569]">CHÍNH KHÓA/CĐ</div>
-            <div className="text-xl font-bold text-[#1e3a8a] mt-0.5">{mainCount}</div>
+        ) : (
+          /* Chế độ xem theo Lớp học: hiển thị gọn thống kê lớp, không cộng kiêm nhiệm cá nhân */
+          <div className="grid grid-cols-2 gap-2">
+            <div className="ds-card p-2.5 bg-blue-50 border-blue-300">
+              <div className="text-[10px] font-bold text-[#1e3a8a]">TỔNG TIẾT LỚP</div>
+              <div className="text-xl font-extrabold text-[#1e3a8a] mt-0.5">{items.length}</div>
+            </div>
+            <div className="ds-card p-2.5">
+              <div className="text-[10px] font-bold text-[#475569]">CHÍNH KHÓA / CĐ</div>
+              <div className="text-xl font-bold text-[#1e3a8a] mt-0.5">{mainCount}</div>
+            </div>
+            <div className="ds-card p-2.5">
+              <div className="text-[10px] font-bold text-[#475569]">THAY / BÙ</div>
+              <div className="text-xl font-bold text-[#0f766e] mt-0.5">{subMakeupCount}</div>
+            </div>
+            <div className="ds-card p-2.5">
+              <div className="text-[10px] font-bold text-[#475569]">NGHỈ / NGOẠI LỆ</div>
+              <div className="text-xl font-bold text-rose-600 mt-0.5">{offCount}</div>
+            </div>
           </div>
-          <div className="ds-card p-2.5">
-            <div className="text-[10px] font-semibold text-[#475569]">THAY / BÙ</div>
-            <div className="text-xl font-bold text-[#0f766e] mt-0.5">{subMakeupCount}</div>
-          </div>
-          <div className="ds-card p-2.5">
-            <div className="text-[10px] font-semibold text-[#475569]">NGHỈ / NGOẠI LỆ</div>
-            <div className="text-xl font-bold text-[#9f1239] mt-0.5">{offCount}</div>
-          </div>
-        </div>
+        )}
 
         {error && (
           <div className="flex items-start gap-2 p-3 rounded border bg-[#fff1f2] border-[#9f1239] text-[#9f1239] text-xs font-medium">

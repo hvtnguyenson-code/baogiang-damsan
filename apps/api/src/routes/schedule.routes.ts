@@ -16,12 +16,39 @@ import {
   VerticalMergeType,
   WidthType,
 } from 'docx';
-import { UserRole } from '@prisma/client';
+import { ChangeStatus, ScheduleChangeType, SpecialProgrammeType, UserRole } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { requireAuth } from '../middleware/auth';
 import { buildYearTeachingLedger, isoDate } from '../lib/teaching-engine';
 import { registerVietnameseFonts } from '../lib/pdf-fonts';
 import { selectDefaultSchoolWeek, todayVnIso } from '../lib/vn-time';
+
+function normalizeSubjectVi(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isExcludedFromQuotaSubject(subjectName: string, isSpecialMarker: boolean): boolean {
+  if (isSpecialMarker) return true;
+  const n = normalizeSubjectVi(subjectName);
+  return (
+    n === 'shl' ||
+    n.includes('sinh hoat lop') ||
+    n.includes('sinh hoat') ||
+    n === 'cc' ||
+    n.includes('chao co')
+  );
+}
+
+function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
 
 export const scheduleRouter = Router();
 scheduleRouter.use(requireAuth);
@@ -60,6 +87,7 @@ scheduleRouter.get('/years/:yearId/weekly', async (req, res, next) => {
             select: {
               id: true,
               fullName: true,
+              role: true,
               subjectGroup: {
                 select: {
                   name: true,
@@ -91,7 +119,9 @@ scheduleRouter.get('/years/:yearId/weekly', async (req, res, next) => {
       res.json({
         weeks: [],
         selectedWeek: null,
+        todayVn: todayVnIso(),
         items: [],
+        weeklySummary: null,
         classes,
         teachers,
         activeVersion: null,
@@ -151,8 +181,155 @@ scheduleRouter.get('/years/:yearId/weekly', async (req, res, next) => {
         statusBadge: ev.statusBadge,
         note: ev.note,
         isSpecialMarker: ev.isSpecialMarker,
+        isExcludedFromQuota: isExcludedFromQuotaSubject(ev.subjectName, ev.isSpecialMarker),
       }))
       .sort((a, b) => a.date.localeCompare(b.date) || a.shift.localeCompare(b.shift) || a.periodNumber - b.periodNumber);
+
+    // Tính weeklySummary khớp 100% logic Cột 8 của Bảng kê cá nhân (chỉ ở chế độ Giáo viên)
+    let weeklySummary: {
+      scheduledPeriods: number;
+      absentPeriods: number;
+      makeupPeriods: number;
+      substitutePeriods: number;
+      dutyPeriods: number;
+      dutyDetails: string[];
+      specialActivityPeriods: number;
+      specialActivityDetails: string[];
+      standardPeriods: number;
+      totalPeriods: number;
+    } | null = null;
+
+    if (!requestedClassId && targetTeacherId && targetTeacher) {
+      const wStart = selectedWeek.startDate;
+      const wEnd = selectedWeek.endDate;
+      const effectiveRole: UserRole =
+        targetTeacher.role === UserRole.TEACHER && headedGroup ? UserRole.SUBJECT_HEAD : targetTeacher.role;
+      const allowedRoles: UserRole[] =
+        effectiveRole === UserRole.SUBJECT_HEAD ? [UserRole.SUBJECT_HEAD, UserRole.TEACHER] : [effectiveRole];
+
+      const [workloadRules, dutyAssignments, weekActivities] = await Promise.all([
+        prisma.workloadRule.findMany({
+          where: {
+            academicYearId: yearId,
+            role: { in: allowedRoles },
+          },
+          orderBy: { effectiveFrom: 'desc' },
+        }),
+        prisma.dutyAssignment.findMany({
+          where: {
+            academicYearId: yearId,
+            userId: targetTeacherId,
+            effectiveFrom: { lte: wEnd },
+            OR: [{ effectiveTo: null }, { effectiveTo: { gte: wStart } }],
+          },
+          include: { duty: true },
+        }),
+        prisma.specialActivity.findMany({
+          where: {
+            academicYearId: yearId,
+            teacherId: targetTeacherId,
+            status: ChangeStatus.CONFIRMED,
+            date: { gte: wStart, lte: wEnd },
+          },
+        }),
+      ]);
+
+      // Định mức chuẩn đang hiệu lực (fallback bản ghi sớm nhất cùng vai trò nếu xem đầu năm)
+      const activeRule =
+        workloadRules.find(
+          (r) =>
+            r.effectiveFrom <= wEnd && (!r.effectiveTo || r.effectiveTo >= wStart),
+        ) ??
+        [...workloadRules]
+          .sort((a, b) => a.effectiveFrom.getTime() - b.effectiveFrom.getTime())
+          .find((r) => r.role === effectiveRole) ??
+        workloadRules[workloadRules.length - 1] ??
+        null;
+      const standardPeriods = selectedWeek.isHoliday ? 0 : activeRule ? activeRule.standardPeriods : 0;
+
+      // Kiêm nhiệm / CN đang hiệu lực trong tuần (chống trùng theo dutyId)
+      const seenDutyIds = new Set<string>();
+      const dutyDetails: string[] = [];
+      let dutyPeriods = 0;
+      if (!selectedWeek.isHoliday) {
+        for (const da of dutyAssignments) {
+          if (seenDutyIds.has(da.dutyId)) continue;
+          seenDutyIds.add(da.dutyId);
+          dutyPeriods = round2(dutyPeriods + da.duty.reducedPeriodsPerWeek);
+          dutyDetails.push(`${da.duty.name} (+${da.duty.reducedPeriodsPerWeek})`);
+        }
+      }
+
+      // GDĐP / HĐTN-HN đã xác nhận trong tuần
+      let gddpSum = 0;
+      let hdtnSum = 0;
+      for (const act of weekActivities) {
+        if (act.programmeType === SpecialProgrammeType.GDDP) gddpSum = round2(gddpSum + act.periodsCount);
+        else hdtnSum = round2(hdtnSum + act.periodsCount);
+      }
+      const specialActivityPeriods = round2(gddpSum + hdtnSum);
+      const specialActivityDetails: string[] = [];
+      if (gddpSum > 0) specialActivityDetails.push(`GDĐP +${gddpSum}`);
+      if (hdtnSum > 0) specialActivityDetails.push(`HĐTN +${hdtnSum}`);
+
+      // Đếm tiết TKB, Nghỉ, Dạy bù, Dạy thay / Coi lớp (loại trừ SHL/CC/marker khỏi scheduledPeriods)
+      let scheduledPeriods = 0;
+      let absentPeriods = 0;
+      let makeupPeriods = 0;
+      let substitutePeriods = 0;
+
+      if (!selectedWeek.isHoliday) {
+        for (const ev of rawEvents) {
+          const excluded = isExcludedFromQuotaSubject(ev.subjectName, ev.isSpecialMarker);
+          if (excluded) continue;
+
+          if (ev.source === 'TKB' && ev.originalTeacherId === targetTeacherId) {
+            if (!ev.ppctCapped) {
+              scheduledPeriods += 1;
+              if (
+                ev.changeType === ScheduleChangeType.ABSENCE ||
+                ev.changeType === ScheduleChangeType.SUBSTITUTION ||
+                ev.changeType === ScheduleChangeType.SUPERVISION ||
+                ev.changeType === ScheduleChangeType.SCHOOL_EXCEPTION
+              ) {
+                absentPeriods += 1;
+              }
+            }
+          } else if (ev.source === 'MAKEUP' && ev.effectiveTeacherId === targetTeacherId) {
+            if (!ev.ppctCapped && ev.countsAsTaught) {
+              makeupPeriods += 1;
+            }
+          }
+
+          if (
+            ev.source === 'TKB' &&
+            (ev.changeType === ScheduleChangeType.SUBSTITUTION || ev.changeType === ScheduleChangeType.SUPERVISION) &&
+            ev.effectiveTeacherId === targetTeacherId
+          ) {
+            if (ev.changeType === ScheduleChangeType.SUPERVISION || ev.countsAsTaught) {
+              substitutePeriods += 1;
+            }
+          }
+        }
+      }
+
+      const totalPeriods = round2(
+        scheduledPeriods - absentPeriods + makeupPeriods + substitutePeriods + dutyPeriods + specialActivityPeriods,
+      );
+
+      weeklySummary = {
+        scheduledPeriods,
+        absentPeriods,
+        makeupPeriods,
+        substitutePeriods,
+        dutyPeriods,
+        dutyDetails,
+        specialActivityPeriods,
+        specialActivityDetails,
+        standardPeriods,
+        totalPeriods,
+      };
+    }
 
     res.json({
       weeks,
@@ -162,6 +339,7 @@ scheduleRouter.get('/years/:yearId/weekly', async (req, res, next) => {
       teacherInfo,
       noWeeks: false,
       items,
+      weeklySummary,
       classes,
       teachers,
       canViewAll,
