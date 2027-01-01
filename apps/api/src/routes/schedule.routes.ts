@@ -488,13 +488,18 @@ scheduleRouter.get('/years/:yearId/weekly/export-excel', async (req, res, next) 
 
     ws.mergeCells('A2:D2');
     ws.getCell('A2').value = 'TRƯỜNG PTDTNT THPT ĐAM SAN';
-    ws.getCell('A2').font = { ...baseFont, size: 13, bold: true, underline: true };
+    ws.getCell('A2').font = { ...baseFont, size: 13, bold: true };
     ws.getCell('A2').alignment = { horizontal: 'center' };
 
     ws.mergeCells('E2:G2');
     ws.getCell('E2').value = 'Độc lập - Tự do - Hạnh phúc';
-    ws.getCell('E2').font = { ...baseFont, size: 13, bold: true, underline: true };
+    ws.getCell('E2').font = { ...baseFont, size: 13, bold: true };
     ws.getCell('E2').alignment = { horizontal: 'center' };
+
+    // Đường kẻ ngang tách rời chữ theo chuẩn NĐ 30/2020
+    ws.getRow(3).height = 5;
+    ws.getCell('C3').border = { bottom: { style: 'thin', color: { argb: 'FF000000' } } };
+    ws.getCell('F3').border = { bottom: { style: 'thin', color: { argb: 'FF000000' } } };
 
     ws.mergeCells('A4:G4');
     ws.getCell('A4').value = 'LỊCH BÁO GIẢNG';
@@ -955,6 +960,37 @@ scheduleRouter.get('/years/:yearId/weekly/export-word', async (req, res, next) =
     const groupName = targetTeacher?.subjectGroup?.name ?? headedGroup?.name ?? '';
     const headName = targetTeacher?.subjectGroup?.headTeacher?.fullName ?? (headedGroup ? targetTeacher?.fullName ?? '' : '');
 
+    const makeRuleTable = (widthDxa: number) =>
+      new Table({
+        alignment: AlignmentType.CENTER,
+        layout: TableLayoutType.FIXED,
+        width: { size: widthDxa, type: WidthType.DXA },
+        borders: noBorders,
+        rows: [
+          new TableRow({
+            height: { value: 36, rule: 'atLeast' },
+            children: [
+              new TableCell({
+                width: { size: widthDxa, type: WidthType.DXA },
+                borders: {
+                  top: noBorder,
+                  left: noBorder,
+                  right: noBorder,
+                  bottom: { style: BorderStyle.SINGLE, size: 6, color: '000000' },
+                },
+                margins: { top: 0, bottom: 0, left: 0, right: 0 },
+                children: [
+                  new Paragraph({
+                    spacing: { before: 0, after: 0, line: 40 },
+                    children: [new TextRun({ text: '', font: FONT, size: 2 })],
+                  }),
+                ],
+              }),
+            ],
+          }),
+        ],
+      });
+
     const doc = new Document({
       styles: {
         default: {
@@ -993,8 +1029,9 @@ scheduleRouter.get('/years/:yearId/weekly/export-word', async (req, res, next) =
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
                           spacing: { before: 0, after: 0, line: 240 },
-                          children: [makeText('TRƯỜNG PTDTNT THPT ĐAM SAN', { bold: true, underline: true, size: 26 })],
+                          children: [makeText('TRƯỜNG PTDTNT THPT ĐAM SAN', { bold: true, size: 26 })],
                         }),
+                        makeRuleTable(1300),
                       ],
                     }),
                     new TableCell({
@@ -1009,8 +1046,9 @@ scheduleRouter.get('/years/:yearId/weekly/export-word', async (req, res, next) =
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
                           spacing: { before: 0, after: 0, line: 240 },
-                          children: [makeText('Độc lập - Tự do - Hạnh phúc', { bold: true, underline: true, size: 26 })],
+                          children: [makeText('Độc lập - Tự do - Hạnh phúc', { bold: true, size: 26 })],
                         }),
+                        makeRuleTable(3150),
                       ],
                     }),
                   ],
@@ -1342,25 +1380,36 @@ scheduleRouter.get('/years/:yearId/weekly/export-pdf', async (req, res, next) =>
     const headName =
       targetTeacher?.subjectGroup?.headTeacher?.fullName ?? (headedGroup ? targetTeacher?.fullName ?? '' : '');
 
-    // Quốc hiệu & Tên trường
+    // Quốc hiệu & Tên trường (đường kẻ ngang tách rời chuẩn NĐ 30/2020)
+    const leftBlockW = usableW * 0.48;
+    const rightBlockW = usableW * 0.52;
+    const schoolText = 'TRƯỜNG PTDTNT THPT ĐAM SAN';
+    const mottoText = 'Độc lập - Tự do - Hạnh phúc';
     doc.font(fonts.regular).fontSize(10.5).text('SỞ GIÁO DỤC VÀ ĐÀO TẠO ĐẮK LẮK', marginX, marginTop, {
-      width: usableW * 0.48,
+      width: leftBlockW,
       align: 'center',
     });
-    doc.font(fonts.bold).fontSize(10.5).text('TRƯỜNG PTDTNT THPT ĐAM SAN', marginX, marginTop + 13, {
-      width: usableW * 0.48,
-      align: 'center',
-      underline: true,
-    });
-    doc.font(fonts.bold).fontSize(10.5).text('CỘNG HOÀ XÃ HỘI CHỦ NGHĨA VIỆT NAM', marginX + usableW * 0.48, marginTop, {
-      width: usableW * 0.52,
+    doc.font(fonts.bold).fontSize(10.5).text(schoolText, marginX, marginTop + 13, {
+      width: leftBlockW,
       align: 'center',
     });
-    doc.font(fonts.bold).fontSize(10.5).text('Độc lập - Tự do - Hạnh phúc', marginX + usableW * 0.48, marginTop + 13, {
-      width: usableW * 0.52,
+    const schoolW = doc.widthOfString(schoolText);
+    const schoolLineW = schoolW / 3;
+    const schoolLineX = marginX + (leftBlockW - schoolLineW) / 2;
+    const lineY = marginTop + 13 + 13;
+    doc.save().lineWidth(0.75).strokeColor('#000000').moveTo(schoolLineX, lineY).lineTo(schoolLineX + schoolLineW, lineY).stroke().restore();
+
+    doc.font(fonts.bold).fontSize(10.5).text('CỘNG HOÀ XÃ HỘI CHỦ NGHĨA VIỆT NAM', marginX + leftBlockW, marginTop, {
+      width: rightBlockW,
       align: 'center',
-      underline: true,
     });
+    doc.font(fonts.bold).fontSize(10.5).text(mottoText, marginX + leftBlockW, marginTop + 13, {
+      width: rightBlockW,
+      align: 'center',
+    });
+    const mottoW = doc.widthOfString(mottoText);
+    const mottoLineX = marginX + leftBlockW + (rightBlockW - mottoW) / 2;
+    doc.save().lineWidth(0.75).strokeColor('#000000').moveTo(mottoLineX, lineY).lineTo(mottoLineX + mottoW, lineY).stroke().restore();
 
     let y = marginTop + 34;
     doc.font(fonts.bold).fontSize(14).text('LỊCH BÁO GIẢNG', marginX, y, { width: usableW, align: 'center' });

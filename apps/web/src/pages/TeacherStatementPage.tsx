@@ -662,15 +662,21 @@ export function TeacherStatementPage() {
           }`}
           style={{ fontFamily: "'Times New Roman', Times, serif" }}
         >
-          {/* Quốc hiệu & Tiêu đề biểu mẫu (hiển thị đẹp cả trên màn hình và khi In) */}
+          {/* Quốc hiệu & Tiêu đề biểu mẫu (hiển thị đẹp cả trên màn hình và khi In, chuẩn NĐ 30/2020) */}
           <div className="grid grid-cols-2 gap-4 text-center text-[11pt] sm:text-[12pt] print:text-[12pt] leading-snug">
             <div>
               <div className="font-semibold uppercase">SỞ GIÁO DỤC VÀ ĐÀO TẠO ĐẮK LẮK</div>
-              <div className="font-bold uppercase">TRƯỜNG PTDTNT THPT ĐAM SAN</div>
+              <div className="inline-block">
+                <div className="font-bold uppercase">TRƯỜNG PTDTNT THPT ĐAM SAN</div>
+                <div className="mx-auto mt-1 border-b border-black" style={{ width: '33.333%' }} />
+              </div>
             </div>
             <div>
               <div className="font-bold uppercase">CỘNG HOÀ XÃ HỘI CHỦ NGHĨA VIỆT NAM</div>
-              <div className="font-semibold underline underline-offset-4">Độc lập – Tự do – Hạnh phúc</div>
+              <div className="inline-block">
+                <div className="font-semibold">Độc lập – Tự do – Hạnh phúc</div>
+                <div className="mx-auto mt-1 border-b border-black w-full" />
+              </div>
             </div>
           </div>
 

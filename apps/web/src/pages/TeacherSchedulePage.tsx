@@ -1036,18 +1036,20 @@ export function TeacherSchedulePage() {
           className="print-a4-portrait bg-white border border-[#94a3b8] rounded-lg shadow-sm px-6 py-6 sm:px-8 sm:py-7 max-w-[900px] mx-auto text-black print:!mt-0 print:border-0 print:rounded-none print:shadow-none print:px-0 print:py-0 print:max-w-none"
           style={{ fontFamily: "'Times New Roman', Times, serif" }}
         >
-          {/* Quốc hiệu & Tên trường */}
+          {/* Quốc hiệu & Tên trường (chuẩn NĐ 30/2020) */}
           <div className="grid grid-cols-2 gap-4 text-center text-[13pt] print:text-[13pt] leading-snug mb-2.5 print:mb-1.5">
             <div>
               <div className="uppercase">SỞ GIÁO DỤC VÀ ĐÀO TẠO ĐẮK LẮK</div>
-              <div className="font-bold uppercase inline-block border-b border-black pb-0.5">
-                TRƯỜNG PTDTNT THPT ĐAM SAN
+              <div className="inline-block">
+                <div className="font-bold uppercase">TRƯỜNG PTDTNT THPT ĐAM SAN</div>
+                <div className="mx-auto mt-1 border-b border-black" style={{ width: '33.333%' }} />
               </div>
             </div>
             <div>
               <div className="font-bold uppercase">CỘNG HOÀ XÃ HỘI CHỦ NGHĨA VIỆT NAM</div>
-              <div className="font-bold inline-block border-b border-black pb-0.5">
-                Độc lập - Tự do - Hạnh phúc
+              <div className="inline-block">
+                <div className="font-bold">Độc lập - Tự do - Hạnh phúc</div>
+                <div className="mx-auto mt-1 border-b border-black w-full" />
               </div>
             </div>
           </div>
