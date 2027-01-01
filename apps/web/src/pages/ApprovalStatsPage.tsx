@@ -165,6 +165,8 @@ export function ApprovalStatsPage() {
   const def = defaultMonthRange();
   const [weeks, setWeeks] = useState<WeekOption[]>([]);
   const [selectedWeekId, setSelectedWeekId] = useState('');
+  const [fromWeekId, setFromWeekId] = useState('');
+  const [toWeekId, setToWeekId] = useState('');
   const [fromDate, setFromDate] = useState(def.first);
   const [toDate, setToDate] = useState(def.last);
   const [groupFilter, setGroupFilter] = useState('');
@@ -191,12 +193,74 @@ export function ApprovalStatsPage() {
 
   const handleSelectWeek = (weekId: string) => {
     setSelectedWeekId(weekId);
+    setFromWeekId(weekId);
+    setToWeekId(weekId);
     if (!weekId) return;
     const found = weeks.find((w) => w.id === weekId);
     if (found) {
       setFromDate(found.startDate.slice(0, 10));
       setToDate(found.endDate.slice(0, 10));
     }
+  };
+
+  const handleSelectFromWeek = (weekId: string) => {
+    setFromWeekId(weekId);
+    if (!weekId) {
+      setSelectedWeekId('');
+      return;
+    }
+    const fromW = weeks.find((w) => w.id === weekId);
+    if (!fromW) return;
+    setFromDate(fromW.startDate.slice(0, 10));
+    const currentToW = weeks.find((w) => w.id === toWeekId);
+    if (!currentToW || currentToW.weekNumber < fromW.weekNumber) {
+      setToWeekId(fromW.id);
+      setToDate(fromW.endDate.slice(0, 10));
+      setSelectedWeekId(fromW.id);
+    } else if (currentToW.id === fromW.id) {
+      setSelectedWeekId(fromW.id);
+    } else {
+      setSelectedWeekId('');
+    }
+  };
+
+  const handleSelectToWeek = (weekId: string) => {
+    setToWeekId(weekId);
+    if (!weekId) {
+      setSelectedWeekId('');
+      return;
+    }
+    const toW = weeks.find((w) => w.id === weekId);
+    if (!toW) return;
+    setToDate(toW.endDate.slice(0, 10));
+    const currentFromW = weeks.find((w) => w.id === fromWeekId);
+    if (!currentFromW || currentFromW.weekNumber > toW.weekNumber) {
+      setFromWeekId(toW.id);
+      setFromDate(toW.startDate.slice(0, 10));
+      setSelectedWeekId(toW.id);
+    } else if (currentFromW.id === toW.id) {
+      setSelectedWeekId(toW.id);
+    } else {
+      setSelectedWeekId('');
+    }
+  };
+
+  const handleManualFromDate = (val: string) => {
+    setFromDate(val);
+    const matchFrom = weeks.find((w) => w.startDate.slice(0, 10) === val);
+    const matchTo = weeks.find((w) => w.endDate.slice(0, 10) === toDate);
+    setFromWeekId(matchFrom?.id ?? '');
+    setToWeekId(matchTo?.id ?? '');
+    setSelectedWeekId(matchFrom && matchTo && matchFrom.id === matchTo.id ? matchFrom.id : '');
+  };
+
+  const handleManualToDate = (val: string) => {
+    setToDate(val);
+    const matchFrom = weeks.find((w) => w.startDate.slice(0, 10) === fromDate);
+    const matchTo = weeks.find((w) => w.endDate.slice(0, 10) === val);
+    setFromWeekId(matchFrom?.id ?? '');
+    setToWeekId(matchTo?.id ?? '');
+    setSelectedWeekId(matchFrom && matchTo && matchFrom.id === matchTo.id ? matchFrom.id : '');
   };
 
   const loadData = useCallback(async () => {
@@ -503,56 +567,104 @@ export function ApprovalStatsPage() {
       {/* TAB 2: THỐNG KÊ */}
       {tab === 'stats' && (
         <div className="space-y-4 print-a4-landscape">
-          <div className="ds-card p-4 space-y-3 print:hidden">
-            <div className="flex flex-wrap items-end gap-3">
-              {weeks.length > 0 && (
-                <div className="min-w-[220px]">
-                  <label className="block text-xs font-semibold mb-1">Chọn nhanh Tuần học</label>
-                  <SearchableSelect
-                    options={weeks.map((w) => ({
-                      value: w.id,
-                      label: `Tuần ${w.displayCode ?? String(w.weekNumber).padStart(2, '0')} (${shortDayMonth(w.startDate)} → ${shortDayMonth(w.endDate)})${w.isHoliday ? ' [Nghỉ]' : ''}${w.isNoQuota ? ' [ĐM 0]' : ''}`,
-                      sublabel: `HK${w.semester}`,
-                    }))}
-                    value={selectedWeekId}
-                    onChange={handleSelectWeek}
-                    emptyOptionLabel="-- Tự chọn khoảng ngày / tháng --"
-                    searchPlaceholder="Gõ số tuần hoặc ngày..."
+          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3 print:hidden">
+            {/* Hàng 1: Khối lọc Thời gian (5 ô thẳng hàng tuyệt đối) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+              <div className="w-full">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Chọn nhanh 1 tuần</label>
+                <SearchableSelect
+                  options={weeks.map((w) => ({
+                    value: w.id,
+                    label: `Tuần ${w.displayCode ?? String(w.weekNumber).padStart(2, '0')} (${shortDayMonth(w.startDate)} → ${shortDayMonth(w.endDate)})${w.isHoliday ? ' [Nghỉ]' : ''}${w.isNoQuota ? ' [ĐM 0]' : ''}`,
+                    sublabel: `HK${w.semester}`,
+                  }))}
+                  value={selectedWeekId}
+                  onChange={handleSelectWeek}
+                  emptyOptionLabel="-- Chọn 1 tuần --"
+                  searchPlaceholder="Gõ số tuần hoặc ngày..."
+                />
+              </div>
+              <div className="w-full">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Từ tuần</label>
+                <SearchableSelect
+                  options={weeks.map((w) => ({
+                    value: w.id,
+                    label: `Tuần ${w.displayCode ?? String(w.weekNumber).padStart(2, '0')} (${shortDayMonth(w.startDate)} → ${shortDayMonth(w.endDate)})${w.isHoliday ? ' [Nghỉ]' : ''}${w.isNoQuota ? ' [ĐM 0]' : ''}`,
+                    sublabel: `HK${w.semester}`,
+                  }))}
+                  value={fromWeekId}
+                  onChange={handleSelectFromWeek}
+                  emptyOptionLabel="-- Từ tuần --"
+                  searchPlaceholder="Gõ số tuần..."
+                />
+              </div>
+              <div className="w-full">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Đến tuần</label>
+                <SearchableSelect
+                  options={weeks.map((w) => ({
+                    value: w.id,
+                    label: `Tuần ${w.displayCode ?? String(w.weekNumber).padStart(2, '0')} (${shortDayMonth(w.startDate)} → ${shortDayMonth(w.endDate)})${w.isHoliday ? ' [Nghỉ]' : ''}${w.isNoQuota ? ' [ĐM 0]' : ''}`,
+                    sublabel: `HK${w.semester}`,
+                  }))}
+                  value={toWeekId}
+                  onChange={handleSelectToWeek}
+                  emptyOptionLabel="-- Đến tuần --"
+                  searchPlaceholder="Gõ số tuần..."
+                />
+              </div>
+              <div className="w-full">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Từ ngày</label>
+                <DateInputVi value={fromDate} onChange={handleManualFromDate} className="h-10 w-full" />
+              </div>
+              <div className="w-full">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Đến ngày</label>
+                <DateInputVi value={toDate} onChange={handleManualToDate} className="h-10 w-full" />
+              </div>
+            </div>
+
+            {/* Hàng 2: Khối lọc Tổ/GV & Cụm nút Xuất */}
+            <div className="pt-3 border-t border-slate-100 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1 min-w-0">
+                <select
+                  value={groupFilter}
+                  onChange={(e) => setGroupFilter(e.target.value)}
+                  className="ds-input w-full sm:w-60 h-10 text-xs py-1.5"
+                >
+                  <option value="">Tất cả tổ chuyên môn ({stats?.rows.length ?? 0} GV)</option>
+                  {groupOptions.map((g) => (
+                    <option key={g} value={g}>{g}</option>
+                  ))}
+                </select>
+                <div className="relative w-full sm:w-64">
+                  <Search className="w-3.5 h-3.5 text-[#64748b] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={teacherSearch}
+                    onChange={(e) => setTeacherSearch(e.target.value)}
+                    placeholder="Tìm nhanh tên giáo viên..."
+                    style={{ paddingLeft: '1.85rem' }}
+                    className="ds-input w-full h-10 text-xs py-1.5"
                   />
                 </div>
-              )}
-              <div>
-                <label className="block text-xs font-semibold mb-1">Từ ngày</label>
-                <DateInputVi
-                  value={fromDate}
-                  onChange={(v) => {
-                    setSelectedWeekId('');
-                    setFromDate(v);
-                  }}
-                />
+                <span className="inline-flex items-center px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600 whitespace-nowrap w-fit">
+                  Kỳ: <strong className="ml-1">{formatDateVi(fromDate)} – {formatDateVi(toDate)}</strong>
+                  <span className="mx-1">·</span>
+                  <strong>{weeksCount} tuần</strong>
+                </span>
               </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Đến ngày</label>
-                <DateInputVi
-                  value={toDate}
-                  onChange={(v) => {
-                    setSelectedWeekId('');
-                    setToDate(v);
-                  }}
-                />
-              </div>
+
               {selectedYearId && (
-                <div className="flex flex-wrap gap-2 ml-auto">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <a
                     href={`/api/statements/years/${selectedYearId}/statistics/export?fromDate=${fromDate}&toDate=${toDate}${groupFilter ? `&groupName=${encodeURIComponent(groupFilter)}` : ''}`}
-                    className="ds-btn-primary"
+                    className="ds-btn-primary h-10 px-3.5 inline-flex items-center gap-1.5"
                   >
                     <Download className="w-4 h-4" />
                     <span>Xuất Excel kỳ này</span>
                   </a>
                   <a
                     href={`/api/statements/years/${selectedYearId}/export-annual-matrix`}
-                    className="ds-btn-secondary"
+                    className="ds-btn-secondary h-10 px-3.5 inline-flex items-center gap-1.5"
                   >
                     <Download className="w-4 h-4" />
                     <span>Xuất Ma trận 35 tuần</span>
@@ -560,41 +672,13 @@ export function ApprovalStatsPage() {
                   <button
                     type="button"
                     onClick={() => window.print()}
-                    className="ds-btn-secondary"
+                    className="ds-btn-secondary h-10 px-3.5 inline-flex items-center gap-1.5"
                   >
                     <Printer className="w-4 h-4" />
                     <span>In / Xuất PDF</span>
                   </button>
                 </div>
               )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-[#e2e8f0]">
-              <select
-                value={groupFilter}
-                onChange={(e) => setGroupFilter(e.target.value)}
-                className="ds-input w-auto min-w-[200px] text-xs py-1.5 min-h-[36px]"
-              >
-                <option value="">Tất cả tổ chuyên môn ({stats?.rows.length ?? 0} GV)</option>
-                {groupOptions.map((g) => (
-                  <option key={g} value={g}>{g}</option>
-                ))}
-              </select>
-              <div className="relative flex-1 min-w-[200px] max-w-xs">
-                <Search className="w-3.5 h-3.5 text-[#64748b] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="search"
-                  value={teacherSearch}
-                  onChange={(e) => setTeacherSearch(e.target.value)}
-                  placeholder="Tìm nhanh tên giáo viên..."
-                  style={{ paddingLeft: '1.85rem' }}
-                  className="ds-input text-xs py-1.5 min-h-[36px]"
-                />
-              </div>
-              <div className="text-xs text-[#475569] ml-auto">
-                Kỳ thống kê: <strong>{formatDateVi(fromDate)} – {formatDateVi(toDate)}</strong> ·{' '}
-                <strong>{weeksCount} tuần</strong>
-              </div>
             </div>
           </div>
 
