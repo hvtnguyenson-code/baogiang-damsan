@@ -164,6 +164,7 @@ export function TeacherSchedulePage() {
   const [selectedTeacherId, setSelectedTeacherId] = useState<string>('');
   const [selectedClassId, setSelectedClassId] = useState<string>('');
   const [loading, setLoading] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [scheduleSearch, setScheduleSearch] = useState('');
   const [exportOpen, setExportOpen] = useState(false);
@@ -336,6 +337,34 @@ export function TeacherSchedulePage() {
       }`
     : '';
   const canExport = Boolean(selectedYearId && data?.selectedWeek && data?.activeVersion);
+
+  const handleDownloadPdf = async () => {
+    if (!selectedYearId || !data?.selectedWeek) return;
+    setExportOpen(false);
+    setDownloadingPdf(true);
+    setError(null);
+    try {
+      const resp = await fetch(`/api/schedule/years/${selectedYearId}/weekly/export-pdf?${exportQuery}`, {
+        credentials: 'include',
+      });
+      if (!resp.ok) {
+        throw new Error('Không tải được file PDF Lịch báo giảng.');
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `Lich_Bao_Giang_Tuan_${String(data.selectedWeek.weekNumber).padStart(2, '0')}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Lỗi tải file PDF.');
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start print:block">
@@ -514,14 +543,23 @@ export function TeacherSchedulePage() {
                 </a>
                 <button
                   type="button"
+                  disabled={downloadingPdf}
+                  onClick={() => void handleDownloadPdf()}
+                  className="w-full flex items-center gap-2 px-3 py-2.5 text-left text-[#0f172a] hover:bg-[#f1f5f9] border-b border-[#e2e8f0] disabled:opacity-50"
+                >
+                  <Download className="w-4 h-4 text-[#9f1239]" />
+                  <span>{downloadingPdf ? 'Đang tạo PDF...' : 'Tải PDF (.pdf)'}</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     setExportOpen(false);
                     window.print();
                   }}
-                  className="w-full flex items-center gap-2 px-3 py-2.5 text-left text-[#0f172a] hover:bg-[#f1f5f9]"
+                  className="w-full flex items-center gap-2 px-3 py-2.5 text-left text-[#475569] hover:bg-[#f1f5f9] text-xs"
                 >
-                  <Printer className="w-4 h-4 text-[#475569]" />
-                  <span>Tải PDF / In (A4)</span>
+                  <Printer className="w-3.5 h-3.5 text-[#64748b]" />
+                  <span>In trực tiếp</span>
                 </button>
               </div>
             )}
@@ -614,7 +652,7 @@ export function TeacherSchedulePage() {
           style={{ fontFamily: "'Times New Roman', Times, serif" }}
         >
           {/* Quốc hiệu & Tên trường */}
-          <div className="grid grid-cols-2 gap-4 text-center text-[13px] print:text-[11.5pt] leading-snug mb-2.5 print:mb-2">
+          <div className="grid grid-cols-2 gap-4 text-center text-[13pt] print:text-[13pt] leading-snug mb-2.5 print:mb-1.5">
             <div>
               <div className="uppercase">SỞ GIÁO DỤC VÀ ĐÀO TẠO ĐẮK LẮK</div>
               <div className="font-bold uppercase inline-block border-b border-black pb-0.5">
@@ -630,11 +668,11 @@ export function TeacherSchedulePage() {
           </div>
 
           {/* Tiêu đề & Thông tin tuần */}
-          <div className="text-center mt-2 mb-2 print:mt-1.5 print:mb-1.5">
-            <h2 className="text-[19px] print:text-[15pt] font-bold uppercase tracking-wide">LỊCH BÁO GIẢNG</h2>
+          <div className="text-center mt-2 mb-2 print:mt-1 print:mb-1">
+            <h2 className="text-[14pt] print:text-[14pt] font-bold uppercase tracking-wide">LỊCH BÁO GIẢNG</h2>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[13.5px] print:text-[11.5pt] mb-1 px-0.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[13pt] print:text-[13pt] mb-1 px-0.5">
             <div>
               <span className="font-bold uppercase">TUẦN HỌC THỨ:</span>{' '}
               <span className="font-bold ml-1.5">{data.selectedWeek?.weekNumber ?? ''}</span>
@@ -667,8 +705,8 @@ export function TeacherSchedulePage() {
             </div>
           )}
 
-          {/* Bảng 7 cột chuẩn Đam San (Thứ 2..7 × Tiết 1..5) — co gọn chuẩn 1 trang A4 */}
-          <table className="w-full table-fixed border-collapse border-[1.5px] border-black text-[13px] print:text-[11pt] leading-[1.2] print:leading-[1.12]">
+          {/* Bảng 7 cột chuẩn Đam San (Thứ 2..7 × Tiết 1..5) — 13pt nội dung, co gọn chuẩn 1 trang A4 */}
+          <table className="w-full table-fixed border-collapse border-[1.5px] border-black text-[13pt] print:text-[13pt] leading-[1.15] print:leading-[1.12]">
             <thead>
               <tr className="text-center font-bold">
                 <th className="border border-black px-0.5 py-1 print:py-[2px] w-[5%]">Thứ</th>

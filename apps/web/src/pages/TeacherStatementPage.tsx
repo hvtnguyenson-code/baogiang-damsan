@@ -207,6 +207,7 @@ export function TeacherStatementPage() {
   const [preview, setPreview] = useState<StatementPreview | null>(null);
   const [statements, setStatements] = useState<SavedStatement[]>([]);
   const [busy, setBusy] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
@@ -341,6 +342,35 @@ export function TeacherStatementPage() {
   const exportQuery = `fromDate=${encodeURIComponent(fromDate)}&toDate=${encodeURIComponent(
     toDate,
   )}&periodLabel=${encodeURIComponent(periodLabel)}&personalNote=${encodeURIComponent(personalNote)}`;
+
+  const handleDownloadPdf = async () => {
+    if (!selectedYearId || !fromDate || !toDate) return;
+    setExportOpen(false);
+    setDownloadingPdf(true);
+    setNotice(null);
+    try {
+      const resp = await fetch(`/api/statements/years/${selectedYearId}/my-export-pdf?${exportQuery}`, {
+        credentials: 'include',
+      });
+      if (!resp.ok) {
+        throw new Error('Không tải được file PDF Bảng kê.');
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const safeName = (periodLabel || `${fromDate}_${toDate}`).replace(/[^\w-]+/g, '_');
+      a.download = `Bang_Ke_Tiet_Day_${safeName}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setNotice({ type: 'error', text: err instanceof Error ? err.message : 'Lỗi tải file PDF.' });
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start print:block">
@@ -485,14 +515,23 @@ export function TeacherStatementPage() {
                 </a>
                 <button
                   type="button"
+                  disabled={downloadingPdf}
+                  onClick={() => void handleDownloadPdf()}
+                  className="w-full flex items-center gap-2 px-3 py-2.5 text-left text-[#0f172a] hover:bg-[#f1f5f9] border-b border-[#e2e8f0] disabled:opacity-50"
+                >
+                  <Download className="w-4 h-4 text-[#9f1239]" />
+                  <span>{downloadingPdf ? 'Đang tạo PDF...' : 'Tải PDF (.pdf)'}</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     setExportOpen(false);
                     window.print();
                   }}
-                  className="w-full flex items-center gap-2 px-3 py-2.5 text-left text-[#0f172a] hover:bg-[#f1f5f9]"
+                  className="w-full flex items-center gap-2 px-3 py-2.5 text-left text-[#475569] hover:bg-[#f1f5f9] text-xs"
                 >
-                  <Printer className="w-4 h-4 text-[#475569]" />
-                  <span>Tải PDF / In (A4 ngang)</span>
+                  <Printer className="w-3.5 h-3.5 text-[#64748b]" />
+                  <span>In trực tiếp</span>
                 </button>
               </div>
             )}
@@ -615,9 +654,12 @@ export function TeacherStatementPage() {
 
       {/* BẢNG KÊ SỐ TIẾT DẠY CHUẨN MẪU TRƯỜNG PTDTNT THPT ĐAM SAN */}
       {preview && (
-        <div className="print-a4-landscape ds-card p-6 sm:p-8 space-y-4 print:!mt-0 print:border-0 print:shadow-none print:p-0 print:space-y-2.5 print:text-black print:[font-family:'Times_New_Roman',Times,serif]">
+        <div
+          className="print-a4-landscape ds-card p-6 sm:p-8 space-y-3 print:!mt-0 print:border-0 print:shadow-none print:p-0 print:space-y-2 print:text-black"
+          style={{ fontFamily: "'Times New Roman', Times, serif" }}
+        >
           {/* Quốc hiệu & Tiêu đề biểu mẫu (hiển thị đẹp cả trên màn hình và khi In) */}
-          <div className="grid grid-cols-2 gap-4 text-center text-xs sm:text-sm">
+          <div className="grid grid-cols-2 gap-4 text-center text-[13pt] print:text-[13pt] leading-snug">
             <div>
               <div className="font-semibold uppercase">SỞ GIÁO DỤC VÀ ĐÀO TẠO ĐẮK LẮK</div>
               <div className="font-bold uppercase">TRƯỜNG PTDTNT THPT ĐAM SAN</div>
@@ -629,13 +671,13 @@ export function TeacherStatementPage() {
           </div>
 
           <div className="text-center pt-1">
-            <h2 className="text-base sm:text-lg font-bold uppercase text-[#0f172a]">BẢNG KÊ SỐ TIẾT DẠY</h2>
-            <div className="text-sm font-medium text-[#334155]">
+            <h2 className="text-[14pt] print:text-[14pt] font-bold uppercase text-[#0f172a]">BẢNG KÊ SỐ TIẾT DẠY</h2>
+            <div className="text-[13pt] print:text-[13pt] font-medium text-[#334155]">
               {periodLabel} · Năm học {selectedYear?.name ?? ''}
             </div>
           </div>
 
-          <div className="text-sm space-y-1 text-[#0f172a]">
+          <div className="text-[13pt] print:text-[13pt] space-y-0.5 text-[#0f172a]">
             <div className="flex flex-wrap gap-x-6 gap-y-1">
               <span>
                 <strong>Họ và tên:</strong> {preview.teacher.fullName}
@@ -660,9 +702,9 @@ export function TeacherStatementPage() {
             PHẦN KÊ KHAI
           </div>
 
-          {/* Bảng 8 cột chuẩn mẫu Đam San */}
+          {/* Bảng 8 cột chuẩn mẫu Đam San — 13pt nội dung, tự xuống dòng gọn vừa 1 trang A4 ngang */}
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse border border-[#334155] print:table-fixed print:border-[1.5px] print:border-black text-xs sm:text-sm print:text-[11pt] print:leading-[1.18]">
+            <table className="w-full border-collapse border border-[#334155] print:table-fixed print:border-[1.5px] print:border-black text-[13pt] print:text-[13pt] leading-[1.15] print:leading-[1.12] break-words">
               <thead className="bg-[#f1f5f9] text-[#0f172a] text-center">
                 <tr>
                   <th className="border border-[#334155] print:border-black px-2 py-2 print:py-1 print:px-1 w-28 print:w-[11%]">Tuần</th>

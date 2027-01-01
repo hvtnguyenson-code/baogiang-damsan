@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import ExcelJS from 'exceljs';
+import PDFDocument from 'pdfkit';
 import {
   AlignmentType,
   BorderStyle,
@@ -19,6 +20,7 @@ import { UserRole } from '@prisma/client';
 import { prisma } from '../lib/prisma';
 import { requireAuth } from '../middleware/auth';
 import { buildYearTeachingLedger, isoDate } from '../lib/teaching-engine';
+import { registerVietnameseFonts } from '../lib/pdf-fonts';
 
 export const scheduleRouter = Router();
 scheduleRouter.use(requireAuth);
@@ -267,32 +269,32 @@ scheduleRouter.get('/years/:yearId/weekly/export-excel', async (req, res, next) 
       { width: 28 },   // Ghi chú
     ];
 
-    const baseFont = { name: 'Times New Roman', size: 12 };
+    const baseFont = { name: 'Times New Roman', size: 13 };
 
     // Quốc hiệu & Tên trường
     ws.mergeCells('A1:D1');
     ws.getCell('A1').value = 'SỞ GIÁO DỤC VÀ ĐÀO TẠO ĐẮK LẮK';
-    ws.getCell('A1').font = { ...baseFont, size: 12 };
+    ws.getCell('A1').font = { ...baseFont, size: 13 };
     ws.getCell('A1').alignment = { horizontal: 'center' };
 
     ws.mergeCells('E1:G1');
     ws.getCell('E1').value = 'CỘNG HOÀ XÃ HỘI CHỦ NGHĨA VIỆT NAM';
-    ws.getCell('E1').font = { ...baseFont, size: 12, bold: true };
+    ws.getCell('E1').font = { ...baseFont, size: 13, bold: true };
     ws.getCell('E1').alignment = { horizontal: 'center' };
 
     ws.mergeCells('A2:D2');
     ws.getCell('A2').value = 'TRƯỜNG PTDTNT THPT ĐAM SAN';
-    ws.getCell('A2').font = { ...baseFont, size: 12, bold: true, underline: true };
+    ws.getCell('A2').font = { ...baseFont, size: 13, bold: true, underline: true };
     ws.getCell('A2').alignment = { horizontal: 'center' };
 
     ws.mergeCells('E2:G2');
     ws.getCell('E2').value = 'Độc lập - Tự do - Hạnh phúc';
-    ws.getCell('E2').font = { ...baseFont, size: 11, bold: true, underline: true };
+    ws.getCell('E2').font = { ...baseFont, size: 13, bold: true, underline: true };
     ws.getCell('E2').alignment = { horizontal: 'center' };
 
     ws.mergeCells('A4:G4');
     ws.getCell('A4').value = 'LỊCH BÁO GIẢNG';
-    ws.getCell('A4').font = { ...baseFont, size: 15, bold: true };
+    ws.getCell('A4').font = { ...baseFont, size: 14, bold: true };
     ws.getCell('A4').alignment = { horizontal: 'center' };
 
     ws.mergeCells('A5:C5');
@@ -565,7 +567,7 @@ scheduleRouter.get('/years/:yearId/weekly/export-word', async (req, res, next) =
       new TextRun({
         text,
         font: FONT,
-        size: opts?.size ?? 22,
+        size: opts?.size ?? 26, // 13pt chuẩn
         bold: opts?.bold ?? false,
         italics: opts?.italic ?? false,
         underline: opts?.underline ? {} : undefined,
@@ -574,14 +576,14 @@ scheduleRouter.get('/years/:yearId/weekly/export-word', async (req, res, next) =
     const makeLines = (
       lines: string[],
       align: (typeof AlignmentType)[keyof typeof AlignmentType],
-      size = 20,
+      size = 26,
       bold = false,
     ) =>
       (lines.length > 0 ? lines : ['']).map(
         (line) =>
           new Paragraph({
             alignment: align,
-            spacing: { before: 15, after: 15, line: 220 },
+            spacing: { before: 10, after: 10, line: 220 },
             children: [makeText(line, { size, bold })],
           }),
       );
@@ -944,6 +946,366 @@ scheduleRouter.get('/years/:yearId/weekly/export-word', async (req, res, next) =
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     res.setHeader('Content-Disposition', `attachment; filename="Lich_Bao_Giang_Tuan_${weekPad}.docx"`);
     res.send(buffer);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Xuất PDF (.pdf) Lịch báo giảng tuần chuẩn mẫu Trường PTDTNT THPT Đam San (1/1 trang A4 dọc)
+scheduleRouter.get('/years/:yearId/weekly/export-pdf', async (req, res, next) => {
+  try {
+    const yearId = String(req.params.yearId);
+    const requestedWeek = req.query.week ? Number(req.query.week) : undefined;
+    const requestedTeacherId =
+      typeof req.query.teacherId === 'string' && req.query.teacherId ? req.query.teacherId : undefined;
+    const requestedClassId =
+      typeof req.query.classId === 'string' && req.query.classId ? req.query.classId : undefined;
+
+    const canViewAll = (
+      [UserRole.ADMIN, UserRole.PRINCIPAL, UserRole.DEPUTY_PRINCIPAL, UserRole.SUBJECT_HEAD] as UserRole[]
+    ).includes(req.user!.role);
+    const targetTeacherId = requestedClassId
+      ? undefined
+      : canViewAll && requestedTeacherId
+        ? requestedTeacherId
+        : req.user!.id;
+
+    const [weeks, targetTeacher, headedGroup, targetClass] = await Promise.all([
+      prisma.academicWeek.findMany({ where: { academicYearId: yearId }, orderBy: { weekNumber: 'asc' } }),
+      targetTeacherId
+        ? prisma.user.findUnique({
+            where: { id: targetTeacherId },
+            select: {
+              id: true,
+              fullName: true,
+              subjectGroup: { select: { name: true, headTeacher: { select: { fullName: true } } } },
+            },
+          })
+        : Promise.resolve(null),
+      targetTeacherId
+        ? prisma.subjectGroup.findFirst({ where: { headTeacherId: targetTeacherId }, select: { name: true } })
+        : Promise.resolve(null),
+      requestedClassId
+        ? prisma.schoolClass.findUnique({ where: { id: requestedClassId }, select: { name: true } })
+        : Promise.resolve(null),
+    ]);
+
+    if (weeks.length === 0) {
+      res.status(400).json({ error: 'Năm học chưa có danh sách tuần học.' });
+      return;
+    }
+
+    const todayStr = isoDate(new Date());
+    const selectedWeek =
+      weeks.find((w) => w.weekNumber === requestedWeek) ??
+      weeks.find((w) => isoDate(w.startDate) <= todayStr && todayStr <= isoDate(w.endDate)) ??
+      weeks[0];
+
+    const ledger = await buildYearTeachingLedger(yearId, selectedWeek.weekNumber);
+    const rawEvents = ledger.eventsByWeek.get(selectedWeek.weekNumber) ?? [];
+    const items = rawEvents
+      .filter((ev) => {
+        if (requestedClassId) return ev.classId === requestedClassId;
+        if (ev.isSpecialMarker) return false;
+        if (!targetTeacherId) return true;
+        return ev.effectiveTeacherId === targetTeacherId || ev.originalTeacherId === targetTeacherId;
+      })
+      .map((ev) => (ev.isSpecialMarker ? { ...ev, effectiveTeacherId: '', effectiveTeacherName: '' } : ev))
+      .sort((a, b) => a.date.localeCompare(b.date) || a.shift.localeCompare(b.shift) || a.periodNumber - b.periodNumber);
+
+    const fmtDate = (d: Date) => {
+      const [y, m, day] = isoDate(d).split('-');
+      return `${day}/${m}/${y}`;
+    };
+    const fmtDayMonth = (d: Date) => {
+      const [, m, day] = isoDate(d).split('-');
+      return `${day}/${m}`;
+    };
+
+    const byDayMorning = new Map<string, typeof items>();
+    const byDayAfternoon = new Map<number, typeof items>();
+    for (const it of items) {
+      if (it.shift === 'MORNING' && it.periodNumber >= 1 && it.periodNumber <= 5) {
+        const k = `${it.dayOfWeek}-${it.periodNumber}`;
+        const arr = byDayMorning.get(k) ?? [];
+        arr.push(it);
+        byDayMorning.set(k, arr);
+      } else {
+        const arr = byDayAfternoon.get(it.dayOfWeek) ?? [];
+        arr.push(it);
+        byDayAfternoon.set(it.dayOfWeek, arr);
+      }
+    }
+
+    const rowData: { day: number; period: number; cols: string[] }[] = [];
+    for (const day of [2, 3, 4, 5, 6, 7]) {
+      const afList = (byDayAfternoon.get(day) ?? []).sort((a, b) => a.periodNumber - b.periodNumber);
+      const noteBuckets: string[][] = [[], [], [], [], []];
+      for (let pIdx = 0; pIdx < 5; pIdx++) {
+        const mItems = byDayMorning.get(`${day}-${pIdx + 1}`) ?? [];
+        for (const m of mItems) {
+          if (m.source === 'MAKEUP') noteBuckets[pIdx].push(`Dạy bù${m.changeReason ? `: ${m.changeReason}` : ''}`);
+          else if (m.statusBadge.startsWith('Dạy thay') || m.statusBadge.startsWith('Quản lớp')) {
+            noteBuckets[pIdx].push(m.note ? `${m.statusBadge} (${m.note})` : m.statusBadge);
+          } else if (m.note && m.changeType !== 'SCHOOL_EXCEPTION' && m.changeType !== 'ABSENCE') {
+            noteBuckets[pIdx].push(m.note);
+          }
+        }
+      }
+      afList.forEach((af, afIdx) => {
+        const tag = af.source === 'MAKEUP' ? 'Dạy bù' : af.changeType === 'SUBSTITUTION' ? 'Dạy thay' : 'Chiều';
+        const ppctPart = af.ppctNumber
+          ? af.ppctType === 'SPECIALIZED'
+            ? ` · CĐ ${af.ppctNumber}`
+            : ` · PPCT ${af.ppctNumber}`
+          : '';
+        const titlePart = af.ppctTitle ? `: ${af.ppctTitle}` : '';
+        const reasonPart = af.changeReason ? ` (${af.changeReason})` : '';
+        const text = `Chiều T${af.periodNumber} · ${af.className} [${tag}${ppctPart}${titlePart}]${reasonPart}`;
+        const freeIdx = noteBuckets.findIndex((b) => b.length === 0);
+        noteBuckets[freeIdx >= 0 ? freeIdx : Math.min(4, afIdx)].push(text);
+      });
+
+      for (let pIdx = 0; pIdx < 5; pIdx++) {
+        const p = pIdx + 1;
+        const mItems = byDayMorning.get(`${day}-${p}`) ?? [];
+        const subjStr = mItems.map((m) => m.subjectName).join('\n');
+        const clsStr = mItems.map((m) => m.className).join('\n');
+        const ppctStr = mItems
+          .map((m) => {
+            if (
+              m.isSpecialMarker ||
+              m.changeType === 'ABSENCE' ||
+              m.changeType === 'SCHOOL_EXCEPTION' ||
+              m.changeType === 'SUPERVISION'
+            )
+              return '';
+            if (m.ppctCapped) return 'Hết';
+            if (m.ppctType === 'SPECIALIZED') return m.ppctNumber ? `CĐ ${m.ppctNumber}` : 'CĐ';
+            return m.ppctNumber ? String(m.ppctNumber) : '';
+          })
+          .filter(Boolean)
+          .join('\n');
+        const titleStr = mItems
+          .map((m) => {
+            if (m.changeType === 'SCHOOL_EXCEPTION') return m.changeReason ? `Nghỉ: ${m.changeReason}` : 'Nghỉ lễ';
+            if (m.changeType === 'ABSENCE') return m.changeReason ? `Nghỉ dạy (${m.changeReason})` : 'Nghỉ dạy';
+            if (m.isSpecialMarker) return `${m.subjectName} (GDĐP/HĐTN)`;
+            if (m.ppctCapped) return 'Đã hoàn thành trần PPCT';
+            const baseTitle = m.ppctTitle ?? (m.ppctType === 'SPECIALIZED' ? 'Chuyên đề' : '');
+            return requestedClassId && !m.isSpecialMarker && m.effectiveTeacherName
+              ? `${baseTitle} (${m.effectiveTeacherName})`
+              : baseTitle;
+          })
+          .filter(Boolean)
+          .join('\n');
+        rowData.push({ day, period: p, cols: [String(day), String(p), subjStr, clsStr, ppctStr, titleStr, noteBuckets[pIdx].join('\n')] });
+      }
+    }
+
+    const doc = new PDFDocument({
+      size: 'A4',
+      layout: 'portrait',
+      margin: 24,
+      bufferPages: true,
+    });
+    const fonts = registerVietnameseFonts(doc);
+
+    const chunks: Buffer[] = [];
+    doc.on('data', (chunk: Buffer) => chunks.push(chunk));
+    const finished = new Promise<Buffer>((resolve, reject) => {
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+    });
+
+    const pageW = doc.page.width;
+    const pageH = doc.page.height;
+    const marginX = 24;
+    const marginTop = 22;
+    const usableW = pageW - marginX * 2;
+    // 7 cột: Thứ, Tiết, Môn, Lớp, PPCT, Tên bài dạy, Ghi chú
+    const colFrac = [0.05, 0.05, 0.11, 0.07, 0.08, 0.39, 0.25];
+    const colW = colFrac.map((f) => usableW * f);
+    const colX: number[] = [];
+    colW.reduce((acc, w, i) => {
+      colX[i] = acc;
+      return acc + w;
+    }, marginX);
+
+    const groupName = targetTeacher?.subjectGroup?.name ?? headedGroup?.name ?? '';
+    const headName =
+      targetTeacher?.subjectGroup?.headTeacher?.fullName ?? (headedGroup ? targetTeacher?.fullName ?? '' : '');
+
+    // Quốc hiệu & Tên trường
+    doc.font(fonts.regular).fontSize(10.5).text('SỞ GIÁO DỤC VÀ ĐÀO TẠO ĐẮK LẮK', marginX, marginTop, {
+      width: usableW * 0.48,
+      align: 'center',
+    });
+    doc.font(fonts.bold).fontSize(10.5).text('TRƯỜNG PTDTNT THPT ĐAM SAN', marginX, marginTop + 13, {
+      width: usableW * 0.48,
+      align: 'center',
+      underline: true,
+    });
+    doc.font(fonts.bold).fontSize(10.5).text('CỘNG HOÀ XÃ HỘI CHỦ NGHĨA VIỆT NAM', marginX + usableW * 0.48, marginTop, {
+      width: usableW * 0.52,
+      align: 'center',
+    });
+    doc.font(fonts.bold).fontSize(10.5).text('Độc lập - Tự do - Hạnh phúc', marginX + usableW * 0.48, marginTop + 13, {
+      width: usableW * 0.52,
+      align: 'center',
+      underline: true,
+    });
+
+    let y = marginTop + 34;
+    doc.font(fonts.bold).fontSize(14).text('LỊCH BÁO GIẢNG', marginX, y, { width: usableW, align: 'center' });
+    y += 19;
+
+    doc.font(fonts.bold).fontSize(11).text(
+      `TUẦN HỌC THỨ: ${selectedWeek.weekNumber}${targetClass ? `  ·  Lớp: ${targetClass.name}` : ''}`,
+      marginX,
+      y,
+      { width: usableW * 0.5, align: 'left' },
+    );
+    doc.font(fonts.bold).fontSize(11).text(
+      `Từ ngày: ${fmtDayMonth(selectedWeek.startDate)} đến ngày: ${fmtDate(selectedWeek.endDate)}`,
+      marginX + usableW * 0.5,
+      y,
+      { width: usableW * 0.5, align: 'right' },
+    );
+    y += 15;
+
+    if (targetTeacher) {
+      doc.font(fonts.regular).fontSize(11).text(`Họ và tên giáo viên: `, marginX, y, { continued: true });
+      doc.font(fonts.bold).text(targetTeacher.fullName);
+      doc.font(fonts.regular).fontSize(11).text(`Tổ chuyên môn: `, marginX + usableW * 0.55, y, { continued: true });
+      doc.font(fonts.bold).text(groupName);
+      y += 16;
+    }
+
+    // Tự động chọn cỡ chữ & padding vừa khít đúng 1/1 trang A4 dọc
+    const sigReserve = 68;
+    const maxTableH = pageH - 22 - sigReserve - y;
+    let bodyFont = 13;
+    let padY = 2.5;
+    let headerH = 20;
+    let rowHeights: number[] = [];
+
+    const measureHeights = (fSize: number, pY: number) => {
+      doc.font(fonts.regular).fontSize(fSize);
+      const minH = fSize + pY * 2 + 2;
+      return rowData.map((r) => {
+        let h = minH;
+        for (let c = 1; c < 7; c++) {
+          const text = r.cols[c] || '';
+          if (!text) continue;
+          const th = doc.heightOfString(text, { width: colW[c] - 5, lineGap: 0.5 }) + pY * 2 + 1;
+          if (th > h) h = th;
+        }
+        return h;
+      });
+    };
+
+    for (const candidate of [13, 12, 11, 10.5, 10, 9.5, 9, 8.5, 8]) {
+      bodyFont = candidate;
+      padY = candidate >= 11 ? 2.2 : candidate >= 9.5 ? 1.6 : 1.1;
+      headerH = Math.max(16, candidate + 6);
+      rowHeights = measureHeights(bodyFont, padY);
+      const totalH = headerH + rowHeights.reduce((a, b) => a + b, 0);
+      if (totalH <= maxTableH) break;
+    }
+
+    // Vẽ tiêu đề bảng
+    const headers = ['Thứ', 'Tiết', 'Môn', 'Lớp', 'PPCT', 'Tên bài dạy', 'Ghi chú'];
+    doc.rect(marginX, y, usableW, headerH).fillAndStroke('#F1F5F9', '#000000');
+    doc.fillColor('#000000').font(fonts.bold).fontSize(Math.min(11, bodyFont));
+    headers.forEach((h, i) => {
+      if (i > 0) {
+        doc.moveTo(colX[i], y).lineTo(colX[i], y + headerH).strokeColor('#000000').lineWidth(0.5).stroke();
+      }
+      doc.text(h, colX[i] + 1, y + (headerH - doc.currentLineHeight()) / 2, {
+        width: colW[i] - 2,
+        align: 'center',
+      });
+    });
+    y += headerH;
+
+    // Vẽ 30 hàng (gộp dọc cột Thứ theo 5 tiết)
+    let rowIdx = 0;
+    for (const day of [2, 3, 4, 5, 6, 7]) {
+      const blockStartY = y;
+      let blockH = 0;
+      for (let pIdx = 0; pIdx < 5; pIdx++) {
+        const rh = rowHeights[rowIdx];
+        const r = rowData[rowIdx];
+        blockH += rh;
+        const isLast = pIdx === 4;
+
+        // Kẻ ngang dưới từng dòng (chỉ từ cột 1..6)
+        doc
+          .moveTo(colX[1], y + rh)
+          .lineTo(marginX + usableW, y + rh)
+          .strokeColor(isLast ? '#000000' : '#64748B')
+          .lineWidth(isLast ? 0.7 : 0.35)
+          .stroke();
+
+        // Kẻ dọc
+        for (let c = 1; c < 7; c++) {
+          doc.moveTo(colX[c], y).lineTo(colX[c], y + rh).strokeColor('#000000').lineWidth(0.5).stroke();
+        }
+        doc.moveTo(marginX + usableW, y).lineTo(marginX + usableW, y + rh).strokeColor('#000000').lineWidth(0.8).stroke();
+
+        doc.font(fonts.regular).fontSize(bodyFont).fillColor('#000000');
+        for (let c = 1; c < 7; c++) {
+          const text = r.cols[c];
+          if (!text) continue;
+          const align = c <= 4 ? 'center' : 'left';
+          const textH = doc.heightOfString(text, { width: colW[c] - 5, lineGap: 0.5 });
+          const textY = y + Math.max(padY, (rh - textH) / 2);
+          doc.text(text, colX[c] + 2.5, textY, {
+            width: colW[c] - 5,
+            align,
+            lineGap: 0.5,
+          });
+        }
+
+        y += rh;
+        rowIdx++;
+      }
+
+      // Ô cột Thứ gộp dọc 5 dòng
+      doc.moveTo(colX[0], blockStartY).lineTo(colX[0], y).strokeColor('#000000').lineWidth(0.8).stroke();
+      doc.moveTo(colX[0], y).lineTo(colX[1], y).strokeColor('#000000').lineWidth(0.7).stroke();
+      doc.font(fonts.bold).fontSize(Math.min(12, bodyFont + 0.5)).fillColor('#000000');
+      doc.text(String(day), colX[0], blockStartY + (blockH - doc.currentLineHeight()) / 2, {
+        width: colW[0],
+        align: 'center',
+      });
+    }
+
+    // Khối chữ ký 2 cột
+    const sigY = Math.min(pageH - 64, y + 12);
+    doc.font(fonts.bold).fontSize(11).text('GIÁO VIÊN', marginX, sigY, { width: usableW * 0.5, align: 'center' });
+    doc.font(fonts.bold).fontSize(11).text('TỔ TRƯỞNG', marginX + usableW * 0.5, sigY, {
+      width: usableW * 0.5,
+      align: 'center',
+    });
+    if (targetTeacher) {
+      doc.font(fonts.bold).fontSize(11).text(targetTeacher.fullName, marginX, sigY + 40, {
+        width: usableW * 0.5,
+        align: 'center',
+      });
+      doc.font(fonts.bold).fontSize(11).text(headName, marginX + usableW * 0.5, sigY + 40, {
+        width: usableW * 0.5,
+        align: 'center',
+      });
+    }
+
+    doc.end();
+    const pdfBuffer = await finished;
+    const weekPad = String(selectedWeek.weekNumber).padStart(2, '0');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="Lich_Bao_Giang_Tuan_${weekPad}.pdf"`);
+    res.send(pdfBuffer);
   } catch (err) {
     next(err);
   }

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { ChangeStatus, ScheduleChangeType, SpecialProgrammeType, StatementStatus, UserRole } from '@prisma/client';
 import ExcelJS from 'exceljs';
+import PDFDocument from 'pdfkit';
 import {
   AlignmentType,
   BorderStyle,
@@ -21,6 +22,7 @@ import { prisma } from '../lib/prisma';
 import { recordAudit } from '../lib/audit';
 import { requireAuth, requireRoles } from '../middleware/auth';
 import { buildYearTeachingLedger } from '../lib/teaching-engine';
+import { registerVietnameseFonts } from '../lib/pdf-fonts';
 
 export const statementsRouter = Router();
 statementsRouter.use(requireAuth);
@@ -1385,7 +1387,7 @@ statementsRouter.get('/years/:yearId/my-export-excel', async (req, res, next) =>
     const ws = wb.addWorksheet('BangKe_SoTietDay', {
       pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 1 },
     });
-    const baseFont = { name: 'Times New Roman', size: 11 };
+    const baseFont = { name: 'Times New Roman', size: 13 };
 
     ws.columns = [
       { width: 15 }, // Tuần
@@ -1421,7 +1423,7 @@ statementsRouter.get('/years/:yearId/my-export-excel', async (req, res, next) =>
 
     ws.mergeCells('A4:I4');
     ws.getCell('A4').value = 'BẢNG KÊ SỐ TIẾT DẠY';
-    ws.getCell('A4').font = { ...baseFont, size: 15, bold: true };
+    ws.getCell('A4').font = { ...baseFont, size: 14, bold: true };
     ws.getCell('A4').alignment = { horizontal: 'center' };
 
     ws.mergeCells('A5:I5');
@@ -1596,7 +1598,7 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
       new TextRun({
         text,
         font: FONT,
-        size: opts?.size ?? 20,
+        size: opts?.size ?? 26, // 13pt chuẩn
         bold: opts?.bold ?? false,
         italics: opts?.italic ?? false,
         underline: opts?.underline ? {} : undefined,
@@ -1605,14 +1607,14 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
     const makeLines = (
       lines: string[],
       align: (typeof AlignmentType)[keyof typeof AlignmentType],
-      size = 19,
+      size = 26,
       bold = false,
     ) =>
       (lines.length > 0 ? lines : ['']).map(
         (line) =>
           new Paragraph({
             alignment: align,
-            spacing: { before: 12, after: 12, line: 210 },
+            spacing: { before: 10, after: 10, line: 210 },
             children: [makeText(line, { size, bold })],
           }),
       );
@@ -1935,6 +1937,297 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     res.setHeader('Content-Disposition', `attachment; filename="Bang_Ke_Tiet_Day_${safePeriod || 'ky'}.docx"`);
     res.send(buffer);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Xuất PDF (.pdf) Bảng kê cá nhân chuẩn mẫu 8 cột Trường Đam San (1/1 trang A4 ngang)
+statementsRouter.get('/years/:yearId/my-export-pdf', async (req, res, next) => {
+  try {
+    const yearId = String(req.params.yearId);
+    const fromDate = String(req.query.fromDate ?? '').trim();
+    const toDate = String(req.query.toDate ?? '').trim();
+    const periodLabel = String(req.query.periodLabel ?? '').trim();
+    const personalNote = String(req.query.personalNote ?? '').trim();
+    const requestedTeacherId =
+      typeof req.query.teacherId === 'string' && req.query.teacherId ? req.query.teacherId : undefined;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fromDate) || !/^\d{4}-\d{2}-\d{2}$/.test(toDate)) {
+      res.status(400).json({ error: 'Khoảng ngày xuất bảng kê không hợp lệ.' });
+      return;
+    }
+
+    const canExportOther = (
+      [UserRole.SUBJECT_HEAD, UserRole.DEPUTY_PRINCIPAL, UserRole.PRINCIPAL, UserRole.ADMIN] as UserRole[]
+    ).includes(req.user!.role);
+    const targetTeacherId = canExportOther && requestedTeacherId ? requestedTeacherId : req.user!.id;
+
+    const [calc, year, teacherFull] = await Promise.all([
+      computeTeacherStatement(yearId, targetTeacherId, fromDate, toDate),
+      prisma.academicYear.findUnique({ where: { id: yearId }, select: { name: true } }),
+      prisma.user.findUnique({
+        where: { id: targetTeacherId },
+        select: { subjectGroup: { select: { headTeacher: { select: { fullName: true } } } } },
+      }),
+    ]);
+
+    if (!calc) {
+      res.status(404).json({ error: 'Không tìm thấy dữ liệu bảng kê.' });
+      return;
+    }
+
+    const roleLabel: Record<UserRole, string> = {
+      ADMIN: 'Quản trị hệ thống',
+      PRINCIPAL: 'Hiệu trưởng',
+      DEPUTY_PRINCIPAL: 'Phó Hiệu trưởng',
+      SUBJECT_HEAD: 'Tổ trưởng chuyên môn',
+      TEACHER: 'Giáo viên',
+      STAFF: 'Nhân viên',
+    };
+
+    const doc = new PDFDocument({
+      size: 'A4',
+      layout: 'landscape',
+      margin: 24,
+      bufferPages: true,
+    });
+    const fonts = registerVietnameseFonts(doc);
+
+    const chunks: Buffer[] = [];
+    doc.on('data', (chunk: Buffer) => chunks.push(chunk));
+    const finished = new Promise<Buffer>((resolve, reject) => {
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+    });
+
+    const pageW = doc.page.width;
+    const pageH = doc.page.height;
+    const marginX = 24;
+    const marginTop = 22;
+    const usableW = pageW - marginX * 2;
+    // 9 cột: Tuần, Dạy lớp, ĐM chuẩn, PC dạy, Không dạy, Dạy bù, Dạy thay, Kiêm nhiệm, Tổng
+    const colFrac = [0.11, 0.125, 0.068, 0.072, 0.155, 0.15, 0.145, 0.095, 0.08];
+    const colW = colFrac.map((f) => usableW * f);
+    const colX: number[] = [];
+    colW.reduce((acc, w, i) => {
+      colX[i] = acc;
+      return acc + w;
+    }, marginX);
+
+    // Quốc hiệu & Tên trường
+    doc.font(fonts.regular).fontSize(11).text('SỞ GIÁO DỤC VÀ ĐÀO TẠO ĐẮK LẮK', marginX, marginTop, {
+      width: usableW * 0.45,
+      align: 'center',
+    });
+    doc.font(fonts.bold).fontSize(11).text('TRƯỜNG PTDTNT THPT ĐAM SAN', marginX, marginTop + 14, {
+      width: usableW * 0.45,
+      align: 'center',
+      underline: true,
+    });
+    doc.font(fonts.bold).fontSize(11).text('CỘNG HOÀ XÃ HỘI CHỦ NGHĨA VIỆT NAM', marginX + usableW * 0.45, marginTop, {
+      width: usableW * 0.55,
+      align: 'center',
+    });
+    doc.font(fonts.bold).fontSize(11).text('Độc lập - Tự do - Hạnh phúc', marginX + usableW * 0.45, marginTop + 14, {
+      width: usableW * 0.55,
+      align: 'center',
+      underline: true,
+    });
+
+    let y = marginTop + 36;
+    doc.font(fonts.bold).fontSize(14).text('BẢNG KÊ SỐ TIẾT DẠY', marginX, y, { width: usableW, align: 'center' });
+    y += 18;
+    doc.font(fonts.italic).fontSize(11).text(
+      `${periodLabel || `${fromDate} – ${toDate}`} · Năm học ${year?.name ?? ''}`,
+      marginX,
+      y,
+      { width: usableW, align: 'center' },
+    );
+    y += 16;
+
+    doc.font(fonts.regular).fontSize(11.5).text('Họ và tên: ', marginX, y, { continued: true });
+    doc.font(fonts.bold).text(calc.teacher.fullName, { continued: true });
+    doc.font(fonts.regular).text('     |     Chức vụ: ', { continued: true });
+    doc.font(fonts.bold).text(roleLabel[calc.teacher.role], { continued: true });
+    doc.font(fonts.regular).text('     |     Tổ chuyên môn: ', { continued: true });
+    doc.font(fonts.bold).text(calc.teacher.subjectGroupName ?? '');
+    y += 16;
+
+    if (personalNote) {
+      doc.font(fonts.bold).fontSize(11).text('Ghi chú: ', marginX, y, { continued: true });
+      doc.font(fonts.regular).text(personalNote);
+      y += 15;
+    }
+
+    const fmtDM = (iso: string) => {
+      const [, m, d] = iso.slice(0, 10).split('-');
+      return `${d}/${m}`;
+    };
+
+    const rowData: string[][] = calc.weeklyRows.map((wr) => {
+      const notTaught =
+        wr.notTaughtPeriods > 0 ? [`${wr.notTaughtPeriods} tiết`, ...wr.notTaughtDetails].join('\n') : '';
+      const makeup = wr.makeupPeriods > 0 ? [`${wr.makeupPeriods} tiết`, ...wr.makeupDetails].join('\n') : '';
+      const sub =
+        wr.substitutionPeriods > 0 ? [`${wr.substitutionPeriods} tiết`, ...wr.substitutionDetails].join('\n') : '';
+      const dutySum = Number((wr.dutyPeriods + wr.specialActivityPeriods).toFixed(2));
+      const dutyLines: string[] = [];
+      if (dutySum > 0) {
+        dutyLines.push(String(dutySum));
+        if (wr.dutyDetails.length > 0) dutyLines.push(wr.dutyDetails.join('; '));
+        if (wr.specialActivityPeriods > 0) dutyLines.push(`GDĐP/HĐTN: +${wr.specialActivityPeriods}`);
+      } else {
+        dutyLines.push('0');
+      }
+      return [
+        `${wr.weekLabel}\n(${fmtDM(wr.startDate)} – ${fmtDM(wr.endDate)})`,
+        wr.classesTaught || '—',
+        wr.standardPeriods ? String(wr.standardPeriods) : '',
+        String(wr.assignedPeriods),
+        notTaught,
+        makeup,
+        sub,
+        dutyLines.join('\n'),
+        String(wr.totalPeriods),
+      ];
+    });
+
+    const headerLabels = [
+      'Tuần',
+      'Dạy lớp',
+      'Tiết tiêu chuẩn/tuần',
+      'Số tiết PC dạy/tuần',
+      'Không dạy (Lớp – Lí do)',
+      'Dạy bù (Lớp – Thứ)',
+      'Dạy thay (Lớp – Thứ – GV)',
+      'Kiêm nhiệm',
+      'Tổng số tiết/tuần',
+    ];
+    const colNums = ['', '1', '2', '3', '4', '5', '6', '7', '8=3-4+5+6+7'];
+
+    // Tự động chọn cỡ chữ & padding vừa khít 1/1 trang A4 ngang
+    const sigReserve = 82;
+    const maxTableH = pageH - 22 - sigReserve - y;
+    let bodyFont = 13;
+    let padY = 4;
+    let h1H = 34;
+    let h2H = 16;
+    let totH = 24;
+    let rowHeights: number[] = [];
+
+    for (const candidate of [13, 12, 11, 10.5, 10, 9.5, 9, 8.5, 8]) {
+      bodyFont = candidate;
+      padY = candidate >= 11 ? 3.5 : 2.5;
+      doc.font(fonts.bold).fontSize(Math.min(11, candidate));
+      h1H = Math.max(
+        26,
+        ...headerLabels.map((lbl, idx) => doc.heightOfString(lbl, { width: colW[idx] - 6 }) + 8),
+      );
+      h2H = 15;
+      totH = Math.max(20, candidate + 10);
+      doc.font(fonts.regular).fontSize(bodyFont);
+      rowHeights = rowData.map((cols) => {
+        let maxH = bodyFont + padY * 2 + 4;
+        cols.forEach((txt, c) => {
+          if (!txt) return;
+          const th = doc.heightOfString(txt, { width: colW[c] - 7, lineGap: 0.8 }) + padY * 2;
+          if (th > maxH) maxH = th;
+        });
+        return maxH;
+      });
+      if (h1H + h2H + totH + rowHeights.reduce((a, b) => a + b, 0) <= maxTableH) break;
+    }
+
+    // Header 1
+    doc.rect(marginX, y, usableW, h1H).fillAndStroke('#F1F5F9', '#000000');
+    doc.fillColor('#000000').font(fonts.bold).fontSize(Math.min(11, bodyFont));
+    headerLabels.forEach((lbl, i) => {
+      if (i > 0) doc.moveTo(colX[i], y).lineTo(colX[i], y + h1H).strokeColor('#000000').lineWidth(0.5).stroke();
+      const th = doc.heightOfString(lbl, { width: colW[i] - 6 });
+      doc.text(lbl, colX[i] + 3, y + (h1H - th) / 2, { width: colW[i] - 6, align: 'center' });
+    });
+    y += h1H;
+
+    // Header 2 (chỉ số cột)
+    doc.rect(marginX, y, usableW, h2H).fillAndStroke('#F8FAFC', '#000000');
+    doc.fillColor('#334155').font(fonts.italic).fontSize(Math.min(10, bodyFont - 0.5));
+    colNums.forEach((num, i) => {
+      if (i > 0) doc.moveTo(colX[i], y).lineTo(colX[i], y + h2H).strokeColor('#000000').lineWidth(0.5).stroke();
+      doc.text(num, colX[i] + 2, y + (h2H - doc.currentLineHeight()) / 2, { width: colW[i] - 4, align: 'center' });
+    });
+    y += h2H;
+
+    // Dữ liệu từng tuần
+    rowData.forEach((cols, rIdx) => {
+      const rh = rowHeights[rIdx];
+      doc.rect(marginX, y, usableW, rh).strokeColor('#000000').lineWidth(0.5).stroke();
+      cols.forEach((txt, c) => {
+        if (c > 0) doc.moveTo(colX[c], y).lineTo(colX[c], y + rh).strokeColor('#000000').lineWidth(0.5).stroke();
+        if (!txt) return;
+        const align = c === 1 || c === 4 || c === 5 || c === 6 ? 'left' : 'center';
+        doc.font(c === 8 ? fonts.bold : fonts.regular).fontSize(bodyFont).fillColor('#000000');
+        const th = doc.heightOfString(txt, { width: colW[c] - 7, lineGap: 0.8 });
+        doc.text(txt, colX[c] + 3.5, y + Math.max(padY, (rh - th) / 2), {
+          width: colW[c] - 7,
+          align,
+          lineGap: 0.8,
+        });
+      });
+      y += rh;
+    });
+
+    // Dòng tổng cộng
+    doc.rect(marginX, y, usableW, totH).fillAndStroke('#F1F5F9', '#000000');
+    doc.moveTo(colX[8], y).lineTo(colX[8], y + totH).strokeColor('#000000').lineWidth(0.7).stroke();
+    doc.fillColor('#000000').font(fonts.bold).fontSize(Math.min(12, bodyFont + 0.5));
+    doc.text('TỔNG SỐ TIẾT', marginX, y + (totH - doc.currentLineHeight()) / 2, {
+      width: usableW - colW[8],
+      align: 'center',
+    });
+    doc.text(String(calc.taughtPeriods), colX[8], y + (totH - doc.currentLineHeight()) / 2, {
+      width: colW[8],
+      align: 'center',
+    });
+    y += totH;
+
+    // Ngày ký & 3 cột chữ ký
+    const today = new Date();
+    const dateLine = `Ea Drông, ngày ${String(today.getDate()).padStart(2, '0')} tháng ${String(
+      today.getMonth() + 1,
+    ).padStart(2, '0')} năm ${today.getFullYear()}`;
+    const headName = teacherFull?.subjectGroup?.headTeacher?.fullName ?? '';
+
+    const dateY = Math.min(pageH - 76, y + 10);
+    doc.font(fonts.italic).fontSize(11).text(dateLine, marginX, dateY, { width: usableW, align: 'right' });
+    const sigY = dateY + 18;
+    const thirdW = usableW / 3;
+    doc.font(fonts.bold).fontSize(11).text('NGƯỜI KÊ', marginX, sigY, { width: thirdW, align: 'center' });
+    doc.font(fonts.bold).fontSize(11).text('TỔ TRƯỞNG', marginX + thirdW, sigY, { width: thirdW, align: 'center' });
+    doc.font(fonts.bold).fontSize(11).text('HIỆU TRƯỞNG', marginX + thirdW * 2, sigY, {
+      width: thirdW,
+      align: 'center',
+    });
+    doc.font(fonts.bold).fontSize(11).text(calc.teacher.fullName, marginX, sigY + 40, {
+      width: thirdW,
+      align: 'center',
+    });
+    doc.font(fonts.bold).fontSize(11).text(headName, marginX + thirdW, sigY + 40, {
+      width: thirdW,
+      align: 'center',
+    });
+
+    doc.end();
+    const pdfBuffer = await finished;
+    const safePeriod = (periodLabel || `${fromDate}_${toDate}`)
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D')
+      .replace(/[^0-9A-Za-z_-]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="Bang_Ke_Tiet_Day_${safePeriod || 'ky'}.pdf"`);
+    res.send(pdfBuffer);
   } catch (err) {
     next(err);
   }
