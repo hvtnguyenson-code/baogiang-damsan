@@ -36,6 +36,7 @@ interface WeeklyStatementRow {
   classesTaught: string;
   standardPeriods: number;
   assignedPeriods: number;
+  assignedDetails?: string[];
   notTaughtPeriods: number;
   notTaughtDetails: string[];
   makeupPeriods: number;
@@ -754,7 +755,20 @@ export function TeacherStatementPage() {
                       {row.standardPeriods || ''}
                     </td>
                     <td className="border border-[#334155] px-2 py-2 text-center font-mono align-top">
-                      {row.assignedPeriods}
+                      {row.assignedDetails && row.assignedDetails.length > 0 ? (
+                        <div>
+                          <div className="font-bold">
+                            {Number(row.assignedPeriods.toFixed(2)).toString().replace('.', ',')}
+                          </div>
+                          {row.assignedDetails.map((d, i) => (
+                            <div key={i} className="text-[10px] text-[#334155] font-sans leading-tight">
+                              {d}
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        Number(row.assignedPeriods.toFixed(2)).toString().replace('.', ',')
+                      )}
                     </td>
                     <td className="border border-[#334155] px-2 py-2 align-top">
                       {row.notTaughtPeriods > 0 ? (
@@ -799,19 +813,16 @@ export function TeacherStatementPage() {
                       )}
                     </td>
                     <td className="border border-[#334155] px-2 py-2 text-center font-mono align-top">
-                      {row.dutyPeriods > 0 || row.specialActivityPeriods > 0 ? (
+                      {row.dutyPeriods > 0 ? (
                         <div>
                           <div className="font-bold">
-                            {Number((row.dutyPeriods + row.specialActivityPeriods).toFixed(2))}
+                            {Number(row.dutyPeriods.toFixed(2)).toString().replace('.', ',')}
                           </div>
-                          {row.dutyDetails.length > 0 && (
-                            <div className="text-[10px] text-[#475569] font-sans">{row.dutyDetails.join('; ')}</div>
-                          )}
-                          {row.specialActivityPeriods > 0 && (
-                            <div className="text-[10px] text-[#0f766e] font-sans">
-                              GDĐP/HĐTN: +{row.specialActivityPeriods}
+                          {row.dutyDetails.map((d, i) => (
+                            <div key={i} className="text-[10px] text-[#475569] font-sans leading-tight">
+                              {d}
                             </div>
-                          )}
+                          ))}
                         </div>
                       ) : (
                         ''

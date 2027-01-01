@@ -276,12 +276,36 @@ activitiesRouter.get('/templates/hdtn', async (_req, res, next) => {
 // KẾ HOẠCH NĂM HỌC PPCT GDĐP / HĐTN-HN & XÁC NHẬN HÀNG TUẦN 1 CÚ BẤM
 // ============================================================================
 
+const addDaysIso = (iso: string, days: number): string => {
+  const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+};
+
+const fmtShortDayMonth = (iso: string): string => {
+  const [, m, d] = iso.slice(0, 10).split('-');
+  return `${d}/${m}`;
+};
+
+function computePlanItemDefaultDate(
+  week: { startDate: Date; endDate: Date } | undefined,
+  programmeType: SpecialProgrammeType,
+): { defaultDate: string | null; weekDateRange: string | null } {
+  if (!week) return { defaultDate: null, weekDateRange: null };
+  const startIso = week.startDate.toISOString().slice(0, 10);
+  const endIso = week.endDate.toISOString().slice(0, 10);
+  const offset = programmeType === SpecialProgrammeType.GDDP ? 2 : 5;
+  const candidate = addDaysIso(startIso, offset);
+  const defaultDate = candidate <= endIso ? candidate : endIso;
+  const weekDateRange = `${fmtShortDayMonth(startIso)} – ${fmtShortDayMonth(endIso)}`;
+  return { defaultDate, weekDateRange };
+}
+
 activitiesRouter.get('/years/:yearId/programme-plan', async (req, res, next) => {
   try {
     const yearId = String(req.params.yearId);
     const filterType = req.query.programmeType ? normalizeProgrammeType(req.query.programmeType) : null;
 
-    const [perms, plans, coefficients, confirmedActivities, rawClasses, teachers] = await Promise.all([
+    const [perms, plans, coefficients, confirmedActivities, rawClasses, teachers, weeks] = await Promise.all([
       getActivityPermissions(yearId, req.user!.id, req.user!.role),
       getStoredPlans(yearId),
       getSpecialCoefficients(yearId),
@@ -304,7 +328,14 @@ activitiesRouter.get('/years/:yearId/programme-plan', async (req, res, next) => 
         orderBy: { fullName: 'asc' },
         select: { id: true, fullName: true },
       }),
+      prisma.academicWeek.findMany({
+        where: { academicYearId: yearId },
+        select: { weekNumber: true, startDate: true, endDate: true },
+        orderBy: { weekNumber: 'asc' },
+      }),
     ]);
+
+    const weekByNumber = new Map(weeks.map((w) => [w.weekNumber, w]));
 
     const confirmedMap = new Map<string, { count: number; date: string; totalPeriods: number }>();
     const planTagRegex = /\[PLAN:([^\]]+)\]/;
@@ -337,10 +368,16 @@ activitiesRouter.get('/years/:yearId/programme-plan', async (req, res, next) => 
         const c = confirmedMap.get(item.id);
         const coef = getCoefficientForActivity(coefficients, item.programmeType, item.scope);
         const periodsPerTeacher = Number((item.rawPeriods * coef).toFixed(2));
+        const { defaultDate, weekDateRange } = computePlanItemDefaultDate(
+          weekByNumber.get(item.weekFrom),
+          item.programmeType,
+        );
         return {
           ...item,
           coefficient: coef,
           periodsPerTeacher,
+          defaultDate,
+          weekDateRange,
           isConfirmed: Boolean(c),
           confirmedDate: c?.date ?? null,
           confirmedCount: c?.count ?? 0,
@@ -682,7 +719,7 @@ activitiesRouter.post('/years/:yearId/programme-plan/import', upload.single('fil
 });
 
 const confirmPlanItemSchema = z.object({
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày xác nhận phải đúng định dạng YYYY-MM-DD.'),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày xác nhận phải đúng định dạng YYYY-MM-DD.').optional(),
   rawPeriods: z.number().finite().min(0.5).max(30).optional(),
   teacherIds: z.array(z.string().min(1)).optional(),
   classIds: z.array(z.string().min(1)).optional(),
@@ -748,7 +785,20 @@ activitiesRouter.post('/years/:yearId/programme-plan/:itemId/confirm', async (re
       rawPeriods: rawP,
     });
     const now = new Date();
-    const activityDate = new Date(parsed.data.date);
+    let effectiveDateIso = parsed.data.date;
+    if (!effectiveDateIso) {
+      const plannedWeek = await prisma.academicWeek.findFirst({
+        where: { academicYearId: yearId, weekNumber: item.weekFrom },
+        select: { startDate: true, endDate: true },
+      });
+      const { defaultDate } = computePlanItemDefaultDate(plannedWeek ?? undefined, item.programmeType);
+      if (!defaultDate) {
+        res.status(400).json({ error: `Không tìm thấy Tuần ${item.weekFrom} của năm học để tự gắn ngày. Vui lòng chọn ngày cụ thể.` });
+        return;
+      }
+      effectiveDateIso = defaultDate;
+    }
+    const activityDate = new Date(effectiveDateIso);
 
     // Nhánh THEO LỚP / GVCN
     if (isClassConfirm) {
@@ -773,36 +823,48 @@ activitiesRouter.post('/years/:yearId/programme-plan/:itemId/confirm', async (re
         return;
       }
 
-      const createdList = await prisma.$transaction(
-        validClasses.map((cls) =>
-          prisma.specialActivity.create({
-            data: {
+      const createdList = await prisma.$transaction(async (tx) => {
+        if (parsed.data.force) {
+          await tx.specialActivity.deleteMany({
+            where: {
               academicYearId: yearId,
-              programmeType: item.programmeType,
-              title: item.title,
-              date: activityDate,
-              classId: cls.id,
-              teacherId: cls.homeroomTeacherId!,
-              periodsCount: convertedPerTeacher,
-              status: ChangeStatus.CONFIRMED,
-              confirmedAt: now,
-              note: finalNote,
+              note: { contains: planTag },
             },
-            include: {
-              class: { select: { name: true } },
-              teacher: { select: { fullName: true } },
-            },
-          }),
-        ),
-      );
+          });
+        }
+        const results = [];
+        for (const cls of validClasses) {
+          results.push(
+            await tx.specialActivity.create({
+              data: {
+                academicYearId: yearId,
+                programmeType: item.programmeType,
+                title: item.title,
+                date: activityDate,
+                classId: cls.id,
+                teacherId: cls.homeroomTeacherId!,
+                periodsCount: convertedPerTeacher,
+                status: ChangeStatus.CONFIRMED,
+                confirmedAt: now,
+                note: finalNote,
+              },
+              include: {
+                class: { select: { name: true } },
+                teacher: { select: { fullName: true } },
+              },
+            }),
+          );
+        }
+        return results;
+      });
 
       await recordAudit({
         actorId: req.user!.id,
         action: 'PROGRAMME_PLAN_CONFIRMED',
         entityType: 'SpecialActivity',
         entityId: createdList[0]?.id,
-        summary: `Xác nhận kế hoạch ${item.programmeType === SpecialProgrammeType.GDDP ? 'GDĐP' : 'HĐTN-HN'} "${item.title}" (${createdList.length} lớp, ${rawP} × ${coef} = ${convertedPerTeacher} tiết/GVCN)`,
-        metadata: { planItemId: item.id, count: createdList.length, coef, rawPeriods: rawP, convertedPerTeacher },
+        summary: `Xác nhận kế hoạch ${item.programmeType === SpecialProgrammeType.GDDP ? 'GDĐP' : 'HĐTN-HN'} "${item.title}" (${createdList.length} lớp, ${rawP} × ${coef} = ${convertedPerTeacher} tiết/GVCN, ngày ${effectiveDateIso})`,
+        metadata: { planItemId: item.id, count: createdList.length, coef, rawPeriods: rawP, convertedPerTeacher, date: effectiveDateIso, replaced: Boolean(parsed.data.force) },
         req,
       });
 
@@ -810,6 +872,8 @@ activitiesRouter.post('/years/:yearId/programme-plan/:itemId/confirm', async (re
         count: createdList.length,
         periodsPerTeacher: convertedPerTeacher,
         coefficient: coef,
+        date: effectiveDateIso,
+        replaced: Boolean(parsed.data.force),
         activities: createdList.map((a) => ({ ...a, note: stripActivityMeta(a.note) })),
       });
       return;
@@ -828,36 +892,48 @@ activitiesRouter.post('/years/:yearId/programme-plan/:itemId/confirm', async (re
       return;
     }
 
-    const createdList = await prisma.$transaction(
-      targetTeacherIds.map((tid) =>
-        prisma.specialActivity.create({
-          data: {
+    const createdList = await prisma.$transaction(async (tx) => {
+      if (parsed.data.force) {
+        await tx.specialActivity.deleteMany({
+          where: {
             academicYearId: yearId,
-            programmeType: item.programmeType,
-            title: item.title,
-            date: activityDate,
-            classId: null,
-            teacherId: tid,
-            periodsCount: convertedPerTeacher,
-            status: ChangeStatus.CONFIRMED,
-            confirmedAt: now,
-            note: finalNote,
+            note: { contains: planTag },
           },
-          include: {
-            class: { select: { name: true } },
-            teacher: { select: { fullName: true } },
-          },
-        }),
-      ),
-    );
+        });
+      }
+      const results = [];
+      for (const tid of targetTeacherIds) {
+        results.push(
+          await tx.specialActivity.create({
+            data: {
+              academicYearId: yearId,
+              programmeType: item.programmeType,
+              title: item.title,
+              date: activityDate,
+              classId: null,
+              teacherId: tid,
+              periodsCount: convertedPerTeacher,
+              status: ChangeStatus.CONFIRMED,
+              confirmedAt: now,
+              note: finalNote,
+            },
+            include: {
+              class: { select: { name: true } },
+              teacher: { select: { fullName: true } },
+            },
+          }),
+        );
+      }
+      return results;
+    });
 
     await recordAudit({
       actorId: req.user!.id,
       action: 'PROGRAMME_PLAN_CONFIRMED',
       entityType: 'SpecialActivity',
       entityId: createdList[0]?.id,
-      summary: `Xác nhận kế hoạch ${item.programmeType === SpecialProgrammeType.GDDP ? 'GDĐP' : 'HĐTN-HN'} "${item.title}" (${createdList.length} GV, ${rawP} × ${coef} = ${convertedPerTeacher} tiết/GV)`,
-      metadata: { planItemId: item.id, count: createdList.length, coef, rawPeriods: rawP, convertedPerTeacher },
+      summary: `Xác nhận kế hoạch ${item.programmeType === SpecialProgrammeType.GDDP ? 'GDĐP' : 'HĐTN-HN'} "${item.title}" (${createdList.length} GV, ${rawP} × ${coef} = ${convertedPerTeacher} tiết/GV, ngày ${effectiveDateIso})`,
+      metadata: { planItemId: item.id, count: createdList.length, coef, rawPeriods: rawP, convertedPerTeacher, date: effectiveDateIso, replaced: Boolean(parsed.data.force) },
       req,
     });
 
@@ -865,6 +941,8 @@ activitiesRouter.post('/years/:yearId/programme-plan/:itemId/confirm', async (re
       count: createdList.length,
       periodsPerTeacher: convertedPerTeacher,
       coefficient: coef,
+      date: effectiveDateIso,
+      replaced: Boolean(parsed.data.force),
       activities: createdList.map((a) => ({ ...a, note: stripActivityMeta(a.note) })),
     });
   } catch (err) {

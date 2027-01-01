@@ -38,6 +38,63 @@ function addDays(base: Date, days: number): Date {
   return d;
 }
 
+function normalizeViText(s: string): string {
+  return s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function formatPeriodsVi(n: number): string {
+  return Number(n.toFixed(2)).toString().replace('.', ',');
+}
+
+function abbreviateSubjectName(name: string): string {
+  const n = normalizeViText(name);
+  if (n.includes('ngu van') || n === 'van') return 'Văn';
+  if (n.includes('toan')) return 'Toán';
+  if (n.includes('tieng anh') || n === 'anh') return 'Anh';
+  if (n.includes('vat li') || n.includes('vat ly') || n === 'li' || n === 'ly') return 'Lí';
+  if (n.includes('hoa hoc') || n === 'hoa') return 'Hóa';
+  if (n.includes('sinh hoc') || n === 'sinh') return 'Sinh';
+  if (n.includes('lich su') || n === 'su') return 'Sử';
+  if (n.includes('dia li') || n.includes('dia ly') || n === 'dia') return 'Địa';
+  if (n.includes('gdkt') || n.includes('kinh te') || n.includes('phap luat')) return 'GDKTPL';
+  if (n.includes('tin hoc') || n === 'tin') return 'Tin';
+  if (n.includes('cong nghe')) return 'CN';
+  if (n.includes('gdtc') || n.includes('the chat')) return 'GDTC';
+  if (n.includes('gdqp') || n.includes('quoc phong')) return 'GDQP';
+  if (n.includes('gddp') || n.includes('dia phuong')) return 'GDĐP';
+  if (n.includes('hdtn') || n.includes('trai nghiem')) return 'HĐTNHN';
+  return name.trim();
+}
+
+function abbreviateDutyName(dutyName: string, scopeNote?: string | null): string {
+  const raw = dutyName.trim();
+  const n = normalizeViText(raw);
+  if (n.includes('to truong chuyen mon') || n === 'ttcm') return 'TTCM';
+  if (n.includes('to pho chuyen mon') || n === 'tpcm') return 'TPCM';
+  if (n.includes('giao vien chu nhiem') || n.includes('chu nhiem') || n === 'gvcn') {
+    const scope = (scopeNote ?? '').trim();
+    const classMatch = scope.match(/\b(1[0-2][A-Za-z]\d{0,2})\b/i) ?? raw.match(/\b(1[0-2][A-Za-z]\d{0,2})\b/i);
+    return classMatch ? `GVCN ${classMatch[1].toUpperCase()}` : 'GVCN';
+  }
+  if (n.includes('pho bi thu doan')) return 'PBT Đoàn';
+  if (n.includes('bi thu doan')) return 'BT Đoàn';
+  if (n.includes('pho chu tich cong doan')) return 'PCT CĐ';
+  if (n.includes('chu tich cong doan')) return 'CT CĐ';
+  if (n.includes('thu ky hoi dong')) return 'TK HĐ';
+  if (n.includes('thanh tra nhan dan') || n === 'ttnd') return 'TTND';
+  if (n.startsWith('phu trach phong')) {
+    return raw.replace(/^Phụ\s+trách\s+phòng/i, 'PT phòng').trim();
+  }
+  return raw;
+}
+
 interface WeeklyStatementRow {
   weekNumber: number | null;
   weekLabel: string;
@@ -46,17 +103,20 @@ interface WeeklyStatementRow {
   isHoliday: boolean;
   classesTaught: string; // Cột 1: Dạy lớp
   standardPeriods: number; // Cột 2: Tiết tiêu chuẩn/tuần (tham chiếu)
-  assignedPeriods: number; // Cột 3: Số tiết phân công dạy/tuần
+  assignedPeriods: number; // Cột 3: Số tiết phân công dạy/tuần (gồm TKB + GDĐP + HĐTN-HN)
+  assignedDetails: string[]; // Cột 3: CHỈ có dữ liệu khi tuần có GDĐP > 0 hoặc HĐTN-HN > 0
   notTaughtPeriods: number; // Cột 4: Số tiết không dạy
   notTaughtDetails: string[]; // Cột 4: Chi tiết (Lớp - Lí do)
   makeupPeriods: number; // Cột 5: Số tiết dạy bù
   makeupDetails: string[]; // Cột 5: Chi tiết (Lớp - Thứ)
   substitutionPeriods: number; // Cột 6: Số tiết dạy thay
   substitutionDetails: string[]; // Cột 6: Chi tiết (Lớp - Thứ - GV)
-  dutyPeriods: number; // Cột 7: Kiêm nhiệm quy đổi/tuần (cộng vào tổng tiết)
-  dutyDetails: string[]; // Cột 7: Chi tiết kiêm nhiệm
-  specialActivityPeriods: number; // GDĐP / HĐTN-HN quy đổi (nếu có)
-  totalPeriods: number; // Cột 8 = 3 - 4 + 5 + 6 + 7 (+ GDĐP/HĐTN)
+  dutyPeriods: number; // Cột 7: Kiêm nhiệm quy đổi/tuần (KHÔNG gồm GDĐP/HĐTN-HN)
+  dutyDetails: string[]; // Cột 7: Chi tiết kiêm nhiệm đã viết tắt (bỏ các mục 0 tiết)
+  specialActivityPeriods: number; // GDĐP / HĐTN-HN quy đổi đã cộng vào Cột 3
+  gddpPeriods: number;
+  hdtnPeriods: number;
+  totalPeriods: number; // Cột 8 = 3 - 4 + 5 + 6 + 7
 }
 
 interface ComputedStatement {
@@ -185,6 +245,7 @@ async function loadSharedStatementContext(
             include: {
               timeSlot: true,
               class: { select: { id: true, name: true } },
+              subject: { select: { name: true } },
             },
           },
         },
@@ -344,6 +405,7 @@ async function computeTeacherStatement(
               include: {
                 timeSlot: true,
                 class: { select: { id: true, name: true } },
+              subject: { select: { name: true } },
               },
             },
           },
@@ -395,11 +457,12 @@ async function computeTeacherStatement(
   const gddpCoefficient = activeRule ? activeRule.gddpCoefficient : 1;
   const hdtnCoefficient = activeRule ? activeRule.hdtnCoefficient : 1;
 
-  // Chống trùng cùng 1 loại kiêm nhiệm
+  // Chống trùng cùng 1 loại kiêm nhiệm (bỏ hẳn kiêm nhiệm <= 0 tiết như Đầu mối Điều phối)
   const seenDutyIds = new Set<string>();
   const dutyReductions: { dutyName: string; scopeNote: string | null; reducedPeriodsPerWeek: number }[] = [];
   for (const da of dutyAssignments) {
     if (seenDutyIds.has(da.dutyId)) continue;
+    if (da.duty.reducedPeriodsPerWeek <= 0) continue;
     seenDutyIds.add(da.dutyId);
     dutyReductions.push({
       dutyName: da.duty.name,
@@ -503,10 +566,11 @@ async function computeTeacherStatement(
         if (isoDate(da.effectiveFrom) > b.endDate) continue;
         if (da.effectiveTo && isoDate(da.effectiveTo) < b.startDate) continue;
         if (weekDutyIds.has(da.dutyId)) continue;
+        if (da.duty.reducedPeriodsPerWeek <= 0) continue;
         weekDutyIds.add(da.dutyId);
         weekDutyPeriods += da.duty.reducedPeriodsPerWeek;
         weekDutyDetails.push(
-          `${da.duty.name}${da.scopeNote ? ` (${da.scopeNote})` : ''}: +${da.duty.reducedPeriodsPerWeek}`,
+          `${abbreviateDutyName(da.duty.name, da.scopeNote)}: ${formatPeriodsVi(da.duty.reducedPeriodsPerWeek)}t`,
         );
       }
     }
@@ -514,7 +578,8 @@ async function computeTeacherStatement(
 
     // Duyệt các ngày trong tuần để gom lớp (Cột 1), tiết phân công (Cột 3), không dạy (Cột 4)
     const classNamesSet = new Set<string>();
-    let assignedPeriods = 0;
+    const tkbBySubject = new Map<string, number>();
+    let tkbAssignedPeriods = 0;
     let notTaughtPeriods = 0;
     const notTaughtDetails: string[] = [];
     const formatNotTaughtReason = (ch: typeof changes[0], dateStr: string) =>
@@ -557,7 +622,8 @@ async function computeTeacherStatement(
             continue;
           }
 
-          assignedPeriods += 1;
+          tkbAssignedPeriods += 1;
+          tkbBySubject.set(ev.subjectName, (tkbBySubject.get(ev.subjectName) ?? 0) + 1);
           if (
             ev.changeType === ScheduleChangeType.ABSENCE ||
             ev.changeType === ScheduleChangeType.SUBSTITUTION ||
@@ -646,7 +712,9 @@ async function computeTeacherStatement(
 
         for (const entry of versionForDay.entries) {
           if (entry.timeSlot.dayOfWeek !== dayOfWeek) continue;
-          assignedPeriods += 1;
+          tkbAssignedPeriods += 1;
+          const subjLabel = entry.subject?.name ?? 'Khác';
+          tkbBySubject.set(subjLabel, (tkbBySubject.get(subjLabel) ?? 0) + 1);
           classNamesSet.add(entry.class.name);
 
           const change = changes.find(
@@ -710,7 +778,7 @@ async function computeTeacherStatement(
       });
     }
 
-    // GDĐP & HĐTN-HN đã xác nhận trong tuần
+    // GDĐP & HĐTN-HN đã xác nhận trong tuần -> chuyển vào Cột 3
     const weekActs = activities.filter(
       (a) => isoDate(a.date) >= b.startDate && isoDate(a.date) <= b.endDate,
     );
@@ -727,20 +795,32 @@ async function computeTeacherStatement(
         .toFixed(2),
     );
     const specialActivityPeriods = Number((wGddp + wHdtn).toFixed(2));
+    const column3Total = Number((tkbAssignedPeriods + wGddp + wHdtn).toFixed(2));
 
-    // Cột 8 = 3 - 4 + 5 + 6 + 7 (+ GDĐP/HĐTN nếu có)
+    // Quy tắc hiển thị tối giản Cột 3: CHỈ chẻ dòng chi tiết khi tuần có GDĐP > 0 hoặc HĐTN-HN > 0
+    const assignedDetails: string[] = [];
+    if (wGddp > 0 || wHdtn > 0) {
+      for (const [subjName, count] of tkbBySubject.entries()) {
+        if (count > 0) {
+          assignedDetails.push(`${abbreviateSubjectName(subjName)}: ${formatPeriodsVi(count)}t`);
+        }
+      }
+      if (wGddp > 0) assignedDetails.push(`GDĐP: ${formatPeriodsVi(wGddp)}t`);
+      if (wHdtn > 0) assignedDetails.push(`HĐTNHN: ${formatPeriodsVi(wHdtn)}t`);
+    }
+
+    // Cột 8 = 3 - 4 + 5 + 6 + 7 (GDĐP/HĐTN đã nằm trong Cột 3, không cộng trùng ở Cột 7)
     const rowTotal = Number(
       (
-        assignedPeriods -
+        column3Total -
         notTaughtPeriods +
         makeupPeriods +
         substitutionPeriods +
-        weekDutyPeriods +
-        specialActivityPeriods
+        weekDutyPeriods
       ).toFixed(2),
     );
 
-    totalMainPeriods += assignedPeriods - notTaughtPeriods;
+    totalMainPeriods += tkbAssignedPeriods - notTaughtPeriods;
     totalAbsenceDeducted += notTaughtPeriods;
     totalMakeup += makeupPeriods;
     totalSubstitution += substitutionPeriods;
@@ -758,7 +838,8 @@ async function computeTeacherStatement(
         .sort((a, bName) => a.localeCompare(bName, 'vi'))
         .join(', '),
       standardPeriods: weekStandard,
-      assignedPeriods,
+      assignedPeriods: column3Total,
+      assignedDetails,
       notTaughtPeriods,
       notTaughtDetails,
       makeupPeriods,
@@ -768,6 +849,8 @@ async function computeTeacherStatement(
       dutyPeriods: weekDutyPeriods,
       dutyDetails: weekDutyDetails,
       specialActivityPeriods,
+      gddpPeriods: wGddp,
+      hdtnPeriods: wHdtn,
       totalPeriods: rowTotal,
     });
   }
@@ -1477,16 +1560,20 @@ statementsRouter.get('/years/:yearId/my-export-excel', async (req, res, next) =>
     };
 
     for (const wr of calc.weeklyRows) {
+      const col3Text =
+        wr.assignedDetails.length > 0
+          ? `${formatPeriodsVi(wr.assignedPeriods)}\n${wr.assignedDetails.join('\n')}`
+          : formatPeriodsVi(wr.assignedPeriods);
       const notTaughtText = wr.notTaughtPeriods > 0 ? `${wr.notTaughtPeriods} tiết\n${wr.notTaughtDetails.join('\n')}` : '';
       const makeupText = wr.makeupPeriods > 0 ? `${wr.makeupPeriods} tiết\n${wr.makeupDetails.join('\n')}` : '';
       const subText = wr.substitutionPeriods > 0 ? `${wr.substitutionPeriods} tiết\n${wr.substitutionDetails.join('\n')}` : '';
-      const dutyText = wr.dutyPeriods > 0 ? `${wr.dutyPeriods}\n${wr.dutyDetails.join('\n')}` : '0';
+      const dutyText = wr.dutyPeriods > 0 ? `${formatPeriodsVi(wr.dutyPeriods)}\n${wr.dutyDetails.join('\n')}` : '';
 
       const rowValues = [
         `${wr.weekLabel}\n(${fmtDM(wr.startDate)} – ${fmtDM(wr.endDate)})`,
         wr.classesTaught,
         wr.standardPeriods,
-        wr.assignedPeriods,
+        col3Text,
         notTaughtText,
         makeupText,
         subText,
@@ -1612,11 +1699,12 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
     // Tính mật độ nội dung để tự động ép gọn đúng 1 trang A4 ngang (kể cả tháng 5 tuần)
     const totalEstimatedLines = calc.weeklyRows.reduce((sum, wr) => {
       const n1 = Math.max(2, Math.ceil((wr.classesTaught || '').length / 18));
+      const n3 = 1 + wr.assignedDetails.length;
       const n4 = wr.notTaughtPeriods > 0 ? 1 + wr.notTaughtDetails.length : 1;
       const n5 = wr.makeupPeriods > 0 ? 1 + wr.makeupDetails.length : 1;
       const n6 = wr.substitutionPeriods > 0 ? 1 + wr.substitutionDetails.length : 1;
-      const n7 = (wr.dutyDetails.length > 0 ? 2 : 1) + (wr.specialActivityPeriods > 0 ? 1 : 0);
-      return sum + Math.max(n1, n4, n5, n6, n7);
+      const n7 = wr.dutyPeriods > 0 ? 1 + wr.dutyDetails.length : 1;
+      return sum + Math.max(n1, n3, n4, n5, n6, n7);
     }, 0);
     const isVeryDense = calc.weeklyRows.length > 5 || totalEstimatedLines > 28;
     const isCompact = calc.weeklyRows.length >= 5 || totalEstimatedLines > 20;
@@ -1727,21 +1815,18 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
         wr.makeupPeriods > 0 ? [`${wr.makeupPeriods} tiết`, ...wr.makeupDetails] : [''];
       const subLines =
         wr.substitutionPeriods > 0 ? [`${wr.substitutionPeriods} tiết`, ...wr.substitutionDetails] : [''];
-      const dutySum = Number((wr.dutyPeriods + wr.specialActivityPeriods).toFixed(2));
-      const dutyLines: string[] = [];
-      if (dutySum > 0) {
-        dutyLines.push(String(dutySum));
-        if (wr.dutyDetails.length > 0) dutyLines.push(wr.dutyDetails.join('; '));
-        if (wr.specialActivityPeriods > 0) dutyLines.push(`GDĐP/HĐTN: +${wr.specialActivityPeriods}`);
-      } else {
-        dutyLines.push('0');
-      }
+      const col3Lines =
+        wr.assignedDetails.length > 0
+          ? [formatPeriodsVi(wr.assignedPeriods), ...wr.assignedDetails]
+          : [formatPeriodsVi(wr.assignedPeriods)];
+      const dutyLines: string[] =
+        wr.dutyPeriods > 0 ? [formatPeriodsVi(wr.dutyPeriods), ...wr.dutyDetails] : [''];
 
       const rowCells = [
         { lines: [`${wr.weekLabel}`, `(${fmtDM(wr.startDate)} – ${fmtDM(wr.endDate)})`], align: AlignmentType.CENTER, bold: false },
         { lines: [wr.classesTaught || '—'], align: AlignmentType.LEFT, bold: false },
         { lines: [wr.standardPeriods ? String(wr.standardPeriods) : ''], align: AlignmentType.CENTER, bold: false },
-        { lines: [String(wr.assignedPeriods)], align: AlignmentType.CENTER, bold: false },
+        { lines: col3Lines, align: AlignmentType.CENTER, bold: wr.assignedDetails.length > 0 },
         { lines: notTaughtLines, align: AlignmentType.LEFT, bold: false },
         { lines: makeupLines, align: AlignmentType.LEFT, bold: false },
         { lines: subLines, align: AlignmentType.LEFT, bold: false },
@@ -1752,15 +1837,41 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
       tableRows.push(
         new TableRow({
           cantSplit: true,
-          children: rowCells.map((rc, idx) =>
-            new TableCell({
+          children: rowCells.map((rc, idx) => {
+            // Riêng ô Cột 3 và Cột 7 khi có nhiều dòng: hàng 1 cỡ chuẩn, các hàng chi tiết nhỏ hơn 2pt
+            if ((idx === 3 || idx === 7) && rc.lines.length > 1) {
+              const detailSz = Math.max(18, bodySz - 4);
+              const paras = rc.lines.map(
+                (line, lIdx) =>
+                  new Paragraph({
+                    alignment: rc.align,
+                    spacing: { before: 0, after: 0, line: lineSp },
+                    children: [
+                      new TextRun({
+                        text: line,
+                        font: FONT,
+                        size: lIdx === 0 ? bodySz : detailSz,
+                        bold: lIdx === 0,
+                      }),
+                    ],
+                  }),
+              );
+              return new TableCell({
+                width: { size: colWidths[idx], type: WidthType.DXA },
+                verticalAlign: VerticalAlign.CENTER,
+                borders: cellBorders,
+                margins: { top: cellPadY, bottom: cellPadY, left: 30, right: 30 },
+                children: paras,
+              });
+            }
+            return new TableCell({
               width: { size: colWidths[idx], type: WidthType.DXA },
               verticalAlign: VerticalAlign.CENTER,
               borders: cellBorders,
               margins: { top: cellPadY, bottom: cellPadY, left: 30, right: 30 },
               children: makeLines(rc.lines, rc.align, bodySz, rc.bold),
-            }),
-          ),
+            });
+          }),
         }),
       );
     }
@@ -2123,20 +2234,17 @@ statementsRouter.get('/years/:yearId/my-export-pdf', async (req, res, next) => {
       const makeup = wr.makeupPeriods > 0 ? [`${wr.makeupPeriods} tiết`, ...wr.makeupDetails].join('\n') : '';
       const sub =
         wr.substitutionPeriods > 0 ? [`${wr.substitutionPeriods} tiết`, ...wr.substitutionDetails].join('\n') : '';
-      const dutySum = Number((wr.dutyPeriods + wr.specialActivityPeriods).toFixed(2));
-      const dutyLines: string[] = [];
-      if (dutySum > 0) {
-        dutyLines.push(String(dutySum));
-        if (wr.dutyDetails.length > 0) dutyLines.push(wr.dutyDetails.join('; '));
-        if (wr.specialActivityPeriods > 0) dutyLines.push(`GDĐP/HĐTN: +${wr.specialActivityPeriods}`);
-      } else {
-        dutyLines.push('0');
-      }
+      const col3Text =
+        wr.assignedDetails.length > 0
+          ? [formatPeriodsVi(wr.assignedPeriods), ...wr.assignedDetails].join('\n')
+          : formatPeriodsVi(wr.assignedPeriods);
+      const dutyLines: string[] =
+        wr.dutyPeriods > 0 ? [formatPeriodsVi(wr.dutyPeriods), ...wr.dutyDetails] : [''];
       return [
         `${wr.weekLabel}\n(${fmtDM(wr.startDate)} – ${fmtDM(wr.endDate)})`,
         wr.classesTaught || '—',
         wr.standardPeriods ? String(wr.standardPeriods) : '',
-        String(wr.assignedPeriods),
+        col3Text,
         notTaught,
         makeup,
         sub,

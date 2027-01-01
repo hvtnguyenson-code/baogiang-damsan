@@ -77,6 +77,8 @@ interface ProgrammePlanItem {
   unmatchedNames: string[];
   coefficient: number;
   periodsPerTeacher: number;
+  defaultDate?: string | null;
+  weekDateRange?: string | null;
   isConfirmed: boolean;
   confirmedDate: string | null;
   confirmedCount: number;
@@ -377,7 +379,7 @@ export function SpecialActivitiesPage() {
 
   const openConfirmModal = (item: ProgrammePlanItem) => {
     setConfirmModalItem(item);
-    setConfirmDate(item.confirmedDate ?? todayVnIso());
+    setConfirmDate(item.defaultDate ?? item.confirmedDate ?? todayVnIso());
     setConfirmRawPeriods(item.rawPeriods);
     setConfirmTeacherIds([...item.teacherIds]);
     const defaultClassIds =
@@ -1589,7 +1591,7 @@ export function SpecialActivitiesPage() {
 
               {confirmModalItem.isConfirmed && (
                 <div className="p-2 rounded bg-[#fffbeb] border border-[#f59e0b] text-xs text-[#78350f]">
-                  Dòng này đã được xác nhận trước đó ({confirmModalItem.confirmedCount} lượt). Xác nhận tiếp sẽ ghi thêm bản ghi mới.
+                  Dòng này đã được xác nhận trước đó ({confirmModalItem.confirmedCount} lượt). Khi bấm <strong>Xác nhận lại</strong>, hệ thống sẽ <strong>thay thế</strong> bản ghi cũ (không bị nhân đôi số tiết).
                 </div>
               )}
 
@@ -1597,6 +1599,12 @@ export function SpecialActivitiesPage() {
                 <div>
                   <label className="block text-xs font-semibold mb-1">Ngày thực hiện *</label>
                   <DateInputVi value={confirmDate} onChange={setConfirmDate} required />
+                  {confirmModalItem.defaultDate && (
+                    <div className="text-[10px] text-[#0f766e] mt-0.5">
+                      Mặc định theo Tuần {confirmModalItem.weekFrom}:{' '}
+                      {confirmModalItem.defaultDate.split('-').reverse().join('/')}
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-semibold mb-1">Số tiết thực dạy *</label>
