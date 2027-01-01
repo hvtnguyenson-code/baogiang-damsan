@@ -22,6 +22,7 @@ import { requireAuth } from '../middleware/auth';
 import { buildYearTeachingLedger, isoDate } from '../lib/teaching-engine';
 import { registerVietnameseFonts } from '../lib/pdf-fonts';
 import { selectDefaultSchoolWeek, todayVnIso } from '../lib/vn-time';
+import { getSpecialCoefficients } from '../lib/special-coefficients';
 
 function normalizeSubjectVi(s: string): string {
   return s
@@ -193,6 +194,10 @@ scheduleRouter.get('/years/:yearId/weekly', async (req, res, next) => {
       substitutePeriods: number;
       dutyPeriods: number;
       dutyDetails: string[];
+      gddpPeriods: number;
+      gddpDetail: string | null;
+      hdtnPeriods: number;
+      hdtnDetail: string | null;
       specialActivityPeriods: number;
       specialActivityDetails: string[];
       standardPeriods: number;
@@ -207,7 +212,7 @@ scheduleRouter.get('/years/:yearId/weekly', async (req, res, next) => {
       const allowedRoles: UserRole[] =
         effectiveRole === UserRole.SUBJECT_HEAD ? [UserRole.SUBJECT_HEAD, UserRole.TEACHER] : [effectiveRole];
 
-      const [workloadRules, dutyAssignments, weekActivities] = await Promise.all([
+      const [workloadRules, dutyAssignments, weekActivities, specialCoefs] = await Promise.all([
         prisma.workloadRule.findMany({
           where: {
             academicYearId: yearId,
@@ -232,6 +237,7 @@ scheduleRouter.get('/years/:yearId/weekly', async (req, res, next) => {
             date: { gte: wStart, lte: wEnd },
           },
         }),
+        getSpecialCoefficients(yearId),
       ]);
 
       // Định mức chuẩn đang hiệu lực (fallback bản ghi sớm nhất cùng vai trò nếu xem đầu năm)
@@ -260,17 +266,40 @@ scheduleRouter.get('/years/:yearId/weekly', async (req, res, next) => {
         }
       }
 
-      // GDĐP / HĐTN-HN đã xác nhận trong tuần
-      let gddpSum = 0;
-      let hdtnSum = 0;
-      for (const act of weekActivities) {
-        if (act.programmeType === SpecialProgrammeType.GDDP) gddpSum = round2(gddpSum + act.periodsCount);
-        else hdtnSum = round2(hdtnSum + act.periodsCount);
-      }
-      const specialActivityPeriods = round2(gddpSum + hdtnSum);
+      // GDĐP / HĐTN-HN đã xác nhận trong tuần (tách riêng 2 trường độc lập)
+      const gddpActs = weekActivities.filter((a) => a.programmeType === SpecialProgrammeType.GDDP);
+      const hdtnActs = weekActivities.filter((a) => a.programmeType === SpecialProgrammeType.HDTN_HN);
+      const gddpPeriods = round2(gddpActs.reduce((sum, a) => sum + a.periodsCount, 0));
+      const hdtnPeriods = round2(hdtnActs.reduce((sum, a) => sum + a.periodsCount, 0));
+
+      const formatCoefLabel = (c: number) => `×${Number.isInteger(c) ? c.toFixed(1) : c}`;
+      const buildActivityDetail = (
+        acts: typeof weekActivities,
+        classCoef: number,
+        groupCoef: number,
+      ): string | null => {
+        if (acts.length === 0) return null;
+        const classCount = acts.filter((a) => a.classId !== null).length;
+        const groupCount = acts.length - classCount;
+        const parts: string[] = [];
+        if (classCount > 0) parts.push(`${classCount} lớp (${formatCoefLabel(classCoef)})`);
+        if (groupCount > 0) parts.push(`Theo khối (${formatCoefLabel(groupCoef)})`);
+        return parts.length > 0 ? parts.join(' · ') : null;
+      };
+
+      const gddpDetail =
+        gddpPeriods > 0
+          ? buildActivityDetail(gddpActs, specialCoefs.gddpClassCoef, specialCoefs.gddpGroupCoef)
+          : null;
+      const hdtnDetail =
+        hdtnPeriods > 0
+          ? buildActivityDetail(hdtnActs, specialCoefs.hdtnClassCoef, specialCoefs.hdtnGroupCoef)
+          : null;
+
+      const specialActivityPeriods = round2(gddpPeriods + hdtnPeriods);
       const specialActivityDetails: string[] = [];
-      if (gddpSum > 0) specialActivityDetails.push(`GDĐP +${gddpSum}`);
-      if (hdtnSum > 0) specialActivityDetails.push(`HĐTN +${hdtnSum}`);
+      if (gddpPeriods > 0) specialActivityDetails.push(`GDĐP +${gddpPeriods}`);
+      if (hdtnPeriods > 0) specialActivityDetails.push(`HĐTN +${hdtnPeriods}`);
 
       // Đếm tiết TKB, Nghỉ, Dạy bù, Dạy thay / Coi lớp (loại trừ SHL/CC/marker khỏi scheduledPeriods)
       let scheduledPeriods = 0;
@@ -314,7 +343,7 @@ scheduleRouter.get('/years/:yearId/weekly', async (req, res, next) => {
       }
 
       const totalPeriods = round2(
-        scheduledPeriods - absentPeriods + makeupPeriods + substitutePeriods + dutyPeriods + specialActivityPeriods,
+        scheduledPeriods - absentPeriods + makeupPeriods + substitutePeriods + dutyPeriods + gddpPeriods + hdtnPeriods,
       );
 
       weeklySummary = {
@@ -324,6 +353,10 @@ scheduleRouter.get('/years/:yearId/weekly', async (req, res, next) => {
         substitutePeriods,
         dutyPeriods,
         dutyDetails,
+        gddpPeriods,
+        gddpDetail,
+        hdtnPeriods,
+        hdtnDetail,
         specialActivityPeriods,
         specialActivityDetails,
         standardPeriods,

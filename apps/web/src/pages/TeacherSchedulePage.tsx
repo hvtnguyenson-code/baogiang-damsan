@@ -64,6 +64,10 @@ interface WeeklySummary {
   substitutePeriods: number;
   dutyPeriods: number;
   dutyDetails: string[];
+  gddpPeriods: number;
+  gddpDetail: string | null;
+  hdtnPeriods: number;
+  hdtnDetail: string | null;
   specialActivityPeriods: number;
   specialActivityDetails: string[];
   standardPeriods: number;
@@ -714,30 +718,27 @@ export function TeacherSchedulePage() {
           </div>
         </div>
 
-        {/* Bộ 6 thẻ thống kê tuần chuẩn thực tế (lưới 2×3) */}
+        {/* Bộ 8 thẻ thống kê tuần cân đối 2 cột × 4 hàng */}
         {ws ? (
           <div className="grid grid-cols-2 gap-2">
-            {/* Ô 1: Tổng dạy & kiêm nhiệm (nổi bật) */}
-            <div className="ds-card p-2.5 bg-blue-50 border-blue-300">
+            {/* Hàng 1 - Ô 1: Tổng dạy & kiêm nhiệm (nổi bật) */}
+            <div className="ds-card px-3 py-2.5 bg-blue-50 border-blue-300">
               <div className="text-[10px] font-bold text-[#1e3a8a] leading-tight">TỔNG DẠY &amp; KIÊM NHIỆM</div>
               <div className="text-xl font-extrabold text-[#1e3a8a] mt-0.5 leading-tight">{ws.totalPeriods}</div>
-              <div className="text-[10px] text-[#334155] leading-tight mt-0.5 break-words">
+              <div className="text-[10px] text-[#334155] leading-tight mt-0.5">
                 Định mức: {ws.standardPeriods}t/tuần
-                {ws.specialActivityPeriods > 0 && ws.specialActivityDetails.length > 0 && (
-                  <span> · gồm {ws.specialActivityDetails.join(', ')}</span>
-                )}
               </div>
             </div>
 
-            {/* Ô 2: Tiết theo TKB (đã trừ SHL) */}
-            <div className="ds-card p-2.5">
+            {/* Hàng 1 - Ô 2: Tiết theo TKB (đã trừ SHL) */}
+            <div className="ds-card px-3 py-2.5">
               <div className="text-[10px] font-bold text-[#475569] leading-tight">TIẾT THEO TKB</div>
               <div className="text-xl font-bold text-[#1e3a8a] mt-0.5 leading-tight">{ws.scheduledPeriods}</div>
               <div className="text-[10px] text-[#64748b] leading-tight mt-0.5">Đã trừ SHL</div>
             </div>
 
-            {/* Ô 3: Kiêm nhiệm / CN */}
-            <div className="ds-card p-2.5">
+            {/* Hàng 2 - Ô 3: Kiêm nhiệm / CN */}
+            <div className="ds-card px-3 py-2.5">
               <div className="text-[10px] font-bold text-[#475569] leading-tight">KIÊM NHIỆM / CN</div>
               <div className="text-xl font-bold text-purple-700 mt-0.5 leading-tight">{ws.dutyPeriods}</div>
               <div className="text-[10px] text-[#64748b] leading-tight mt-0.5 break-words">
@@ -745,22 +746,48 @@ export function TeacherSchedulePage() {
               </div>
             </div>
 
-            {/* Ô 4: Nghỉ / Không dạy */}
-            <div className="ds-card p-2.5">
+            {/* Hàng 2 - Ô 4: Nghỉ / Không dạy */}
+            <div className="ds-card px-3 py-2.5">
               <div className="text-[10px] font-bold text-[#475569] leading-tight">NGHỈ / KHÔNG DẠY</div>
               <div className="text-xl font-bold text-rose-600 mt-0.5 leading-tight">{ws.absentPeriods}</div>
             </div>
 
-            {/* Ô 5: Dạy bù */}
-            <div className="ds-card p-2.5">
+            {/* Hàng 3 - Ô 5: Dạy bù */}
+            <div className="ds-card px-3 py-2.5">
               <div className="text-[10px] font-bold text-[#475569] leading-tight">DẠY BÙ</div>
               <div className="text-xl font-bold text-emerald-600 mt-0.5 leading-tight">{ws.makeupPeriods}</div>
             </div>
 
-            {/* Ô 6: Dạy thay / Coi lớp */}
-            <div className="ds-card p-2.5">
+            {/* Hàng 3 - Ô 6: Dạy thay / Coi lớp */}
+            <div className="ds-card px-3 py-2.5">
               <div className="text-[10px] font-bold text-[#475569] leading-tight">DẠY THAY / COI LỚP</div>
               <div className="text-xl font-bold text-amber-600 mt-0.5 leading-tight">{ws.substitutePeriods}</div>
+            </div>
+
+            {/* Hàng 4 - Ô 7: GDĐP */}
+            <div
+              className={`ds-card px-3 py-2.5 ${
+                ws.gddpPeriods > 0 ? 'border-teal-200 bg-teal-50/40' : ''
+              }`}
+            >
+              <div className="text-[10px] font-bold text-[#475569] leading-tight">GDĐP</div>
+              <div className="text-xl font-bold text-teal-700 mt-0.5 leading-tight">{ws.gddpPeriods}</div>
+              {ws.gddpPeriods > 0 && ws.gddpDetail && (
+                <div className="text-[10px] text-teal-800/90 leading-tight mt-0.5 break-words">{ws.gddpDetail}</div>
+              )}
+            </div>
+
+            {/* Hàng 4 - Ô 8: HĐTN-HN */}
+            <div
+              className={`ds-card px-3 py-2.5 ${
+                ws.hdtnPeriods > 0 ? 'border-indigo-200 bg-indigo-50/40' : ''
+              }`}
+            >
+              <div className="text-[10px] font-bold text-[#475569] leading-tight">HĐTN-HN</div>
+              <div className="text-xl font-bold text-indigo-700 mt-0.5 leading-tight">{ws.hdtnPeriods}</div>
+              {ws.hdtnPeriods > 0 && ws.hdtnDetail && (
+                <div className="text-[10px] text-indigo-800/90 leading-tight mt-0.5 break-words">{ws.hdtnDetail}</div>
+              )}
             </div>
           </div>
         ) : (
