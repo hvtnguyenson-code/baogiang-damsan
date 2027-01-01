@@ -13,6 +13,8 @@ type SubTab = 'queue' | 'stats';
 interface WeekOption {
   id: string;
   weekNumber: number;
+  displayCode?: string;
+  isNoQuota?: boolean;
   semester: number;
   startDate: string;
   endDate: string;
@@ -508,7 +510,7 @@ export function ApprovalStatsPage() {
                   <SearchableSelect
                     options={weeks.map((w) => ({
                       value: w.id,
-                      label: `Tuần ${String(w.weekNumber).padStart(2, '0')} (${shortDayMonth(w.startDate)} → ${shortDayMonth(w.endDate)})${w.isHoliday ? ' [Nghỉ]' : ''}`,
+                      label: `Tuần ${w.displayCode ?? String(w.weekNumber).padStart(2, '0')} (${shortDayMonth(w.startDate)} → ${shortDayMonth(w.endDate)})${w.isHoliday ? ' [Nghỉ]' : ''}${w.isNoQuota ? ' [ĐM 0]' : ''}`,
                       sublabel: `HK${w.semester}`,
                     }))}
                     value={selectedWeekId}

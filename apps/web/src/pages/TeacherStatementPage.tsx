@@ -22,6 +22,8 @@ interface AcademicWeek {
   id: string;
   semester: number;
   weekNumber: number;
+  displayCode?: string;
+  isNoQuota?: boolean;
   startDate: string;
   endDate: string;
   isHoliday: boolean;
@@ -407,7 +409,7 @@ export function TeacherStatementPage() {
                   <SearchableSelect
                     options={weeks.map((w) => ({
                       value: String(w.weekNumber),
-                      label: `Tuần ${String(w.weekNumber).padStart(2, '0')} (${shortDate(w.startDate.slice(0, 10))} → ${shortDate(w.endDate.slice(0, 10))})`,
+                      label: `Tuần ${w.displayCode ?? String(w.weekNumber).padStart(2, '0')} (${shortDate(w.startDate.slice(0, 10))} → ${shortDate(w.endDate.slice(0, 10))})`,
                       sublabel: `HK${w.semester}`,
                     }))}
                     value={fromWeekNum}
@@ -421,7 +423,7 @@ export function TeacherStatementPage() {
                   <SearchableSelect
                     options={weeks.map((w) => ({
                       value: String(w.weekNumber),
-                      label: `Tuần ${String(w.weekNumber).padStart(2, '0')} (${shortDate(w.startDate.slice(0, 10))} → ${shortDate(w.endDate.slice(0, 10))})`,
+                      label: `Tuần ${w.displayCode ?? String(w.weekNumber).padStart(2, '0')} (${shortDate(w.startDate.slice(0, 10))} → ${shortDate(w.endDate.slice(0, 10))})`,
                       sublabel: `HK${w.semester}`,
                     }))}
                     value={toWeekNum}

@@ -23,6 +23,7 @@ import { buildYearTeachingLedger, isoDate } from '../lib/teaching-engine';
 import { registerVietnameseFonts } from '../lib/pdf-fonts';
 import { selectDefaultSchoolWeek, todayVnIso } from '../lib/vn-time';
 import { formatCoefLabel, getSpecialCoefficients } from '../lib/special-coefficients';
+import { formatWeekDisplay, parseWeekMeta } from '../lib/week-meta';
 
 function normalizeSubjectVi(s: string): string {
   return s
@@ -251,13 +252,19 @@ scheduleRouter.get('/years/:yearId/weekly', async (req, res, next) => {
           .find((r) => r.role === effectiveRole) ??
         workloadRules[workloadRules.length - 1] ??
         null;
-      const standardPeriods = selectedWeek.isHoliday ? 0 : activeRule ? activeRule.standardPeriods : 0;
+      const selectedWeekMeta = parseWeekMeta(selectedWeek.note, selectedWeek.weekNumber);
+      const standardPeriods =
+        selectedWeek.isHoliday || selectedWeekMeta.isNoQuota
+          ? 0
+          : activeRule
+            ? activeRule.standardPeriods
+            : 0;
 
-      // Kiêm nhiệm / CN đang hiệu lực trong tuần (chống trùng theo dutyId)
+      // Kiêm nhiệm / CN đang hiệu lực trong tuần (chống trùng theo dutyId; tuần bổ sung B không cộng trùng kiêm nhiệm)
       const seenDutyIds = new Set<string>();
       const dutyDetails: string[] = [];
       let dutyPeriods = 0;
-      if (!selectedWeek.isHoliday) {
+      if (!selectedWeek.isHoliday && !selectedWeekMeta.isNoQuota) {
         for (const da of dutyAssignments) {
           if (seenDutyIds.has(da.dutyId)) continue;
           seenDutyIds.add(da.dutyId);
@@ -363,9 +370,14 @@ scheduleRouter.get('/years/:yearId/weekly', async (req, res, next) => {
       };
     }
 
+    const enrichWeek = (w: (typeof weeks)[0]) => {
+      const m = parseWeekMeta(w.note, w.weekNumber);
+      return { ...w, displayCode: m.displayCode, isNoQuota: m.isNoQuota, cleanNote: m.cleanNote };
+    };
+
     res.json({
-      weeks,
-      selectedWeek,
+      weeks: weeks.map(enrichWeek),
+      selectedWeek: enrichWeek(selectedWeek),
       todayVn: todayVnIso(),
       activeVersion,
       teacherInfo,
@@ -507,7 +519,7 @@ scheduleRouter.get('/years/:yearId/weekly/export-excel', async (req, res, next) 
     ws.getCell('A4').alignment = { horizontal: 'center' };
 
     ws.mergeCells('A5:C5');
-    ws.getCell('A5').value = `TUẦN HỌC THỨ: ${selectedWeek.weekNumber}${targetClass ? `  ·  Lớp ${targetClass.name}` : ''}`;
+    ws.getCell('A5').value = `TUẦN HỌC THỨ: ${formatWeekDisplay(selectedWeek)}${targetClass ? `  ·  Lớp ${targetClass.name}` : ''}`;
     ws.getCell('A5').font = { ...baseFont, bold: true };
 
     ws.mergeCells('D5:G5');
@@ -1074,7 +1086,7 @@ scheduleRouter.get('/years/:yearId/weekly/export-word', async (req, res, next) =
                           spacing: { before: 0, after: 20, line: 240 },
                           children: [
                             makeText(
-                              `TUẦN HỌC THỨ: ${selectedWeek.weekNumber}${targetClass ? `   ·   Lớp: ${targetClass.name}` : ''}`,
+                              `TUẦN HỌC THỨ: ${formatWeekDisplay(selectedWeek)}${targetClass ? `   ·   Lớp: ${targetClass.name}` : ''}`,
                               { bold: true, size: 26 },
                             ),
                           ],
@@ -1416,7 +1428,7 @@ scheduleRouter.get('/years/:yearId/weekly/export-pdf', async (req, res, next) =>
     y += 19;
 
     doc.font(fonts.bold).fontSize(11).text(
-      `TUẦN HỌC THỨ: ${selectedWeek.weekNumber}${targetClass ? `  ·  Lớp: ${targetClass.name}` : ''}`,
+      `TUẦN HỌC THỨ: ${formatWeekDisplay(selectedWeek)}${targetClass ? `  ·  Lớp: ${targetClass.name}` : ''}`,
       marginX,
       y,
       { width: usableW * 0.5, align: 'left' },

@@ -1,5 +1,6 @@
 import { ChangeStatus, PpctType, ScheduleChangeType, SessionShift } from '@prisma/client';
 import { prisma } from './prisma';
+import { parseWeekMeta } from './week-meta';
 
 export function isoDate(d: Date): string {
   return d.toISOString().slice(0, 10);
@@ -88,6 +89,8 @@ export interface YearTeachingLedger {
     id: string;
     semester: number;
     weekNumber: number;
+    displayCode: string;
+    isNoQuota: boolean;
     startDate: Date;
     endDate: Date;
     isHoliday: boolean;
@@ -239,7 +242,7 @@ export async function buildYearTeachingLedger(
   // VD: Địa lí 2 tiết/tuần (70 tiết CORE) -> lớp có Chuyên đề sẽ xếp 3 tiết/tuần (70 + 35 = 105 tiết).
   const totalTeachingWeeksInYear = Math.max(
     1,
-    weeks.filter((w) => !w.isHoliday).length || 35,
+    weeks.filter((w) => !w.isHoliday && !parseWeekMeta(w.note, w.weekNumber).isNoQuota).length || 35,
   );
   const maxWeeklyByClassSubj = new Map<string, { maxWeekly: number; classId: string; subjectId: string; gradeLevel: number }>();
 
@@ -299,7 +302,15 @@ export async function buildYearTeachingLedger(
 
   if (!earliestVersion || weeks.length === 0) {
     return {
-      weeks,
+      weeks: weeks.map((w) => {
+        const m = parseWeekMeta(w.note, w.weekNumber);
+        return {
+          ...w,
+          displayCode: m.displayCode,
+          isNoQuota: m.isNoQuota,
+          note: m.cleanNote,
+        };
+      }),
       sortedVersions,
       eventsByWeek,
       matchedNotTaughtChangeIds,
@@ -636,7 +647,15 @@ export async function buildYearTeachingLedger(
   }
 
   return {
-    weeks,
+    weeks: weeks.map((w) => {
+      const m = parseWeekMeta(w.note, w.weekNumber);
+      return {
+        ...w,
+        displayCode: m.displayCode,
+        isNoQuota: m.isNoQuota,
+        note: m.cleanNote,
+      };
+    }),
     sortedVersions,
     eventsByWeek,
     matchedNotTaughtChangeIds,

@@ -22,6 +22,7 @@ import { prisma } from '../lib/prisma';
 import { recordAudit } from '../lib/audit';
 import { requireAuth, requireRoles } from '../middleware/auth';
 import { buildYearTeachingLedger } from '../lib/teaching-engine';
+import { parseWeekMeta } from '../lib/week-meta';
 import { registerVietnameseFonts } from '../lib/pdf-fonts';
 import { formatVnSignatureDate } from '../lib/vn-time';
 
@@ -477,6 +478,8 @@ async function computeTeacherStatement(
   interface WeekBucket {
     weekNumber: number | null;
     weekLabel: string;
+    displayCode: string;
+    isNoQuota: boolean;
     startDate: string;
     endDate: string;
     isHoliday: boolean;
@@ -492,9 +495,15 @@ async function computeTeacherStatement(
     });
     const selectedWeeks = majorityMatched.length > 0 ? majorityMatched : weeks;
     for (const w of selectedWeeks) {
+      const wMeta = parseWeekMeta(w.note, w.weekNumber);
+      const codeDisplay = wMeta.displayCode.length === 1 && /^\d$/.test(wMeta.displayCode)
+        ? `0${wMeta.displayCode}`
+        : wMeta.displayCode;
       buckets.push({
         weekNumber: w.weekNumber,
-        weekLabel: `Tuần ${String(w.weekNumber).padStart(2, '0')}`,
+        weekLabel: `Tuần ${codeDisplay}`,
+        displayCode: wMeta.displayCode,
+        isNoQuota: wMeta.isNoQuota,
         startDate: isoDate(w.startDate),
         endDate: isoDate(w.endDate),
         isHoliday: w.isHoliday,
@@ -521,6 +530,8 @@ async function computeTeacherStatement(
         buckets.push({
           weekNumber: null,
           weekLabel: `Tuần ${idx}`,
+          displayCode: String(idx),
+          isNoQuota: false,
           startDate: isoDate(wStartDate),
           endDate: isoDate(displayEnd),
           isHoliday: false,
@@ -556,12 +567,12 @@ async function computeTeacherStatement(
       workloadRules.find(
         (r) => isoDate(r.effectiveFrom) <= b.endDate && (!r.effectiveTo || isoDate(r.effectiveTo) >= b.startDate),
       ) ?? activeRule;
-    const weekStandard = b.isHoliday ? 0 : weekRule ? weekRule.standardPeriods : 0;
+    const weekStandard = b.isHoliday || b.isNoQuota ? 0 : weekRule ? weekRule.standardPeriods : 0;
 
     const weekDutyIds = new Set<string>();
     const weekDutyDetails: string[] = [];
     let weekDutyPeriods = 0;
-    if (!b.isHoliday) {
+    if (!b.isHoliday && !b.isNoQuota) {
       for (const da of dutyAssignments) {
         if (isoDate(da.effectiveFrom) > b.endDate) continue;
         if (da.effectiveTo && isoDate(da.effectiveTo) < b.startDate) continue;

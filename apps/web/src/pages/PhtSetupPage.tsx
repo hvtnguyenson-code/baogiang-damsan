@@ -15,9 +15,17 @@ interface AcademicWeek {
   id: string;
   semester: number;
   weekNumber: number;
+  displayCode?: string;
+  isNoQuota?: boolean;
+  cleanNote?: string | null;
   startDate: string;
   endDate: string;
+  isHoliday?: boolean;
   note: string | null;
+}
+
+function getWeekCode(w: { weekNumber: number; displayCode?: string }): string {
+  return w.displayCode ?? String(w.weekNumber);
 }
 
 interface SchoolClass {
@@ -209,6 +217,69 @@ export function PhtSetupPage() {
       });
       await refreshYears();
     }, `Đã tạo năm học ${yearName} và đặt làm năm học hiện hành.`);
+  };
+
+  // Modal chèn tuần nghỉ dài & chèn tuần đặc biệt A/B
+  const [showHolidayModal, setShowHolidayModal] = useState(false);
+  const [holFromWeekId, setHolFromWeekId] = useState('');
+  const [holWeeksCount, setHolWeeksCount] = useState(1);
+  const [holReason, setHolReason] = useState('');
+
+  const [showSpecialPairModal, setShowSpecialPairModal] = useState(false);
+  const [spSourceWeekId, setSpSourceWeekId] = useState('');
+  const [spInsertBeforeId, setSpInsertBeforeId] = useState('');
+  const [spNote, setSpNote] = useState('');
+
+  const handleInsertHolidayWeeks = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedYearId || !holFromWeekId) return;
+    void runAction(async () => {
+      await apiRequest(`/api/setup/years/${selectedYearId}/weeks/insert-holiday`, {
+        method: 'POST',
+        body: JSON.stringify({
+          fromWeekId: holFromWeekId,
+          holidayWeeks: holWeeksCount,
+          reason: holReason.trim() || undefined,
+        }),
+      });
+      setShowHolidayModal(false);
+      setHolReason('');
+    }, `Đã chèn ${holWeeksCount} tuần nghỉ và đẩy lùi các tuần phía sau.`);
+  };
+
+  const handleInsertSpecialPair = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedYearId || !spSourceWeekId) return;
+    void runAction(async () => {
+      const res = await apiRequest<{ codeA: string; codeB: string }>(
+        `/api/setup/years/${selectedYearId}/weeks/insert-special-pair`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            sourceWeekId: spSourceWeekId,
+            insertBeforeWeekId: spInsertBeforeId || null,
+            note: spNote.trim() || undefined,
+          }),
+        },
+      );
+      setShowSpecialPairModal(false);
+      setSpNote('');
+      setNotice({
+        type: 'success',
+        text: `Đã đánh dấu Tuần ${res.codeA} và chèn Tuần bổ sung ${res.codeB} (định mức 0).`,
+      });
+    }, 'Đã chèn tuần đặc biệt A/B thành công.');
+  };
+
+  const handleRemoveSpecialWeek = (w: AcademicWeek) => {
+    if (!selectedYearId) return;
+    const code = getWeekCode(w);
+    if (!window.confirm(`Gỡ bỏ tuần đặc biệt ${code} và kéo lùi ngày các tuần phía sau lại 1 tuần?`)) return;
+    void runAction(async () => {
+      await apiRequest(`/api/setup/years/${selectedYearId}/weeks/${w.id}/remove-special`, {
+        method: 'DELETE',
+      });
+    }, `Đã gỡ bỏ tuần bổ sung ${code} và khôi phục lịch tuần học.`);
   };
 
   const handleGenerateWeeks = (e: React.FormEvent) => {
@@ -573,29 +644,263 @@ export function PhtSetupPage() {
             </form>
 
             {weeks.length > 0 && (
-              <div className="ds-card overflow-x-auto max-h-[340px]">
-                <table className="w-full text-sm text-left">
-                  <thead className="bg-[#1e293b] text-white sticky top-0">
-                    <tr>
-                      <th className="px-3 py-2">Tuần</th>
-                      <th className="px-3 py-2">Học kỳ</th>
-                      <th className="px-3 py-2">Từ ngày</th>
-                      <th className="px-3 py-2">Đến ngày</th>
-                      <th className="px-3 py-2">Ghi chú</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#cbd5e1]">
-                    {weeks.map((w) => (
-                      <tr key={w.id} className="hover:bg-[#f8fafc]">
-                        <td className="px-3 py-2 font-bold font-mono">Tuần {w.weekNumber}</td>
-                        <td className="px-3 py-2">HK{w.semester}</td>
-                        <td className="px-3 py-2 font-mono text-xs">{formatDateVi(w.startDate)}</td>
-                        <td className="px-3 py-2 font-mono text-xs">{formatDateVi(w.endDate)}</td>
-                        <td className="px-3 py-2 text-xs text-[#475569]">{w.note ?? ''}</td>
+              <div className="ds-card overflow-hidden">
+                <div className="bg-[#f1f5f9] border-b border-[#cbd5e1] px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-bold text-[#0f172a]">
+                    Tổng: {weeks.filter((w) => !w.isHoliday && !w.isNoQuota).length} tuần định mức
+                    {weeks.some((w) => w.isNoQuota) && (
+                      <span className="text-[#0f766e]">
+                        {' '}
+                        (+{weeks.filter((w) => w.isNoQuota).length} tuần đặc biệt B)
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setHolFromWeekId(weeks[0]?.id ?? '');
+                        setHolWeeksCount(1);
+                        setHolReason('');
+                        setShowHolidayModal(true);
+                      }}
+                      className="text-[11px] font-bold px-2.5 py-1 rounded border border-[#b45309] bg-[#fffbeb] text-[#92400e] hover:bg-[#fef3c7]"
+                    >
+                      + Chèn tuần nghỉ (đẩy lùi)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSpSourceWeekId(weeks[0]?.id ?? '');
+                        setSpInsertBeforeId('');
+                        setSpNote('');
+                        setShowSpecialPairModal(true);
+                      }}
+                      className="text-[11px] font-bold px-2.5 py-1 rounded border border-[#0f766e] bg-[#f0fdfa] text-[#0f766e] hover:bg-[#ccfbf1]"
+                    >
+                      + Chèn tuần đặc biệt (A/B)
+                    </button>
+                  </div>
+                </div>
+                <div className="overflow-x-auto max-h-[340px]">
+                  <table className="w-full text-sm text-left">
+                    <thead className="bg-[#1e293b] text-white sticky top-0">
+                      <tr>
+                        <th className="px-3 py-2">Tuần</th>
+                        <th className="px-3 py-2">Học kỳ</th>
+                        <th className="px-3 py-2">Từ ngày</th>
+                        <th className="px-3 py-2">Đến ngày</th>
+                        <th className="px-3 py-2">Ghi chú</th>
+                        <th className="px-3 py-2 text-right"></th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-[#cbd5e1]">
+                      {weeks.map((w) => {
+                        const code = getWeekCode(w);
+                        const isA = /[A]$/i.test(code);
+                        return (
+                          <tr
+                            key={w.id}
+                            className={w.isNoQuota ? 'bg-[#f0fdfa]/60' : 'hover:bg-[#f8fafc]'}
+                          >
+                            <td className="px-3 py-2 font-bold font-mono whitespace-nowrap">
+                              <span>Tuần {code}</span>
+                              {w.isNoQuota && (
+                                <span className="ml-1.5 text-[10px] font-sans font-bold px-1.5 py-0.5 rounded bg-[#ccfbf1] text-[#0f766e] border border-[#5eead4]">
+                                  Bổ sung · ĐM 0
+                                </span>
+                              )}
+                              {isA && !w.isNoQuota && (
+                                <span className="ml-1.5 text-[10px] font-sans font-bold px-1.5 py-0.5 rounded bg-[#fef3c7] text-[#92400e] border border-[#fcd34d]">
+                                  Cặp A
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-3 py-2">HK{w.semester}</td>
+                            <td className="px-3 py-2 font-mono text-xs">{formatDateVi(w.startDate)}</td>
+                            <td className="px-3 py-2 font-mono text-xs">{formatDateVi(w.endDate)}</td>
+                            <td className="px-3 py-2 text-xs text-[#475569]">
+                              {w.cleanNote ?? (w.note && !w.note.includes('[WCODE:') ? w.note : '')}
+                            </td>
+                            <td className="px-3 py-2 text-right whitespace-nowrap">
+                              {w.isNoQuota && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveSpecialWeek(w)}
+                                  className="text-[11px] font-semibold text-[#9f1239] hover:underline"
+                                >
+                                  Gỡ tuần bổ sung
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* Modal Chèn tuần nghỉ dài (đẩy lùi) */}
+            {showHolidayModal && (
+              <div
+                className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+                onClick={() => setShowHolidayModal(false)}
+              >
+                <form
+                  onSubmit={handleInsertHolidayWeeks}
+                  onClick={(e) => e.stopPropagation()}
+                  className="bg-white rounded-lg shadow-xl max-w-md w-full overflow-hidden border border-[#cbd5e1]"
+                >
+                  <div className="bg-[#b45309] text-white px-4 py-3 font-bold text-sm">
+                    Chèn tuần nghỉ dài (đẩy lùi các tuần sau)
+                  </div>
+                  <div className="p-4 space-y-3 text-sm">
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">Bắt đầu đẩy lùi từ tuần *</label>
+                      <select
+                        value={holFromWeekId}
+                        onChange={(e) => setHolFromWeekId(e.target.value)}
+                        className="ds-input"
+                        required
+                      >
+                        {weeks.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            Tuần {getWeekCode(w)} ({formatDateVi(w.startDate)} – {formatDateVi(w.endDate)})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">Số tuần nghỉ chèn vào (1–4) *</label>
+                      <select
+                        value={holWeeksCount}
+                        onChange={(e) => setHolWeeksCount(Number(e.target.value))}
+                        className="ds-input"
+                      >
+                        {[1, 2, 3, 4].map((n) => (
+                          <option key={n} value={n}>
+                            {n} tuần (+{n * 7} ngày)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">Lý do (tùy chọn)</label>
+                      <input
+                        value={holReason}
+                        onChange={(e) => setHolReason(e.target.value)}
+                        placeholder="VD: Nghỉ Tết Nguyên đán..."
+                        className="ds-input"
+                      />
+                    </div>
+                    {(() => {
+                      const target = weeks.find((w) => w.id === holFromWeekId);
+                      const last = weeks[weeks.length - 1];
+                      if (!target || !last) return null;
+                      const shiftMs = holWeeksCount * 7 * 86_400_000;
+                      const newTargetStart = new Date(new Date(target.startDate).getTime() + shiftMs).toISOString().slice(0, 10);
+                      const newLastEnd = new Date(new Date(last.endDate).getTime() + shiftMs).toISOString().slice(0, 10);
+                      return (
+                        <div className="p-2.5 rounded bg-[#fffbeb] border border-[#fcd34d] text-xs text-[#92400e]">
+                          Tuần <strong>{getWeekCode(target)}</strong> sẽ bắt đầu ngày{' '}
+                          <strong>{formatDateVi(newTargetStart)}</strong>. Tuần cuối năm kết thúc ngày{' '}
+                          <strong>{formatDateVi(newLastEnd)}</strong>.
+                        </div>
+                      );
+                    })()}
+                    <div className="flex justify-end gap-2 pt-2 border-t border-[#e2e8f0]">
+                      <button
+                        type="button"
+                        onClick={() => setShowHolidayModal(false)}
+                        className="ds-btn-secondary text-xs px-3 py-1.5"
+                      >
+                        Hủy
+                      </button>
+                      <button type="submit" disabled={saving} className="ds-btn-primary text-xs px-3.5 py-1.5 bg-[#b45309] hover:bg-[#92400e]">
+                        Xác nhận đẩy lùi
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              </div>
+            )}
+
+            {/* Modal Chèn tuần đặc biệt A/B */}
+            {showSpecialPairModal && (
+              <div
+                className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+                onClick={() => setShowSpecialPairModal(false)}
+              >
+                <form
+                  onSubmit={handleInsertSpecialPair}
+                  onClick={(e) => e.stopPropagation()}
+                  className="bg-white rounded-lg shadow-xl max-w-md w-full overflow-hidden border border-[#cbd5e1]"
+                >
+                  <div className="bg-[#0f766e] text-white px-4 py-3 font-bold text-sm">
+                    Chèn tuần đặc biệt (Cặp A / B — không vượt 35 tuần ĐM)
+                  </div>
+                  <div className="p-4 space-y-3 text-sm">
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">Tuần hụt gốc (sẽ đổi thành A) *</label>
+                      <select
+                        value={spSourceWeekId}
+                        onChange={(e) => setSpSourceWeekId(e.target.value)}
+                        className="ds-input"
+                        required
+                      >
+                        {weeks
+                          .filter((w) => !w.isNoQuota)
+                          .map((w) => (
+                            <option key={w.id} value={w.id}>
+                              Tuần {getWeekCode(w)} ({formatDateVi(w.startDate)} – {formatDateVi(w.endDate)})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">Vị trí chèn tuần bổ sung (B, định mức 0)</label>
+                      <select
+                        value={spInsertBeforeId}
+                        onChange={(e) => setSpInsertBeforeId(e.target.value)}
+                        className="ds-input"
+                      >
+                        <option value="">Cuối năm học</option>
+                        {weeks.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            Chèn trước Tuần {getWeekCode(w)} ({formatDateVi(w.startDate)})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold mb-1">Ghi chú (tùy chọn)</label>
+                      <input
+                        value={spNote}
+                        onChange={(e) => setSpNote(e.target.value)}
+                        placeholder="VD: Tuần học bù ghép sau Tết..."
+                        className="ds-input"
+                      />
+                    </div>
+                    <div className="p-2.5 rounded bg-[#f0fdfa] border border-[#5eead4] text-xs text-[#0f766e]">
+                      Tuần gốc đổi thành <strong>A</strong> (giữ nguyên định mức), tuần chèn mới mang mã{' '}
+                      <strong>B</strong> với <strong>định mức = 0</strong> để tổng định mức cả năm không vượt 35 tuần.
+                    </div>
+                    <div className="flex justify-end gap-2 pt-2 border-t border-[#e2e8f0]">
+                      <button
+                        type="button"
+                        onClick={() => setShowSpecialPairModal(false)}
+                        className="ds-btn-secondary text-xs px-3 py-1.5"
+                      >
+                        Hủy
+                      </button>
+                      <button type="submit" disabled={saving} className="ds-btn-primary text-xs px-3.5 py-1.5 bg-[#0f766e] hover:bg-[#115e59]">
+                        Xác nhận chèn A/B
+                      </button>
+                    </div>
+                  </div>
+                </form>
               </div>
             )}
           </div>

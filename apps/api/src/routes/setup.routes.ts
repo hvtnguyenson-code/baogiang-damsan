@@ -12,6 +12,7 @@ import {
   resolveActivityCoefficient,
   specialCoefficientsSchema,
 } from '../lib/special-coefficients';
+import { encodeWeekMeta, parseWeekMeta } from '../lib/week-meta';
 import { requireAuth, requireRoles } from '../middleware/auth';
 
 export const setupRouter = Router();
@@ -31,6 +32,18 @@ setupRouter.get('/years', requireAuth, async (_req, res, next) => {
   }
 });
 
+function enrichWeeks<T extends { weekNumber: number; note: string | null }>(weeks: T[]) {
+  return weeks.map((w) => {
+    const meta = parseWeekMeta(w.note, w.weekNumber);
+    return {
+      ...w,
+      displayCode: meta.displayCode,
+      isNoQuota: meta.isNoQuota,
+      cleanNote: meta.cleanNote,
+    };
+  });
+}
+
 // Tất cả tài khoản đã đăng nhập đều được xem danh sách tuần học của năm học (phục vụ Báo giảng, Bảng kê, Duyệt tổ)
 setupRouter.get('/years/:yearId/weeks', requireAuth, async (req, res, next) => {
   try {
@@ -38,7 +51,7 @@ setupRouter.get('/years/:yearId/weeks', requireAuth, async (req, res, next) => {
       where: { academicYearId: String(req.params.yearId) },
       orderBy: { weekNumber: 'asc' },
     });
-    res.json({ weeks });
+    res.json({ weeks: enrichWeeks(weeks) });
   } catch (err) {
     next(err);
   }
@@ -429,7 +442,344 @@ setupRouter.post('/years/:yearId/generate-weeks', async (req, res, next) => {
       where: { academicYearId: year.id },
       orderBy: { weekNumber: 'asc' },
     });
-    res.json({ weeks });
+    res.json({ weeks: enrichWeeks(weeks) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Chèn tuần nghỉ dài (đẩy lùi startDate / endDate của các tuần sau mà không sinh lại 35 tuần)
+const insertHolidayWeeksSchema = z.object({
+  fromWeekId: z.string().min(1),
+  holidayWeeks: z.number().int().min(1).max(4),
+  reason: z.string().trim().max(200).optional(),
+});
+
+function addDaysToDate(d: Date, days: number): Date {
+  const next = new Date(d.getTime());
+  next.setUTCDate(next.getUTCDate() + days);
+  return next;
+}
+
+setupRouter.post('/years/:yearId/weeks/insert-holiday', async (req, res, next) => {
+  try {
+    const yearId = String(req.params.yearId);
+    const parsed = insertHolidayWeeksSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Thông tin chèn tuần nghỉ không hợp lệ.' });
+      return;
+    }
+
+    const { fromWeekId, holidayWeeks, reason } = parsed.data;
+    const allWeeks = await prisma.academicWeek.findMany({
+      where: { academicYearId: yearId },
+      orderBy: { weekNumber: 'asc' },
+    });
+    const target = allWeeks.find((w) => w.id === fromWeekId);
+    if (!target) {
+      res.status(404).json({ error: 'Không tìm thấy tuần học bắt đầu đẩy lùi.' });
+      return;
+    }
+
+    const shiftDays = holidayWeeks * 7;
+    const affected = allWeeks.filter((w) => w.weekNumber >= target.weekNumber);
+
+    await prisma.$transaction(
+      affected.map((w) =>
+        prisma.academicWeek.update({
+          where: { id: w.id },
+          data: {
+            startDate: addDaysToDate(w.startDate, shiftDays),
+            endDate: addDaysToDate(w.endDate, shiftDays),
+          },
+        }),
+      ),
+    );
+
+    const targetMeta = parseWeekMeta(target.note, target.weekNumber);
+    await recordAudit({
+      actorId: req.user!.id,
+      action: 'ACADEMIC_WEEKS_SHIFTED',
+      entityType: 'AcademicYear',
+      entityId: yearId,
+      summary: `Chèn ${holidayWeeks} tuần nghỉ từ Tuần ${targetMeta.displayCode} (đẩy lùi ${affected.length} tuần phía sau +${shiftDays} ngày)${reason ? ` — ${reason}` : ''}`,
+      metadata: { fromWeekId, fromWeekNumber: target.weekNumber, holidayWeeks, reason: reason ?? null },
+      req,
+    });
+
+    const updated = await prisma.academicWeek.findMany({
+      where: { academicYearId: yearId },
+      orderBy: { weekNumber: 'asc' },
+    });
+    res.json({ weeks: enrichWeeks(updated), shiftedCount: affected.length });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Dịch chuyển ngày các tuần học (+/- N tuần, phục vụ kéo lùi lại nếu thao tác nhầm)
+const shiftDatesSchema = z.object({
+  fromWeekId: z.string().min(1),
+  deltaWeeks: z.number().int().min(-4).max(4).refine((v) => v !== 0, 'Số tuần dịch chuyển phải khác 0.'),
+});
+
+setupRouter.post('/years/:yearId/weeks/shift-dates', async (req, res, next) => {
+  try {
+    const yearId = String(req.params.yearId);
+    const parsed = shiftDatesSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Thông tin dịch chuyển không hợp lệ.' });
+      return;
+    }
+
+    const { fromWeekId, deltaWeeks } = parsed.data;
+    const allWeeks = await prisma.academicWeek.findMany({
+      where: { academicYearId: yearId },
+      orderBy: { weekNumber: 'asc' },
+    });
+    const target = allWeeks.find((w) => w.id === fromWeekId);
+    if (!target) {
+      res.status(404).json({ error: 'Không tìm thấy tuần học bắt đầu dịch chuyển.' });
+      return;
+    }
+
+    const shiftDays = deltaWeeks * 7;
+    const affected = allWeeks.filter((w) => w.weekNumber >= target.weekNumber);
+
+    await prisma.$transaction(
+      affected.map((w) =>
+        prisma.academicWeek.update({
+          where: { id: w.id },
+          data: {
+            startDate: addDaysToDate(w.startDate, shiftDays),
+            endDate: addDaysToDate(w.endDate, shiftDays),
+          },
+        }),
+      ),
+    );
+
+    await recordAudit({
+      actorId: req.user!.id,
+      action: 'ACADEMIC_WEEKS_SHIFTED',
+      entityType: 'AcademicYear',
+      entityId: yearId,
+      summary: `Dịch chuyển ${deltaWeeks > 0 ? `+${deltaWeeks}` : deltaWeeks} tuần từ Tuần ${parseWeekMeta(target.note, target.weekNumber).displayCode} (${affected.length} tuần)`,
+      metadata: { fromWeekId, deltaWeeks },
+      req,
+    });
+
+    const updated = await prisma.academicWeek.findMany({
+      where: { academicYearId: yearId },
+      orderBy: { weekNumber: 'asc' },
+    });
+    res.json({ weeks: enrichWeeks(updated), shiftedCount: affected.length });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Chèn tuần đặc biệt dạng cặp A / B (VD 20 -> 20A và chèn 20B định mức 0)
+const insertSpecialPairSchema = z.object({
+  sourceWeekId: z.string().min(1),
+  insertBeforeWeekId: z.string().nullable().optional(),
+  note: z.string().trim().max(200).optional(),
+});
+
+setupRouter.post('/years/:yearId/weeks/insert-special-pair', async (req, res, next) => {
+  try {
+    const yearId = String(req.params.yearId);
+    const parsed = insertSpecialPairSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Thông tin chèn tuần đặc biệt không hợp lệ.' });
+      return;
+    }
+
+    const { sourceWeekId, insertBeforeWeekId, note } = parsed.data;
+    const allWeeks = await prisma.academicWeek.findMany({
+      where: { academicYearId: yearId },
+      orderBy: { weekNumber: 'asc' },
+    });
+    const sourceWeek = allWeeks.find((w) => w.id === sourceWeekId);
+    if (!sourceWeek) {
+      res.status(404).json({ error: 'Không tìm thấy tuần hụt gốc.' });
+      return;
+    }
+
+    const sourceMeta = parseWeekMeta(sourceWeek.note, sourceWeek.weekNumber);
+    const baseCode = sourceMeta.displayCode.replace(/[A-Za-z]+$/, '').trim() || String(sourceWeek.weekNumber);
+    const codeA = `${baseCode}A`;
+    const codeB = `${baseCode}B`;
+
+    // Kiểm tra trùng mã B đã tồn tại
+    if (allWeeks.some((w) => parseWeekMeta(w.note, w.weekNumber).displayCode.toUpperCase() === codeB.toUpperCase())) {
+      res.status(409).json({ error: `Tuần đặc biệt ${codeB} đã tồn tại trong năm học này.` });
+      return;
+    }
+
+    const insertBeforeWeek = insertBeforeWeekId ? allWeeks.find((w) => w.id === insertBeforeWeekId) : null;
+    if (insertBeforeWeekId && !insertBeforeWeek) {
+      res.status(404).json({ error: 'Không tìm thấy vị trí tuần muốn chèn trước.' });
+      return;
+    }
+
+    const lastWeek = allWeeks[allWeeks.length - 1];
+    const insertIndex = insertBeforeWeek
+      ? allWeeks.findIndex((w) => w.id === insertBeforeWeek.id)
+      : allWeeks.length;
+    const insertWeekNumber = insertBeforeWeek ? insertBeforeWeek.weekNumber : lastWeek.weekNumber + 1;
+    const bStartDate = insertBeforeWeek ? insertBeforeWeek.startDate : addDaysToDate(lastWeek.startDate, 7);
+    const bEndDate = insertBeforeWeek ? insertBeforeWeek.endDate : addDaysToDate(lastWeek.endDate, 7);
+    const bSemester = insertBeforeWeek ? insertBeforeWeek.semester : lastWeek.semester;
+
+    const toShift = allWeeks.slice(insertIndex);
+
+    await prisma.$transaction(async (tx) => {
+      // 1. Gắn mã A cho tuần gốc (vẫn giữ nguyên định mức)
+      await tx.academicWeek.update({
+        where: { id: sourceWeek.id },
+        data: {
+          note: encodeWeekMeta(sourceMeta.cleanNote, { displayCode: codeA, isNoQuota: false }),
+        },
+      });
+
+      // 2. Tạm đẩy weekNumber lên +1000 để tránh đụng unique constraint (academicYearId, weekNumber)
+      for (const w of toShift) {
+        await tx.academicWeek.update({
+          where: { id: w.id },
+          data: { weekNumber: w.weekNumber + 1000 },
+        });
+      }
+
+      // 3. Gán lại weekNumber + 1, đẩy ngày +7, giữ nguyên displayCode cũ trong metadata
+      for (const w of toShift) {
+        const wMeta = parseWeekMeta(w.note, w.weekNumber);
+        await tx.academicWeek.update({
+          where: { id: w.id },
+          data: {
+            weekNumber: w.weekNumber + 1,
+            startDate: addDaysToDate(w.startDate, 7),
+            endDate: addDaysToDate(w.endDate, 7),
+            note: encodeWeekMeta(wMeta.cleanNote, {
+              displayCode: wMeta.displayCode,
+              isNoQuota: wMeta.isNoQuota,
+            }),
+          },
+        });
+      }
+
+      // 4. Tạo tuần đặc biệt B (định mức 0) tại vị trí trống
+      await tx.academicWeek.create({
+        data: {
+          academicYearId: yearId,
+          semester: bSemester,
+          weekNumber: insertWeekNumber,
+          startDate: bStartDate,
+          endDate: bEndDate,
+          isHoliday: false,
+          note: encodeWeekMeta(note || 'Tuần học đặc biệt ghép bổ sung', {
+            displayCode: codeB,
+            isNoQuota: true,
+          }),
+        },
+      });
+    });
+
+    await recordAudit({
+      actorId: req.user!.id,
+      action: 'ACADEMIC_WEEK_SPECIAL_PAIR_INSERTED',
+      entityType: 'AcademicYear',
+      entityId: yearId,
+      summary: `Đánh dấu Tuần ${codeA} và chèn Tuần bổ sung ${codeB} (định mức 0)${insertBeforeWeek ? ` trước Tuần ${parseWeekMeta(insertBeforeWeek.note, insertBeforeWeek.weekNumber).displayCode}` : ' vào cuối năm học'}`,
+      metadata: { sourceWeekId, codeA, codeB, insertWeekNumber },
+      req,
+    });
+
+    const updated = await prisma.academicWeek.findMany({
+      where: { academicYearId: yearId },
+      orderBy: { weekNumber: 'asc' },
+    });
+    res.status(201).json({ weeks: enrichWeeks(updated), codeA, codeB });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Gỡ bỏ tuần đặc biệt bổ sung B (isNoQuota === true), dồn lại weekNumber và kéo lùi ngày -7
+setupRouter.delete('/years/:yearId/weeks/:weekId/remove-special', async (req, res, next) => {
+  try {
+    const yearId = String(req.params.yearId);
+    const weekId = String(req.params.weekId);
+
+    const allWeeks = await prisma.academicWeek.findMany({
+      where: { academicYearId: yearId },
+      orderBy: { weekNumber: 'asc' },
+    });
+    const target = allWeeks.find((w) => w.id === weekId);
+    if (!target) {
+      res.status(404).json({ error: 'Không tìm thấy tuần học.' });
+      return;
+    }
+
+    const tMeta = parseWeekMeta(target.note, target.weekNumber);
+    if (!tMeta.isNoQuota) {
+      res.status(400).json({ error: 'Chỉ được phép gỡ bỏ tuần đặc biệt bổ sung (có định mức 0).' });
+      return;
+    }
+
+    const baseCode = tMeta.displayCode.replace(/B$/i, '');
+    const codeA = `${baseCode}A`;
+    const pairedA = allWeeks.find(
+      (w) => parseWeekMeta(w.note, w.weekNumber).displayCode.toUpperCase() === codeA.toUpperCase(),
+    );
+    const afterTarget = allWeeks.filter((w) => w.weekNumber > target.weekNumber);
+
+    await prisma.$transaction(async (tx) => {
+      await tx.academicWeek.delete({ where: { id: target.id } });
+
+      // Tạm đẩy weekNumber lên +1000 để tránh unique constraint collision
+      for (const w of afterTarget) {
+        await tx.academicWeek.update({
+          where: { id: w.id },
+          data: { weekNumber: w.weekNumber + 1000 },
+        });
+      }
+
+      for (const w of afterTarget) {
+        await tx.academicWeek.update({
+          where: { id: w.id },
+          data: {
+            weekNumber: w.weekNumber - 1,
+            startDate: addDaysToDate(w.startDate, -7),
+            endDate: addDaysToDate(w.endDate, -7),
+          },
+        });
+      }
+
+      // Khôi phục 20A về 20 (giữ cleanNote)
+      if (pairedA) {
+        const aMeta = parseWeekMeta(pairedA.note, pairedA.weekNumber);
+        await tx.academicWeek.update({
+          where: { id: pairedA.id },
+          data: { note: aMeta.cleanNote },
+        });
+      }
+    });
+
+    await recordAudit({
+      actorId: req.user!.id,
+      action: 'ACADEMIC_WEEK_SPECIAL_REMOVED',
+      entityType: 'AcademicYear',
+      entityId: yearId,
+      summary: `Gỡ bỏ tuần bổ sung ${tMeta.displayCode} và khôi phục lịch tuần học phía sau`,
+      metadata: { removedWeekId: weekId, removedCode: tMeta.displayCode },
+      req,
+    });
+
+    const updated = await prisma.academicWeek.findMany({
+      where: { academicYearId: yearId },
+      orderBy: { weekNumber: 'asc' },
+    });
+    res.json({ weeks: enrichWeeks(updated) });
   } catch (err) {
     next(err);
   }

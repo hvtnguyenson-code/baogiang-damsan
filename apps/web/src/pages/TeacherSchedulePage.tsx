@@ -26,6 +26,8 @@ import { useAuth } from '../context/AuthContext';
 interface WeekItem {
   id: string;
   weekNumber: number;
+  displayCode?: string;
+  isNoQuota?: boolean;
   startDate: string;
   endDate: string;
 }
@@ -486,7 +488,7 @@ export function TeacherSchedulePage() {
                 <SearchableSelect
                   options={weeksList.map((w) => ({
                     value: String(w.weekNumber),
-                    label: `Tuần ${w.weekNumber} (${formatDayMonth(w.startDate)}–${formatDayMonth(w.endDate)})`,
+                    label: `Tuần ${w.displayCode ?? w.weekNumber} (${formatDayMonth(w.startDate)}–${formatDayMonth(w.endDate)})`,
                   }))}
                   value={weekNumber}
                   onChange={setWeekNumber}
@@ -1062,7 +1064,7 @@ export function TeacherSchedulePage() {
           <div className="flex flex-wrap items-center justify-between gap-2 text-[13pt] print:text-[13pt] mb-1 px-0.5">
             <div>
               <span className="font-bold uppercase">TUẦN HỌC THỨ:</span>{' '}
-              <span className="font-bold ml-1.5">{data.selectedWeek?.weekNumber ?? ''}</span>
+              <span className="font-bold ml-1.5">{data.selectedWeek?.displayCode ?? data.selectedWeek?.weekNumber ?? ''}</span>
               {viewMode === 'class' && selectedClassName && (
                 <span className="ml-4 font-bold">Lớp: {selectedClassName}</span>
               )}
