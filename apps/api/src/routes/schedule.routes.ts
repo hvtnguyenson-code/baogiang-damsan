@@ -24,6 +24,7 @@ import { registerVietnameseFonts } from '../lib/pdf-fonts';
 import { selectDefaultSchoolWeek, todayVnIso } from '../lib/vn-time';
 import { formatCoefLabel, getSpecialCoefficients } from '../lib/special-coefficients';
 import { formatWeekDisplay, parseWeekMeta } from '../lib/week-meta';
+import { getDutyModeInfo, getDutyModeMap, resolveDutyPeriods } from '../lib/duty-calc';
 
 function normalizeSubjectVi(s: string): string {
   return s
@@ -213,7 +214,7 @@ scheduleRouter.get('/years/:yearId/weekly', async (req, res, next) => {
       const allowedRoles: UserRole[] =
         effectiveRole === UserRole.SUBJECT_HEAD ? [UserRole.SUBJECT_HEAD, UserRole.TEACHER] : [effectiveRole];
 
-      const [workloadRules, dutyAssignments, weekActivities, specialCoefs] = await Promise.all([
+      const [workloadRules, dutyAssignments, weekActivities, specialCoefs, dutyModeMap] = await Promise.all([
         prisma.workloadRule.findMany({
           where: {
             academicYearId: yearId,
@@ -239,6 +240,7 @@ scheduleRouter.get('/years/:yearId/weekly', async (req, res, next) => {
           },
         }),
         getSpecialCoefficients(yearId),
+        getDutyModeMap(),
       ]);
 
       // Định mức chuẩn đang hiệu lực (fallback bản ghi sớm nhất cùng vai trò nếu xem đầu năm)
@@ -267,9 +269,17 @@ scheduleRouter.get('/years/:yearId/weekly', async (req, res, next) => {
       if (!selectedWeek.isHoliday && !selectedWeekMeta.isNoQuota) {
         for (const da of dutyAssignments) {
           if (seenDutyIds.has(da.dutyId)) continue;
+          const resolved = resolveDutyPeriods(da.duty, standardPeriods, dutyModeMap);
+          if (resolved <= 0) continue;
           seenDutyIds.add(da.dutyId);
-          dutyPeriods = round2(dutyPeriods + da.duty.reducedPeriodsPerWeek);
-          dutyDetails.push(`${da.duty.name} (+${da.duty.reducedPeriodsPerWeek})`);
+          dutyPeriods = round2(dutyPeriods + resolved);
+          const mInfo = getDutyModeInfo(da.duty.id, dutyModeMap);
+          const valStr = Number(resolved.toFixed(2)).toString().replace('.', ',');
+          if (mInfo.calculationMode === 'PERCENT_OF_QUOTA' && mInfo.percentOfQuota !== null) {
+            dutyDetails.push(`${da.duty.name} (${mInfo.percentOfQuota}% = +${valStr}t)`);
+          } else {
+            dutyDetails.push(`${da.duty.name} (+${valStr}t)`);
+          }
         }
       }
 

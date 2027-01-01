@@ -23,6 +23,7 @@ import { recordAudit } from '../lib/audit';
 import { requireAuth, requireRoles } from '../middleware/auth';
 import { buildYearTeachingLedger } from '../lib/teaching-engine';
 import { parseWeekMeta } from '../lib/week-meta';
+import { getDutyModeMap, resolveDutyPeriods } from '../lib/duty-calc';
 import { registerVietnameseFonts } from '../lib/pdf-fonts';
 import { formatVnSignatureDate } from '../lib/vn-time';
 
@@ -202,7 +203,7 @@ async function loadSharedStatementContext(
   const expandedFromDate = addDays(fromDate, -7);
   const expandedToDate = addDays(toDate, 7);
 
-  const [weeks, teachers, allWorkloadRules, allDutyAssignments, rawTimetableVersions, changes, allActivities, ledger] =
+  const [weeks, teachers, allWorkloadRules, allDutyAssignments, rawTimetableVersions, changes, allActivities, ledger, dutyModeMap] =
     await Promise.all([
       prisma.academicWeek.findMany({
         where: {
@@ -273,6 +274,7 @@ async function loadSharedStatementContext(
           })
         : Promise.resolve([]),
       buildYearTeachingLedger(yearId),
+      getDutyModeMap(),
     ]);
 
   const teacherById = new Map(teachers.map((t) => [t.id, t]));
@@ -312,6 +314,7 @@ async function loadSharedStatementContext(
     changes,
     activitiesByTeacherId,
     ledger,
+    dutyModeMap,
   };
 }
 
@@ -347,7 +350,7 @@ async function computeTeacherStatement(
   const allowedRoles: UserRole[] =
     effectiveRole === UserRole.SUBJECT_HEAD ? [UserRole.SUBJECT_HEAD, UserRole.TEACHER] : [effectiveRole];
 
-  const [weeks, workloadRules, dutyAssignments, timetableVersions, changes, activities, ledger] = preloaded
+  const [weeks, workloadRules, dutyAssignments, timetableVersions, changes, activities, ledger, dutyModeMap] = preloaded
     ? [
         preloaded.weeks,
         preloaded.allWorkloadRules.filter(
@@ -366,6 +369,7 @@ async function computeTeacherStatement(
         preloaded.changes,
         preloaded.activitiesByTeacherId.get(teacher.id) ?? [],
         preloaded.ledger,
+        preloaded.dutyModeMap,
       ]
     : await Promise.all([
         prisma.academicWeek.findMany({
@@ -431,6 +435,7 @@ async function computeTeacherStatement(
           },
         }),
         buildYearTeachingLedger(yearId),
+        getDutyModeMap(),
       ]);
 
   // 1. Tiết tiêu chuẩn/tuần & hệ số GDĐP/HĐTN từ bảng cấu hình PHT (giữ nguyên theo tuần, không chia ngày)
@@ -463,12 +468,13 @@ async function computeTeacherStatement(
   const dutyReductions: { dutyName: string; scopeNote: string | null; reducedPeriodsPerWeek: number }[] = [];
   for (const da of dutyAssignments) {
     if (seenDutyIds.has(da.dutyId)) continue;
-    if (da.duty.reducedPeriodsPerWeek <= 0) continue;
+    const resolved = resolveDutyPeriods(da.duty, standardPeriodsPerWeek, dutyModeMap);
+    if (resolved <= 0) continue;
     seenDutyIds.add(da.dutyId);
     dutyReductions.push({
       dutyName: da.duty.name,
       scopeNote: da.scopeNote,
-      reducedPeriodsPerWeek: da.duty.reducedPeriodsPerWeek,
+      reducedPeriodsPerWeek: resolved,
     });
   }
   const totalReducedPerWeek = Number(dutyReductions.reduce((sum, d) => sum + d.reducedPeriodsPerWeek, 0).toFixed(2));
@@ -577,11 +583,12 @@ async function computeTeacherStatement(
         if (isoDate(da.effectiveFrom) > b.endDate) continue;
         if (da.effectiveTo && isoDate(da.effectiveTo) < b.startDate) continue;
         if (weekDutyIds.has(da.dutyId)) continue;
-        if (da.duty.reducedPeriodsPerWeek <= 0) continue;
+        const resolved = resolveDutyPeriods(da.duty, weekStandard, dutyModeMap);
+        if (resolved <= 0) continue;
         weekDutyIds.add(da.dutyId);
-        weekDutyPeriods += da.duty.reducedPeriodsPerWeek;
+        weekDutyPeriods += resolved;
         weekDutyDetails.push(
-          `${abbreviateDutyName(da.duty.name, da.scopeNote)}: ${formatPeriodsVi(da.duty.reducedPeriodsPerWeek)}t`,
+          `${abbreviateDutyName(da.duty.name, da.scopeNote)}: ${formatPeriodsVi(resolved)}t`,
         );
       }
     }

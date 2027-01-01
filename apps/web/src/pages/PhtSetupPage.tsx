@@ -52,6 +52,8 @@ interface DutyCatalog {
   id: string;
   name: string;
   reducedPeriodsPerWeek: number;
+  calculationMode?: 'FIXED_PERIODS' | 'PERCENT_OF_QUOTA';
+  percentOfQuota?: number | null;
   isCoordinatorRole: boolean;
 }
 
@@ -123,6 +125,9 @@ export function PhtSetupPage() {
   // Form kiêm nhiệm & định mức
   const [dutyName, setDutyName] = useState('');
   const [dutyReduced, setDutyReduced] = useState(2);
+  const [dutyMode, setDutyMode] = useState<'FIXED_PERIODS' | 'PERCENT_OF_QUOTA'>('FIXED_PERIODS');
+  const [dutyPercent, setDutyPercent] = useState(65);
+  const [editingDutyId, setEditingDutyId] = useState<string | null>(null);
   
   const [ruleRole, setRuleRole] = useState<UserRole>('TEACHER');
   const [rulePeriods, setRulePeriods] = useState(17);
@@ -358,17 +363,33 @@ export function PhtSetupPage() {
 
   const handleCreateDuty = (e: React.FormEvent) => {
     e.preventDefault();
+    const isPercent = dutyMode === 'PERCENT_OF_QUOTA';
+    const payload = {
+      name: dutyName,
+      calculationMode: dutyMode,
+      reducedPeriodsPerWeek: isPercent ? 0 : Number(dutyReduced),
+      percentOfQuota: isPercent ? Number(dutyPercent) : null,
+      isCoordinatorRole: false,
+    };
+    const isEditing = Boolean(editingDutyId);
     void runAction(async () => {
-      await apiRequest('/api/setup/duties', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: dutyName,
-          reducedPeriodsPerWeek: dutyReduced,
-          isCoordinatorRole: false,
-        }),
-      });
+      if (editingDutyId) {
+        await apiRequest(`/api/setup/duties/${editingDutyId}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        });
+      } else {
+        await apiRequest('/api/setup/duties', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+      }
       setDutyName('');
-    }, `Đã thêm danh mục kiêm nhiệm "${dutyName}".`);
+      setDutyMode('FIXED_PERIODS');
+      setDutyReduced(2);
+      setDutyPercent(65);
+      setEditingDutyId(null);
+    }, isEditing ? `Đã cập nhật kiêm nhiệm "${dutyName}".` : `Đã thêm danh mục kiêm nhiệm "${dutyName}".`);
   };
 
   const handleSaveRule = (e: React.FormEvent) => {
@@ -1522,26 +1543,83 @@ export function PhtSetupPage() {
 
           <div className="space-y-4">
             <form onSubmit={handleCreateDuty} className="ds-card overflow-hidden">
-              <div className="bg-[#0f766e] text-white px-4 py-3 font-bold text-sm">
-                Thêm danh mục Kiêm nhiệm &amp; Quy đổi tiết
+              <div className="bg-[#0f766e] text-white px-4 py-3 font-bold text-sm flex items-center justify-between">
+                <span>{editingDutyId ? 'Cập nhật Kiêm nhiệm & Quy đổi tiết' : 'Thêm danh mục Kiêm nhiệm & Quy đổi tiết'}</span>
+                {editingDutyId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingDutyId(null);
+                      setDutyName('');
+                      setDutyMode('FIXED_PERIODS');
+                      setDutyReduced(2);
+                      setDutyPercent(65);
+                    }}
+                    className="text-xs underline text-white/90"
+                  >
+                    Hủy sửa
+                  </button>
+                )}
               </div>
               <div className="p-4 space-y-3">
-                <div className="grid grid-cols-3 gap-3">
-                  <div className="col-span-2">
-                    <label className="block text-sm font-semibold mb-1">Tên nhiệm vụ kiêm nhiệm</label>
-                    <input value={dutyName} onChange={(e) => setDutyName(e.target.value)} required placeholder="VD: Thư ký Hội đồng" className="ds-input" />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-semibold mb-1">Quy đổi (tiết/tuần)</label>
-                    <input type="number" step="0.5" min={0} max={20} value={dutyReduced} onChange={(e) => setDutyReduced(Number(e.target.value))} className="ds-input" />
+                <div>
+                  <label className="block text-sm font-semibold mb-1">Tên nhiệm vụ kiêm nhiệm</label>
+                  <input value={dutyName} onChange={(e) => setDutyName(e.target.value)} required placeholder="VD: Bí thư Đoàn trường, Thư ký Hội đồng..." className="ds-input" />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold mb-1.5">Chế độ tính tiết quy đổi</label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setDutyMode('FIXED_PERIODS')}
+                      className={`py-2 px-2 rounded text-xs font-bold border ${
+                        dutyMode === 'FIXED_PERIODS'
+                          ? 'bg-[#0f766e] text-white border-[#0f766e]'
+                          : 'bg-white text-[#334155] border-[#94a3b8]'
+                      }`}
+                    >
+                      Số tiết cố định / tuần
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDutyMode('PERCENT_OF_QUOTA')}
+                      className={`py-2 px-2 rounded text-xs font-bold border ${
+                        dutyMode === 'PERCENT_OF_QUOTA'
+                          ? 'bg-[#6d28d9] text-white border-[#6d28d9]'
+                          : 'bg-white text-[#334155] border-[#94a3b8]'
+                      }`}
+                    >
+                      % theo định mức chuẩn
+                    </button>
                   </div>
                 </div>
+
+                {dutyMode === 'FIXED_PERIODS' ? (
+                  <div>
+                    <label className="block text-xs font-semibold mb-1">Số tiết quy đổi cố định (tiết/tuần)</label>
+                    <input type="number" step="0.5" min={0} max={20} value={dutyReduced} onChange={(e) => setDutyReduced(Number(e.target.value))} className="ds-input" />
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-semibold">Tỷ lệ % so với định mức chuẩn (0–100%)</label>
+                    <div className="flex items-center gap-2">
+                      <input type="number" step="1" min={0} max={100} value={dutyPercent} onChange={(e) => setDutyPercent(Number(e.target.value))} className="ds-input w-32 font-mono font-bold text-center" />
+                      <span className="text-sm font-bold text-[#6d28d9]">%</span>
+                    </div>
+                    <div className="text-xs text-[#6d28d9] bg-[#f5f3ff] border border-[#ddd6fe] rounded px-2.5 py-1.5">
+                      VD với ĐM 17t/tuần → giảm{' '}
+                      <strong>{Number(((17 * (dutyPercent || 0)) / 100).toFixed(2)).toString().replace('.', ',')} tiết/tuần</strong>
+                    </div>
+                  </div>
+                )}
+
                 <p className="text-xs text-[#475569] bg-[#f8fafc] border border-[#cbd5e1] rounded px-3 py-2">
-                  Chỉ khai báo các chức danh kiêm nhiệm <strong>có quy đổi tiết/tuần</strong> (GVCN, TTCM, TPCM, Thư ký HĐ...). Đầu mối Điều phối <strong>GDĐP / HĐTN-HN</strong> (0 tiết, chỉ cấp quyền quản lý &amp; xác nhận) được chỉ định riêng ở mục <strong>Phân công → Kiêm nhiệm &amp; Điều phối</strong>.
+                  Chỉ khai báo các chức danh kiêm nhiệm <strong>có quy đổi tiết/tuần</strong> (GVCN, TTCM, TPCM, BT Đoàn, Thư ký HĐ...). Đầu mối Điều phối <strong>GDĐP / HĐTN-HN</strong> được chỉ định riêng ở mục <strong>Phân công → Kiêm nhiệm &amp; Điều phối</strong>.
                 </p>
                 <button type="submit" disabled={saving} className="ds-btn-primary w-full">
                   <Plus className="w-4 h-4" />
-                  <span>Thêm danh mục kiêm nhiệm</span>
+                  <span>{editingDutyId ? 'Lưu cập nhật kiêm nhiệm' : 'Thêm danh mục kiêm nhiệm'}</span>
                 </button>
               </div>
             </form>
@@ -1554,7 +1632,9 @@ export function PhtSetupPage() {
                 {duties.length === 0 ? (
                   <div className="px-4 py-4 text-xs text-[#64748b] italic">Chưa có danh mục kiêm nhiệm nào.</div>
                 ) : (
-                  duties.map((d) => (
+                  duties.map((d) => {
+                    const isPct = d.calculationMode === 'PERCENT_OF_QUOTA';
+                    return (
                     <div key={d.id} className="px-4 py-2.5 flex items-center justify-between gap-2 text-sm">
                       <div>
                         <span className="font-semibold">{d.name}</span>
@@ -1565,7 +1645,27 @@ export function PhtSetupPage() {
                         )}
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
-                        <span className="font-mono font-bold text-[#0f766e]">+{d.reducedPeriodsPerWeek} tiết/tuần</span>
+                        {isPct ? (
+                          <span className="text-xs font-bold px-2 py-0.5 rounded bg-[#f5f3ff] text-[#6d28d9] border border-[#c4b5fd]">
+                            {d.percentOfQuota ?? 0}% ĐM
+                          </span>
+                        ) : (
+                          <span className="font-mono font-bold text-[#0f766e]">+{d.reducedPeriodsPerWeek} tiết/tuần</span>
+                        )}
+                        <button
+                          type="button"
+                          title={`Sửa kiêm nhiệm ${d.name}`}
+                          onClick={() => {
+                            setEditingDutyId(d.id);
+                            setDutyName(d.name);
+                            setDutyMode(isPct ? 'PERCENT_OF_QUOTA' : 'FIXED_PERIODS');
+                            setDutyReduced(d.reducedPeriodsPerWeek);
+                            setDutyPercent(d.percentOfQuota ?? 65);
+                          }}
+                          className="text-xs font-semibold text-[#1e3a8a] hover:underline px-1.5"
+                        >
+                          Sửa
+                        </button>
                         <button
                           type="button"
                           title={`Xóa kiêm nhiệm ${d.name}`}
@@ -1581,7 +1681,8 @@ export function PhtSetupPage() {
                         </button>
                       </div>
                     </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </div>

@@ -13,6 +13,7 @@ import {
   specialCoefficientsSchema,
 } from '../lib/special-coefficients';
 import { encodeWeekMeta, parseWeekMeta } from '../lib/week-meta';
+import { getDutyModeInfo, getDutyModeMap, saveDutyMode } from '../lib/duty-calc';
 import { requireAuth, requireRoles } from '../middleware/auth';
 
 export const setupRouter = Router();
@@ -888,7 +889,7 @@ setupRouter.delete('/classes/:classId', async (req, res, next) => {
 
 setupRouter.get('/catalogs', async (_req, res, next) => {
   try {
-    const [subjectGroups, subjects, duties, timeSlots] = await Promise.all([
+    const [subjectGroups, subjects, rawDuties, timeSlots, dutyModeMap] = await Promise.all([
       prisma.subjectGroup.findMany({
         orderBy: { name: 'asc' },
         include: {
@@ -902,7 +903,12 @@ setupRouter.get('/catalogs', async (_req, res, next) => {
       }),
       prisma.dutyCatalog.findMany({ where: { isActive: true, isCoordinatorRole: false }, orderBy: { name: 'asc' } }),
       prisma.timeSlot.findMany({ orderBy: [{ dayOfWeek: 'asc' }, { shift: 'asc' }, { periodNumber: 'asc' }] }),
+      getDutyModeMap(),
     ]);
+    const duties = rawDuties.map((d) => ({
+      ...d,
+      ...getDutyModeInfo(d.id, dutyModeMap),
+    }));
     res.json({ subjectGroups, subjects, duties, timeSlots });
   } catch (err) {
     next(err);
@@ -1024,8 +1030,17 @@ setupRouter.post('/time-slots/batch', async (req, res, next) => {
 
 const createDutySchema = z.object({
   name: z.string().trim().min(2, 'Tên kiêm nhiệm cần ít nhất 2 ký tự.'),
-  reducedPeriodsPerWeek: z.number().min(0).max(20),
+  reducedPeriodsPerWeek: z.number().min(0).max(20).optional().default(0),
+  calculationMode: z.enum(['FIXED_PERIODS', 'PERCENT_OF_QUOTA']).optional().default('FIXED_PERIODS'),
+  percentOfQuota: z.number().finite().min(0).max(100).nullable().optional(),
   isCoordinatorRole: z.boolean().optional(),
+});
+
+const updateDutySchema = z.object({
+  name: z.string().trim().min(2, 'Tên kiêm nhiệm cần ít nhất 2 ký tự.').optional(),
+  reducedPeriodsPerWeek: z.number().min(0).max(20).optional(),
+  calculationMode: z.enum(['FIXED_PERIODS', 'PERCENT_OF_QUOTA']).optional(),
+  percentOfQuota: z.number().finite().min(0).max(100).nullable().optional(),
 });
 
 setupRouter.post('/duties', async (req, res, next) => {
@@ -1035,28 +1050,82 @@ setupRouter.post('/duties', async (req, res, next) => {
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dữ liệu kiêm nhiệm không hợp lệ.' });
       return;
     }
+    const isPercent = parsed.data.calculationMode === 'PERCENT_OF_QUOTA';
+    const pct = isPercent ? Number((parsed.data.percentOfQuota ?? 0).toFixed(2)) : null;
     const code = toSlugCode(parsed.data.name) || `KN_${Date.now()}`;
     const created = await prisma.dutyCatalog.create({
       data: {
         code,
         name: parsed.data.name,
-        reducedPeriodsPerWeek: parsed.data.reducedPeriodsPerWeek,
+        reducedPeriodsPerWeek: isPercent ? 0 : parsed.data.reducedPeriodsPerWeek,
         isCoordinatorRole: parsed.data.isCoordinatorRole ?? false,
       },
     });
+    await saveDutyMode(
+      created.id,
+      { mode: parsed.data.calculationMode, percentOfQuota: pct },
+      req.user!.id,
+      req,
+    );
     await recordAudit({
       actorId: req.user!.id,
       action: 'DUTY_CATALOG_CREATED',
       entityType: 'DutyCatalog',
       entityId: created.id,
-      summary: `Thêm danh mục kiêm nhiệm "${created.name}" (giảm ${created.reducedPeriodsPerWeek} tiết/tuần)`,
+      summary: isPercent
+        ? `Thêm danh mục kiêm nhiệm "${created.name}" (${pct}% định mức chuẩn)`
+        : `Thêm danh mục kiêm nhiệm "${created.name}" (giảm ${created.reducedPeriodsPerWeek} tiết/tuần)`,
       req,
     });
-    res.status(201).json({ duty: created });
+    res.status(201).json({
+      duty: { ...created, calculationMode: parsed.data.calculationMode, percentOfQuota: pct },
+    });
   } catch (err) {
     next(err);
   }
 });
+
+const handleUpdateDuty = async (req: any, res: any, next: any) => {
+  try {
+    const dutyId = String(req.params.dutyId);
+    const parsed = updateDutySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dữ liệu cập nhật kiêm nhiệm không hợp lệ.' });
+      return;
+    }
+    const existing = await prisma.dutyCatalog.findUnique({ where: { id: dutyId } });
+    if (!existing) {
+      res.status(404).json({ error: 'Không tìm thấy danh mục kiêm nhiệm.' });
+      return;
+    }
+    const currentModes = await getDutyModeMap();
+    const curInfo = getDutyModeInfo(dutyId, currentModes);
+    const nextMode = parsed.data.calculationMode ?? curInfo.calculationMode;
+    const isPercent = nextMode === 'PERCENT_OF_QUOTA';
+    const nextPct = isPercent
+      ? Number((parsed.data.percentOfQuota ?? curInfo.percentOfQuota ?? 0).toFixed(2))
+      : null;
+
+    const updated = await prisma.dutyCatalog.update({
+      where: { id: dutyId },
+      data: {
+        ...(parsed.data.name ? { name: parsed.data.name } : {}),
+        reducedPeriodsPerWeek: isPercent
+          ? 0
+          : parsed.data.reducedPeriodsPerWeek ?? existing.reducedPeriodsPerWeek,
+      },
+    });
+    await saveDutyMode(dutyId, { mode: nextMode, percentOfQuota: nextPct }, req.user!.id, req);
+    res.json({
+      duty: { ...updated, calculationMode: nextMode, percentOfQuota: nextPct },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+setupRouter.put('/duties/:dutyId', handleUpdateDuty);
+setupRouter.patch('/duties/:dutyId', handleUpdateDuty);
 
 setupRouter.get('/years/:yearId/workload-rules', async (req, res, next) => {
   try {

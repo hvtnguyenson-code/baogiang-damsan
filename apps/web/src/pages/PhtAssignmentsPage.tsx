@@ -35,6 +35,8 @@ interface DutyCatalog {
   id: string;
   name: string;
   reducedPeriodsPerWeek: number;
+  calculationMode?: 'FIXED_PERIODS' | 'PERCENT_OF_QUOTA';
+  percentOfQuota?: number | null;
 }
 
 interface SchoolClass {
@@ -129,7 +131,14 @@ export function PhtAssignmentsPage() {
     [subjects],
   );
   const dutyOptions = useMemo(
-    () => duties.map((d) => ({ value: d.id, label: `${d.name} (+${d.reducedPeriodsPerWeek} tiết/tuần)` })),
+    () =>
+      duties.map((d) => ({
+        value: d.id,
+        label:
+          d.calculationMode === 'PERCENT_OF_QUOTA'
+            ? `${d.name} (${d.percentOfQuota ?? 0}% ĐM)`
+            : `${d.name} (${d.reducedPeriodsPerWeek}t/tuần)`,
+      })),
     [duties],
   );
 
