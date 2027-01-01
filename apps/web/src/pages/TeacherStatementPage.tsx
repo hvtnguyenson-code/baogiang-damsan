@@ -338,6 +338,7 @@ export function TeacherStatementPage() {
   };
 
   const today = new Date();
+  const isCompactPrint = (preview?.weeklyRows.length ?? 0) >= 5;
   const canExport = Boolean(selectedYearId && fromDate && toDate);
   const exportQuery = `fromDate=${encodeURIComponent(fromDate)}&toDate=${encodeURIComponent(
     toDate,
@@ -655,11 +656,13 @@ export function TeacherStatementPage() {
       {/* BẢNG KÊ SỐ TIẾT DẠY CHUẨN MẪU TRƯỜNG PTDTNT THPT ĐAM SAN */}
       {preview && (
         <div
-          className="print-a4-landscape ds-card p-6 sm:p-8 space-y-3 print:!mt-0 print:border-0 print:shadow-none print:p-0 print:space-y-2 print:text-black"
+          className={`print-a4-landscape ds-card p-4 sm:p-8 space-y-3 print:!mt-0 print:border-0 print:shadow-none print:p-0 print:text-black ${
+            isCompactPrint ? 'print:space-y-1.5' : 'print:space-y-2'
+          }`}
           style={{ fontFamily: "'Times New Roman', Times, serif" }}
         >
           {/* Quốc hiệu & Tiêu đề biểu mẫu (hiển thị đẹp cả trên màn hình và khi In) */}
-          <div className="grid grid-cols-2 gap-4 text-center text-[13pt] print:text-[13pt] leading-snug">
+          <div className="grid grid-cols-2 gap-4 text-center text-[11pt] sm:text-[12pt] print:text-[12pt] leading-snug">
             <div>
               <div className="font-semibold uppercase">SỞ GIÁO DỤC VÀ ĐÀO TẠO ĐẮK LẮK</div>
               <div className="font-bold uppercase">TRƯỜNG PTDTNT THPT ĐAM SAN</div>
@@ -671,13 +674,13 @@ export function TeacherStatementPage() {
           </div>
 
           <div className="text-center pt-1">
-            <h2 className="text-[14pt] print:text-[14pt] font-bold uppercase text-[#0f172a]">BẢNG KÊ SỐ TIẾT DẠY</h2>
-            <div className="text-[13pt] print:text-[13pt] font-medium text-[#334155]">
+            <h2 className="text-[13pt] print:text-[13pt] font-bold uppercase text-[#0f172a]">BẢNG KÊ SỐ TIẾT DẠY</h2>
+            <div className="text-[12pt] print:text-[12pt] font-medium text-[#334155]">
               {periodLabel} · Năm học {selectedYear?.name ?? ''}
             </div>
           </div>
 
-          <div className="text-[13pt] print:text-[13pt] space-y-0.5 text-[#0f172a]">
+          <div className="text-[12pt] print:text-[12pt] space-y-0.5 text-[#0f172a]">
             <div className="flex flex-wrap gap-x-6 gap-y-1">
               <span>
                 <strong>Họ và tên:</strong> {preview.teacher.fullName}
@@ -702,9 +705,16 @@ export function TeacherStatementPage() {
             PHẦN KÊ KHAI
           </div>
 
-          {/* Bảng 8 cột chuẩn mẫu Đam San — 13pt nội dung, tự xuống dòng gọn vừa 1 trang A4 ngang */}
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse border border-[#334155] print:table-fixed print:border-[1.5px] print:border-black text-[13pt] print:text-[13pt] leading-[1.15] print:leading-[1.12] break-words">
+          {/* Bảng 8 cột chuẩn mẫu Đam San — 12pt nội dung (tiêu đề 13pt), tự ép gọn 1 trang A4 ngang */}
+          <div className="md:hidden text-[11px] text-[#64748b] italic print:hidden">
+            Vuốt ngang bảng để xem đầy đủ 8 cột.
+          </div>
+          <div className="overflow-x-auto -mx-2 px-2 sm:mx-0 sm:px-0 print:overflow-visible">
+            <table
+              className={`w-full border-collapse border border-[#334155] print:table-fixed print:border-[1.5px] print:border-black text-[12pt] print:text-[12pt] break-words ${
+                isCompactPrint ? 'print:leading-[1.08] [&_td]:print:py-1 [&_th]:print:py-1' : 'leading-[1.15] print:leading-[1.12]'
+              }`}
+            >
               <thead className="bg-[#f1f5f9] text-[#0f172a] text-center">
                 <tr>
                   <th className="border border-[#334155] print:border-black px-2 py-2 print:py-1 print:px-1 w-28 print:w-[11%]">Tuần</th>
@@ -832,24 +842,24 @@ export function TeacherStatementPage() {
           </div>
 
           {/* Phần ngày ký & chữ ký chuẩn mẫu Đam San (hiển thị đẹp khi in) */}
-          <div className="pt-2 space-y-4 print:pt-1 print:space-y-2 print:break-inside-avoid">
-            <div className="text-right text-sm italic text-[#334155]">
+          <div className={`pt-2 space-y-3 print:break-inside-avoid ${isCompactPrint ? 'print:pt-1 print:space-y-1' : 'print:pt-1 print:space-y-2'}`}>
+            <div className="text-right text-[12pt] italic text-[#334155]">
               Ea Drông, ngày {String(today.getDate()).padStart(2, '0')} tháng{' '}
               {String(today.getMonth() + 1).padStart(2, '0')} năm {today.getFullYear()}
             </div>
-            <div className="grid grid-cols-3 gap-4 text-center text-sm">
+            <div className="grid grid-cols-3 gap-4 text-center text-[12pt]">
               <div>
                 <div className="font-bold uppercase">NGƯỜI KÊ</div>
-                <div className="h-14" />
+                <div className={isCompactPrint ? 'h-10 print:h-8' : 'h-14 print:h-11'} />
                 <div className="font-semibold">{preview.teacher.fullName}</div>
               </div>
               <div>
                 <div className="font-bold uppercase">TỔ TRƯỞNG</div>
-                <div className="h-14" />
+                <div className={isCompactPrint ? 'h-10 print:h-8' : 'h-14 print:h-11'} />
               </div>
               <div>
                 <div className="font-bold uppercase">HIỆU TRƯỞNG</div>
-                <div className="h-14" />
+                <div className={isCompactPrint ? 'h-10 print:h-8' : 'h-14 print:h-11'} />
               </div>
             </div>
           </div>

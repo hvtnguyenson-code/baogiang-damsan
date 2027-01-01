@@ -1385,18 +1385,25 @@ statementsRouter.get('/years/:yearId/my-export-excel', async (req, res, next) =>
 
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('BangKe_SoTietDay', {
-      pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 1 },
+      pageSetup: {
+        paperSize: 9,
+        orientation: 'landscape',
+        fitToPage: true,
+        fitToWidth: 1,
+        fitToHeight: 1,
+        margins: { left: 0.4, right: 0.4, top: 0.35, bottom: 0.35, header: 0.15, footer: 0.15 },
+      },
     });
-    const baseFont = { name: 'Times New Roman', size: 13 };
+    const baseFont = { name: 'Times New Roman', size: 12 };
 
     ws.columns = [
       { width: 15 }, // Tuần
       { width: 22 }, // Dạy lớp (1)
       { width: 11 }, // Tiết chuẩn/tuần (2)
       { width: 12 }, // Số tiết phân công (3)
-      { width: 24 }, // Không dạy (4)
-      { width: 24 }, // Dạy bù (5)
-      { width: 24 }, // Dạy thay (6)
+      { width: 25 }, // Không dạy (4)
+      { width: 25 }, // Dạy bù (5)
+      { width: 25 }, // Dạy thay (6)
       { width: 18 }, // Kiêm nhiệm (7)
       { width: 13 }, // Tổng số tiết/tuần (8)
     ];
@@ -1423,7 +1430,7 @@ statementsRouter.get('/years/:yearId/my-export-excel', async (req, res, next) =>
 
     ws.mergeCells('A4:I4');
     ws.getCell('A4').value = 'BẢNG KÊ SỐ TIẾT DẠY';
-    ws.getCell('A4').font = { ...baseFont, size: 14, bold: true };
+    ws.getCell('A4').font = { ...baseFont, size: 13, bold: true };
     ws.getCell('A4').alignment = { horizontal: 'center' };
 
     ws.mergeCells('A5:I5');
@@ -1453,7 +1460,7 @@ statementsRouter.get('/years/:yearId/my-export-excel', async (req, res, next) =>
 
     const h2 = ws.getRow(9);
     h2.values = ['', '1', '2', '3', '4', '5', '6', '7', '8=3-4+5+6+7'];
-    h2.font = { ...baseFont, italic: true, size: 13 };
+    h2.font = { ...baseFont, italic: true, size: 12 };
     h2.alignment = { horizontal: 'center', vertical: 'middle' };
 
     [h1, h2].forEach((r) => {
@@ -1474,7 +1481,7 @@ statementsRouter.get('/years/:yearId/my-export-excel', async (req, res, next) =>
       const subText = wr.substitutionPeriods > 0 ? `${wr.substitutionPeriods} tiết\n${wr.substitutionDetails.join('\n')}` : '';
       const dutyText = wr.dutyPeriods > 0 ? `${wr.dutyPeriods}\n${wr.dutyDetails.join('\n')}` : '0';
 
-      const row = ws.addRow([
+      const rowValues = [
         `${wr.weekLabel}\n(${fmtDM(wr.startDate)} – ${fmtDM(wr.endDate)})`,
         wr.classesTaught,
         wr.standardPeriods,
@@ -1484,8 +1491,18 @@ statementsRouter.get('/years/:yearId/my-export-excel', async (req, res, next) =>
         subText,
         dutyText,
         wr.totalPeriods,
-      ]);
+      ];
+      const row = ws.addRow(rowValues);
       row.font = baseFont;
+      const colWidths = [15, 22, 11, 12, 25, 25, 25, 18, 13];
+      let maxLines = 2;
+      rowValues.forEach((val, idx) => {
+        const s = String(val ?? '');
+        const cw = Math.max(8, colWidths[idx] - 2);
+        const lines = s.split('\n').reduce((sum, part) => sum + Math.max(1, Math.ceil(part.length / cw)), 0);
+        if (lines > maxLines) maxLines = lines;
+      });
+      row.height = Math.max(26, maxLines * 15.5 + 6);
       row.eachCell((cell, col) => {
         cell.border = { top: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' }, right: { style: 'thin' } };
         cell.alignment = {
@@ -1591,6 +1608,25 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
     const med = { style: BorderStyle.SINGLE, size: 8, color: '000000' };
     const cellBorders = { top: thin, bottom: thin, left: thin, right: thin };
 
+    // Tính mật độ nội dung để tự động ép gọn đúng 1 trang A4 ngang (kể cả tháng 5 tuần)
+    const totalEstimatedLines = calc.weeklyRows.reduce((sum, wr) => {
+      const n1 = Math.max(2, Math.ceil((wr.classesTaught || '').length / 18));
+      const n4 = wr.notTaughtPeriods > 0 ? 1 + wr.notTaughtDetails.length : 1;
+      const n5 = wr.makeupPeriods > 0 ? 1 + wr.makeupDetails.length : 1;
+      const n6 = wr.substitutionPeriods > 0 ? 1 + wr.substitutionDetails.length : 1;
+      const n7 = (wr.dutyDetails.length > 0 ? 2 : 1) + (wr.specialActivityPeriods > 0 ? 1 : 0);
+      return sum + Math.max(n1, n4, n5, n6, n7);
+    }, 0);
+    const isVeryDense = calc.weeklyRows.length > 5 || totalEstimatedLines > 28;
+    const isCompact = calc.weeklyRows.length >= 5 || totalEstimatedLines > 20;
+    const bodySz = isVeryDense ? 22 : 24; // 12pt chuẩn (chỉ lùi 11pt nếu > 5 tuần hoặc cực dày)
+    const titleSz = isVeryDense ? 24 : 26; // 13pt chuẩn
+    const marginTB = isCompact ? 480 : 540; // ~0.33-0.38 inch
+    const marginLR = isCompact ? 600 : 650; // ~0.42-0.45 inch
+    const cellPadY = isCompact ? 26 : 40;
+    const lineSp = isCompact ? 220 : 240;
+    const sigGap = isCompact ? 380 : 500;
+
     const makeText = (
       text: string,
       opts?: { bold?: boolean; italic?: boolean; underline?: boolean; size?: number },
@@ -1598,7 +1634,7 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
       new TextRun({
         text,
         font: FONT,
-        size: opts?.size ?? 26, // 13pt chuẩn
+        size: opts?.size ?? bodySz,
         bold: opts?.bold ?? false,
         italics: opts?.italic ?? false,
         underline: opts?.underline ? {} : undefined,
@@ -1607,20 +1643,21 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
     const makeLines = (
       lines: string[],
       align: (typeof AlignmentType)[keyof typeof AlignmentType],
-      size = 26,
+      size = bodySz,
       bold = false,
     ) =>
       (lines.length > 0 ? lines : ['']).map(
         (line) =>
           new Paragraph({
             alignment: align,
-            spacing: { before: 10, after: 10, line: 210 },
+            spacing: { before: 0, after: isCompact ? 8 : 16, line: lineSp },
             children: [makeText(line, { size, bold })],
           }),
       );
 
-    // Chiều rộng khả dụng A4 ngang với lề ~10mm (567 twips mỗi bên): 16838 - 1134 = 15704 twips
-    const colWidths = [1650, 2050, 1050, 1150, 2350, 2250, 2250, 1550, 1404];
+    // Chiều rộng khả dụng A4 ngang: 16838 - marginLR*2
+    const usableDxa = 16838 - marginLR * 2;
+    const colWidths = [1650, 2100, 1050, 1150, 2400, 2250, 2250, 1550, Math.max(1150, usableDxa - 14400)];
     const fmtDM = (iso: string) => {
       const [, m, d] = iso.slice(0, 10).split('-');
       return `${d}/${m}`;
@@ -1642,18 +1679,19 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
     const tableRows: TableRow[] = [
       new TableRow({
         tableHeader: true,
+        cantSplit: true,
         children: headerLabels.map((lbl, idx) =>
           new TableCell({
             width: { size: colWidths[idx], type: WidthType.DXA },
             verticalAlign: VerticalAlign.CENTER,
             borders: cellBorders,
             shading: { fill: 'F1F5F9' },
-            margins: { top: 30, bottom: 30, left: 30, right: 30 },
+            margins: { top: cellPadY, bottom: cellPadY, left: 28, right: 28 },
             children: [
               new Paragraph({
                 alignment: AlignmentType.CENTER,
-                spacing: { before: 0, after: 20, line: 240 },
-                children: [makeText(lbl, { bold: true, size: 26 })],
+                spacing: { before: 0, after: 0, line: lineSp },
+                children: [makeText(lbl, { bold: true, size: bodySz })],
               }),
             ],
           }),
@@ -1661,18 +1699,19 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
       }),
       new TableRow({
         tableHeader: true,
+        cantSplit: true,
         children: colNums.map((num, idx) =>
           new TableCell({
             width: { size: colWidths[idx], type: WidthType.DXA },
             verticalAlign: VerticalAlign.CENTER,
             borders: cellBorders,
             shading: { fill: 'F8FAFC' },
-            margins: { top: 20, bottom: 20, left: 20, right: 20 },
+            margins: { top: 18, bottom: 18, left: 20, right: 20 },
             children: [
               new Paragraph({
                 alignment: AlignmentType.CENTER,
-                spacing: { before: 0, after: 0, line: 240 },
-                children: [makeText(num, { italic: true, size: 26 })],
+                spacing: { before: 0, after: 0, line: lineSp },
+                children: [makeText(num, { italic: true, size: bodySz })],
               }),
             ],
           }),
@@ -1711,13 +1750,14 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
 
       tableRows.push(
         new TableRow({
+          cantSplit: true,
           children: rowCells.map((rc, idx) =>
             new TableCell({
               width: { size: colWidths[idx], type: WidthType.DXA },
               verticalAlign: VerticalAlign.CENTER,
               borders: cellBorders,
-              margins: { top: 24, bottom: 24, left: 32, right: 32 },
-              children: makeLines(rc.lines, rc.align, 26, rc.bold),
+              margins: { top: cellPadY, bottom: cellPadY, left: 30, right: 30 },
+              children: makeLines(rc.lines, rc.align, bodySz, rc.bold),
             }),
           ),
         }),
@@ -1727,6 +1767,7 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
     // Dòng tổng cộng
     tableRows.push(
       new TableRow({
+        cantSplit: true,
         children: [
           new TableCell({
             columnSpan: 8,
@@ -1734,12 +1775,12 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
             verticalAlign: VerticalAlign.CENTER,
             borders: { top: med, bottom: med, left: thin, right: thin },
             shading: { fill: 'F1F5F9' },
-            margins: { top: 35, bottom: 35, left: 35, right: 35 },
+            margins: { top: cellPadY + 6, bottom: cellPadY + 6, left: 35, right: 35 },
             children: [
               new Paragraph({
                 alignment: AlignmentType.CENTER,
-                spacing: { before: 0, after: 0, line: 240 },
-                children: [makeText('TỔNG SỐ TIẾT', { bold: true, size: 26 })],
+                spacing: { before: 0, after: 0, line: lineSp },
+                children: [makeText('TỔNG SỐ TIẾT', { bold: true, size: bodySz })],
               }),
             ],
           }),
@@ -1748,12 +1789,12 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
             verticalAlign: VerticalAlign.CENTER,
             borders: { top: med, bottom: med, left: thin, right: thin },
             shading: { fill: 'F1F5F9' },
-            margins: { top: 35, bottom: 35, left: 35, right: 35 },
+            margins: { top: cellPadY + 6, bottom: cellPadY + 6, left: 35, right: 35 },
             children: [
               new Paragraph({
                 alignment: AlignmentType.CENTER,
-                spacing: { before: 0, after: 0, line: 240 },
-                children: [makeText(String(calc.taughtPeriods), { bold: true, size: 26 })],
+                spacing: { before: 0, after: 0, line: lineSp },
+                children: [makeText(String(calc.taughtPeriods), { bold: true, size: bodySz })],
               }),
             ],
           }),
@@ -1773,7 +1814,7 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
           document: {
             run: {
               font: FONT,
-              size: 26,
+              size: bodySz,
             },
           },
         },
@@ -1787,7 +1828,7 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
                 height: 16838,
                 orientation: PageOrientation.LANDSCAPE,
               },
-              margin: { top: 520, bottom: 520, left: 650, right: 650 },
+              margin: { top: marginTB, bottom: marginTB, left: marginLR, right: marginLR },
             },
           },
           children: [
@@ -1796,6 +1837,7 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
               borders: noBorders,
               rows: [
                 new TableRow({
+                  cantSplit: true,
                   children: [
                     new TableCell({
                       width: { size: 48, type: WidthType.PERCENTAGE },
@@ -1803,13 +1845,13 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
                       children: [
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          spacing: { before: 0, after: 20, line: 240 },
-                          children: [makeText('SỞ GIÁO DỤC VÀ ĐÀO TẠO ĐẮK LẮK', { size: 26 })],
+                          spacing: { before: 0, after: 15, line: lineSp },
+                          children: [makeText('SỞ GIÁO DỤC VÀ ĐÀO TẠO ĐẮK LẮK', { size: bodySz })],
                         }),
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          spacing: { before: 0, after: 0, line: 240 },
-                          children: [makeText('TRƯỜNG PTDTNT THPT ĐAM SAN', { bold: true, underline: true, size: 26 })],
+                          spacing: { before: 0, after: 0, line: lineSp },
+                          children: [makeText('TRƯỜNG PTDTNT THPT ĐAM SAN', { bold: true, underline: true, size: bodySz })],
                         }),
                       ],
                     }),
@@ -1819,13 +1861,13 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
                       children: [
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          spacing: { before: 0, after: 20, line: 240 },
-                          children: [makeText('CỘNG HOÀ XÃ HỘI CHỦ NGHĨA VIỆT NAM', { bold: true, size: 26 })],
+                          spacing: { before: 0, after: 15, line: lineSp },
+                          children: [makeText('CỘNG HOÀ XÃ HỘI CHỦ NGHĨA VIỆT NAM', { bold: true, size: bodySz })],
                         }),
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          spacing: { before: 0, after: 0, line: 240 },
-                          children: [makeText('Độc lập - Tự do - Hạnh phúc', { bold: true, underline: true, size: 26 })],
+                          spacing: { before: 0, after: 0, line: lineSp },
+                          children: [makeText('Độc lập - Tự do - Hạnh phúc', { bold: true, underline: true, size: bodySz })],
                         }),
                       ],
                     }),
@@ -1835,56 +1877,57 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
             }),
             new Paragraph({
               alignment: AlignmentType.CENTER,
-              spacing: { before: 100, after: 30, line: 240 },
-              children: [makeText('BẢNG KÊ SỐ TIẾT DẠY', { bold: true, size: 28 })],
+              spacing: { before: isCompact ? 60 : 90, after: 20, line: lineSp },
+              children: [makeText('BẢNG KÊ SỐ TIẾT DẠY', { bold: true, size: titleSz })],
             }),
             new Paragraph({
               alignment: AlignmentType.CENTER,
-              spacing: { before: 0, after: 40, line: 240 },
+              spacing: { before: 0, after: isCompact ? 20 : 35, line: lineSp },
               children: [
                 makeText(`${periodLabel || `${fromDate} – ${toDate}`} · Năm học ${year?.name ?? ''}`, {
                   italic: true,
-                  size: 26,
+                  size: bodySz,
                 }),
               ],
             }),
             new Paragraph({
-              spacing: { before: 0, after: personalNote ? 20 : 40, line: 240 },
+              spacing: { before: 0, after: personalNote ? 15 : isCompact ? 25 : 40, line: lineSp },
               children: [
-                makeText('Họ và tên: ', { size: 26 }),
-                makeText(calc.teacher.fullName, { bold: true, size: 26 }),
-                makeText('     |     Chức vụ: ', { size: 26 }),
-                makeText(roleLabel[calc.teacher.role], { bold: true, size: 26 }),
-                makeText('     |     Tổ chuyên môn: ', { size: 26 }),
-                makeText(calc.teacher.subjectGroupName ?? '', { bold: true, size: 26 }),
+                makeText('Họ và tên: ', { size: bodySz }),
+                makeText(calc.teacher.fullName, { bold: true, size: bodySz }),
+                makeText('     |     Chức vụ: ', { size: bodySz }),
+                makeText(roleLabel[calc.teacher.role], { bold: true, size: bodySz }),
+                makeText('     |     Tổ chuyên môn: ', { size: bodySz }),
+                makeText(calc.teacher.subjectGroupName ?? '', { bold: true, size: bodySz }),
               ],
             }),
             ...(personalNote
               ? [
                   new Paragraph({
-                    spacing: { before: 0, after: 40, line: 240 },
+                    spacing: { before: 0, after: isCompact ? 25 : 40, line: lineSp },
                     children: [
-                      makeText('Ghi chú: ', { bold: true, size: 26 }),
-                      makeText(personalNote, { size: 26 }),
+                      makeText('Ghi chú: ', { bold: true, size: bodySz }),
+                      makeText(personalNote, { size: bodySz }),
                     ],
                   }),
                 ]
               : []),
             new Table({
-              width: { size: 15538, type: WidthType.DXA },
+              width: { size: usableDxa, type: WidthType.DXA },
               layout: TableLayoutType.FIXED,
               rows: tableRows,
             }),
             new Paragraph({
               alignment: AlignmentType.RIGHT,
-              spacing: { before: 100, after: 40, line: 240 },
-              children: [makeText(dateLine, { italic: true, size: 26 })],
+              spacing: { before: isCompact ? 60 : 90, after: 25, line: lineSp },
+              children: [makeText(dateLine, { italic: true, size: bodySz })],
             }),
             new Table({
               width: { size: 100, type: WidthType.PERCENTAGE },
               borders: noBorders,
               rows: [
                 new TableRow({
+                  cantSplit: true,
                   children: [
                     new TableCell({
                       width: { size: 33, type: WidthType.PERCENTAGE },
@@ -1892,13 +1935,13 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
                       children: [
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          spacing: { before: 0, after: 560, line: 240 },
-                          children: [makeText('NGƯỜI KÊ', { bold: true, size: 26 })],
+                          spacing: { before: 0, after: sigGap, line: lineSp },
+                          children: [makeText('NGƯỜI KÊ', { bold: true, size: bodySz })],
                         }),
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          spacing: { before: 0, after: 0, line: 240 },
-                          children: [makeText(calc.teacher.fullName, { bold: true, size: 26 })],
+                          spacing: { before: 0, after: 0, line: lineSp },
+                          children: [makeText(calc.teacher.fullName, { bold: true, size: bodySz })],
                         }),
                       ],
                     }),
@@ -1908,13 +1951,13 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
                       children: [
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          spacing: { before: 0, after: 560, line: 240 },
-                          children: [makeText('TỔ TRƯỞNG', { bold: true, size: 26 })],
+                          spacing: { before: 0, after: sigGap, line: lineSp },
+                          children: [makeText('TỔ TRƯỞNG', { bold: true, size: bodySz })],
                         }),
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          spacing: { before: 0, after: 0, line: 240 },
-                          children: [makeText(headName, { bold: true, size: 26 })],
+                          spacing: { before: 0, after: 0, line: lineSp },
+                          children: [makeText(headName, { bold: true, size: bodySz })],
                         }),
                       ],
                     }),
@@ -1924,8 +1967,8 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
                       children: [
                         new Paragraph({
                           alignment: AlignmentType.CENTER,
-                          spacing: { before: 0, after: 560, line: 240 },
-                          children: [makeText('HIỆU TRƯỞNG', { bold: true, size: 26 })],
+                          spacing: { before: 0, after: sigGap, line: lineSp },
+                          children: [makeText('HIỆU TRƯỞNG', { bold: true, size: bodySz })],
                         }),
                       ],
                     }),
@@ -2046,10 +2089,10 @@ statementsRouter.get('/years/:yearId/my-export-pdf', async (req, res, next) => {
       underline: true,
     });
 
-    let y = marginTop + 36;
-    doc.font(fonts.bold).fontSize(14).text('BẢNG KÊ SỐ TIẾT DẠY', marginX, y, { width: usableW, align: 'center' });
-    y += 18;
-    doc.font(fonts.italic).fontSize(11).text(
+    let y = marginTop + 34;
+    doc.font(fonts.bold).fontSize(13).text('BẢNG KÊ SỐ TIẾT DẠY', marginX, y, { width: usableW, align: 'center' });
+    y += 17;
+    doc.font(fonts.italic).fontSize(12).text(
       `${periodLabel || `${fromDate} – ${toDate}`} · Năm học ${year?.name ?? ''}`,
       marginX,
       y,
@@ -2057,7 +2100,7 @@ statementsRouter.get('/years/:yearId/my-export-pdf', async (req, res, next) => {
     );
     y += 16;
 
-    doc.font(fonts.regular).fontSize(11.5).text('Họ và tên: ', marginX, y, { continued: true });
+    doc.font(fonts.regular).fontSize(12).text('Họ và tên: ', marginX, y, { continued: true });
     doc.font(fonts.bold).text(calc.teacher.fullName, { continued: true });
     doc.font(fonts.regular).text('     |     Chức vụ: ', { continued: true });
     doc.font(fonts.bold).text(roleLabel[calc.teacher.role], { continued: true });
@@ -2066,7 +2109,7 @@ statementsRouter.get('/years/:yearId/my-export-pdf', async (req, res, next) => {
     y += 16;
 
     if (personalNote) {
-      doc.font(fonts.bold).fontSize(11).text('Ghi chú: ', marginX, y, { continued: true });
+      doc.font(fonts.bold).fontSize(12).text('Ghi chú: ', marginX, y, { continued: true });
       doc.font(fonts.regular).text(personalNote);
       y += 15;
     }
@@ -2117,32 +2160,32 @@ statementsRouter.get('/years/:yearId/my-export-pdf', async (req, res, next) => {
     ];
     const colNums = ['', '1', '2', '3', '4', '5', '6', '7', '8=3-4+5+6+7'];
 
-    // Tự động chọn cỡ chữ & padding vừa khít 1/1 trang A4 ngang
-    const sigReserve = 82;
+    // Tự động chọn cỡ chữ & padding vừa khít 1/1 trang A4 ngang (bắt đầu từ 12pt chuẩn)
+    const sigReserve = 76;
     const maxTableH = pageH - 22 - sigReserve - y;
-    let bodyFont = 13;
-    let padY = 4;
-    let h1H = 34;
-    let h2H = 16;
-    let totH = 24;
+    let bodyFont = 12;
+    let padY = 3.5;
+    let h1H = 32;
+    let h2H = 15;
+    let totH = 22;
     let rowHeights: number[] = [];
 
-    for (const candidate of [13, 12, 11, 10.5, 10, 9.5, 9, 8.5, 8]) {
+    for (const candidate of [12, 11.5, 11, 10.5, 10, 9.5, 9, 8.5, 8, 7.5]) {
       bodyFont = candidate;
-      padY = candidate >= 11 ? 3.5 : 2.5;
-      doc.font(fonts.bold).fontSize(Math.min(11, candidate));
+      padY = candidate >= 11 ? 3 : 2;
+      doc.font(fonts.bold).fontSize(Math.min(12, candidate));
       h1H = Math.max(
-        26,
-        ...headerLabels.map((lbl, idx) => doc.heightOfString(lbl, { width: colW[idx] - 6 }) + 8),
+        24,
+        ...headerLabels.map((lbl, idx) => doc.heightOfString(lbl, { width: colW[idx] - 6 }) + 6),
       );
-      h2H = 15;
-      totH = Math.max(20, candidate + 10);
+      h2H = Math.max(13, candidate + 3);
+      totH = Math.max(18, candidate + 8);
       doc.font(fonts.regular).fontSize(bodyFont);
       rowHeights = rowData.map((cols) => {
-        let maxH = bodyFont + padY * 2 + 4;
+        let maxH = bodyFont + padY * 2 + 3;
         cols.forEach((txt, c) => {
           if (!txt) return;
-          const th = doc.heightOfString(txt, { width: colW[c] - 7, lineGap: 0.8 }) + padY * 2;
+          const th = doc.heightOfString(txt, { width: colW[c] - 7, lineGap: 0.6 }) + padY * 2;
           if (th > maxH) maxH = th;
         });
         return maxH;

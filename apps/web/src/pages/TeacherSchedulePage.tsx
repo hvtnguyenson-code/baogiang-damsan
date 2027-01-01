@@ -160,7 +160,11 @@ export function TeacherSchedulePage() {
   const [data, setData] = useState<WeeklyResponse | null>(null);
   const [weekNumber, setWeekNumber] = useState<string>('');
   const [viewMode, setViewMode] = useState<'teacher' | 'class'>('teacher');
-  const [displayMode, setDisplayMode] = useState<'official' | 'list'>('official');
+  const [displayMode, setDisplayMode] = useState<'official' | 'list' | 'cards'>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 768 ? 'cards' : 'official',
+  );
+  const [mobileDayFilter, setMobileDayFilter] = useState<'TODAY' | 'ALL' | 2 | 3 | 4 | 5 | 6 | 7>('ALL');
+  const [autoDayInitKey, setAutoDayInitKey] = useState<string>('');
   const [selectedTeacherId, setSelectedTeacherId] = useState<string>('');
   const [selectedClassId, setSelectedClassId] = useState<string>('');
   const [loading, setLoading] = useState(false);
@@ -255,6 +259,62 @@ export function TeacherSchedulePage() {
   const mainCount = items.filter((i) => i.statusBadge === 'Chính khóa' || i.statusBadge === 'Chuyên đề').length;
   const subMakeupCount = items.filter((i) => i.statusBadge.startsWith('Dạy thay') || i.statusBadge === 'Dạy bù').length;
   const offCount = items.filter((i) => i.statusBadge.startsWith('Nghỉ')).length;
+
+  const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const todayJsDay = new Date().getDay();
+  const todayDayOfWeek = todayJsDay === 0 ? 8 : todayJsDay + 1;
+  const isCurrentWeekSelected = useMemo(() => {
+    const sw = data?.selectedWeek;
+    if (!sw) return false;
+    return sw.startDate.slice(0, 10) <= todayIso && todayIso <= sw.endDate.slice(0, 10);
+  }, [data?.selectedWeek, todayIso]);
+
+  const todayHasLessons = useMemo(
+    () => items.some((it) => it.dayOfWeek === todayDayOfWeek),
+    [items, todayDayOfWeek],
+  );
+
+  useEffect(() => {
+    if (!data?.selectedWeek) return;
+    const key = `${selectedYearId}-${data.selectedWeek.weekNumber}`;
+    if (autoDayInitKey === key) return;
+    setAutoDayInitKey(key);
+    if (isCurrentWeekSelected && todayDayOfWeek >= 2 && todayDayOfWeek <= 7 && todayHasLessons) {
+      setMobileDayFilter('TODAY');
+    } else {
+      setMobileDayFilter('ALL');
+    }
+  }, [data?.selectedWeek, selectedYearId, autoDayInitKey, isCurrentWeekSelected, todayDayOfWeek, todayHasLessons]);
+
+  const mobileVisibleItems = useMemo(() => {
+    if (mobileDayFilter === 'ALL') return items;
+    if (mobileDayFilter === 'TODAY') {
+      return items.filter((it) => it.dayOfWeek === todayDayOfWeek);
+    }
+    return items.filter((it) => it.dayOfWeek === mobileDayFilter);
+  }, [items, mobileDayFilter, todayDayOfWeek]);
+
+  const mobileGroupedByDay = useMemo(() => {
+    const map = new Map<number, { day: number; date: string; morning: ScheduleItem[]; afternoon: ScheduleItem[] }>();
+    for (const it of mobileVisibleItems) {
+      const existing = map.get(it.dayOfWeek) ?? {
+        day: it.dayOfWeek,
+        date: it.date,
+        morning: [],
+        afternoon: [],
+      };
+      if (it.shift === 'MORNING') existing.morning.push(it);
+      else existing.afternoon.push(it);
+      map.set(it.dayOfWeek, existing);
+    }
+    return Array.from(map.values())
+      .sort((a, b) => a.day - b.day)
+      .map((g) => ({
+        ...g,
+        morning: g.morning.sort((a, b) => a.periodNumber - b.periodNumber),
+        afternoon: g.afternoon.sort((a, b) => a.periodNumber - b.periodNumber),
+      }));
+  }, [mobileVisibleItems]);
 
   // Xây dựng ma trận chuẩn Mẫu Lịch báo giảng Trường Đam San: Thứ 2..7 × Tiết 1..5
   // Buổi sáng hiển thị ở cột chính; tiết Buổi chiều (dạy bù / dạy thay / chính khóa chiều) và ghi chú đặc biệt hiển thị gọn vào cột Ghi chú đúng ngày đó
@@ -418,25 +478,35 @@ export function TeacherSchedulePage() {
           {/* Kiểu hiển thị */}
           <div>
             <label className="block text-[11px] font-semibold text-[#334155] mb-1">Kiểu hiển thị</label>
-            <div className="grid grid-cols-2 rounded overflow-hidden border border-[#94a3b8]">
+            <div className="grid grid-cols-3 rounded overflow-hidden border border-[#94a3b8]">
+              <button
+                type="button"
+                onClick={() => setDisplayMode('cards')}
+                className={`px-1.5 py-2 text-xs font-semibold inline-flex items-center justify-center gap-1 border-r border-[#94a3b8] ${
+                  displayMode === 'cards' ? 'bg-[#2563eb] text-white' : 'bg-white text-[#1e293b]'
+                }`}
+              >
+                <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                <span>Sổ ĐB</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setDisplayMode('official')}
-                className={`px-2 py-2 text-xs font-semibold inline-flex items-center justify-center gap-1 ${
+                className={`px-1.5 py-2 text-xs font-semibold inline-flex items-center justify-center gap-1 border-r border-[#94a3b8] ${
                   displayMode === 'official' ? 'bg-[#0f766e] text-white' : 'bg-white text-[#1e293b]'
                 }`}
               >
-                <FileText className="w-3.5 h-3.5" />
+                <FileText className="w-3.5 h-3.5 shrink-0" />
                 <span>Mẫu A4</span>
               </button>
               <button
                 type="button"
                 onClick={() => setDisplayMode('list')}
-                className={`px-2 py-2 text-xs font-semibold inline-flex items-center justify-center gap-1 ${
+                className={`px-1.5 py-2 text-xs font-semibold inline-flex items-center justify-center gap-1 ${
                   displayMode === 'list' ? 'bg-[#1e3a8a] text-white' : 'bg-white text-[#1e293b]'
                 }`}
               >
-                <List className="w-3.5 h-3.5" />
+                <List className="w-3.5 h-3.5 shrink-0" />
                 <span>Chi tiết</span>
               </button>
             </div>
@@ -642,6 +712,194 @@ export function TeacherSchedulePage() {
           <p>
             Phó Hiệu trưởng chuyên môn hoặc Quản trị viên cần nhập TKB ở mục <strong>TKB &amp; PPCT</strong>.
           </p>
+        </div>
+      ) : displayMode === 'cards' ? (
+        /* ============================================================================
+           CHẾ ĐỘ XEM DẠY TRÊN LỚP (CARD VIEW TỐI ƯU GHI SỔ ĐẦU BÀI TRÊN ĐIỆN THOẠI)
+           ============================================================================ */
+        <div className="space-y-3 print:hidden">
+          {/* Thanh chọn nhanh ngày: Hôm nay | T2 | T3 | T4 | T5 | T6 | T7 | Cả tuần */}
+          <div className="ds-card p-2.5 flex items-center gap-1.5 overflow-x-auto">
+            {(
+              [
+                { id: 'TODAY' as const, label: 'Hôm nay' },
+                { id: 2 as const, label: 'T2' },
+                { id: 3 as const, label: 'T3' },
+                { id: 4 as const, label: 'T4' },
+                { id: 5 as const, label: 'T5' },
+                { id: 6 as const, label: 'T6' },
+                { id: 7 as const, label: 'T7' },
+                { id: 'ALL' as const, label: 'Cả tuần' },
+              ]
+            ).map((pill) => {
+              const active = mobileDayFilter === pill.id;
+              const isTodayPill = pill.id === 'TODAY' || pill.id === todayDayOfWeek;
+              return (
+                <button
+                  key={String(pill.id)}
+                  type="button"
+                  onClick={() => setMobileDayFilter(pill.id)}
+                  className={[
+                    'min-h-[40px] px-3 rounded-md text-xs font-bold whitespace-nowrap shrink-0 border transition-colors',
+                    active
+                      ? 'bg-[#1e3a8a] text-white border-[#1e3a8a] shadow-sm'
+                      : isTodayPill && isCurrentWeekSelected
+                        ? 'bg-[#eff6ff] text-[#1e3a8a] border-[#3b82f6]'
+                        : 'bg-white text-[#334155] border-[#cbd5e1] hover:bg-[#f1f5f9]',
+                  ].join(' ')}
+                >
+                  {pill.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {isCurrentWeekSelected && !todayHasLessons && mobileDayFilter === 'ALL' && (
+            <div className="rounded-md bg-[#eff6ff] border border-[#93c5fd] text-[#1e3a8a] px-3.5 py-2.5 text-xs font-medium">
+              Hôm nay không có tiết dạy — đang hiển thị <strong>Cả tuần</strong> để bạn xem nhanh các ngày khác.
+            </div>
+          )}
+
+          {mobileGroupedByDay.length === 0 ? (
+            <div className="ds-card p-6 text-center text-sm text-[#475569]">
+              Không có tiết dạy nào trong ngày đã chọn.
+              {mobileDayFilter !== 'ALL' && (
+                <button
+                  type="button"
+                  onClick={() => setMobileDayFilter('ALL')}
+                  className="block mx-auto mt-3 ds-btn-secondary text-xs"
+                >
+                  Xem cả tuần
+                </button>
+              )}
+            </div>
+          ) : (
+            mobileGroupedByDay.map((dayGroup) => (
+              <div key={dayGroup.day} className="space-y-2.5">
+                <div className="flex items-center justify-between px-1">
+                  <div className="font-bold text-sm text-[#0f172a]">
+                    {DAY_LABELS[dayGroup.day] ?? `Thứ ${dayGroup.day}`} · {formatDateVi(dayGroup.date)}
+                    {dayGroup.day === todayDayOfWeek && isCurrentWeekSelected && (
+                      <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-[#2563eb] text-white uppercase">
+                        Hôm nay
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xs text-[#475569] font-semibold">
+                    {dayGroup.morning.length + dayGroup.afternoon.length} tiết
+                  </div>
+                </div>
+
+                {(['MORNING', 'AFTERNOON'] as const).map((shift) => {
+                  const list = shift === 'MORNING' ? dayGroup.morning : dayGroup.afternoon;
+                  if (list.length === 0) return null;
+                  const isMorning = shift === 'MORNING';
+                  return (
+                    <div key={shift} className="space-y-2">
+                      <div
+                        className={`px-3 py-1.5 rounded-md text-xs font-bold uppercase tracking-wide flex items-center justify-between ${
+                          isMorning
+                            ? 'bg-[#eff6ff] text-[#1e3a8a] border border-[#bfdbfe]'
+                            : 'bg-[#f5f3ff] text-[#5b21b6] border border-[#ddd6fe]'
+                        }`}
+                      >
+                        <span>{isMorning ? 'BUỔI SÁNG' : 'BUỔI CHIỀU'}</span>
+                        <span>{list.length} tiết</span>
+                      </div>
+
+                      {list.map((it) => {
+                        const isOff =
+                          it.changeType === 'ABSENCE' ||
+                          it.changeType === 'HOLIDAY' ||
+                          it.changeType === 'SCHOOL_EXCEPTION' ||
+                          it.statusBadge.startsWith('Nghỉ');
+                        const isMakeupOrSub =
+                          it.source === 'MAKEUP' ||
+                          it.changeType === 'SUBSTITUTION' ||
+                          it.statusBadge.startsWith('Dạy bù') ||
+                          it.statusBadge.startsWith('Dạy thay');
+                        const isSpec = it.ppctType === 'SPECIALIZED';
+
+                        const borderLeftClass = isOff
+                          ? 'border-l-rose-500 bg-slate-50'
+                          : isMakeupOrSub
+                            ? 'border-l-amber-500 bg-white'
+                            : isSpec
+                              ? 'border-l-purple-600 bg-white'
+                              : 'border-l-blue-600 bg-white';
+
+                        const ppctLabel = it.isSpecialMarker
+                          ? null
+                          : it.ppctCapped
+                            ? 'Hết PPCT'
+                            : it.ppctNumber
+                              ? isSpec
+                                ? `CĐ ${it.ppctNumber}`
+                                : `PPCT ${it.ppctNumber}`
+                              : null;
+
+                        return (
+                          <div
+                            key={it.id}
+                            className={`rounded-lg border border-[#cbd5e1] border-l-4 shadow-sm p-3.5 space-y-2 ${borderLeftClass}`}
+                          >
+                            {/* Hàng đầu: Tiết X · Lớp · PPCT · Môn */}
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-base font-extrabold text-[#0f172a]">
+                                Tiết {it.periodNumber}
+                              </span>
+                              <span className="px-2 py-0.5 rounded bg-[#1e3a8a] text-white text-sm font-bold">
+                                {it.className}
+                              </span>
+                              {ppctLabel && (
+                                <span
+                                  className={`px-2 py-0.5 rounded text-xs font-bold font-mono ${
+                                    isSpec
+                                      ? 'bg-[#ede9fe] text-[#6d28d9] border border-[#c4b5fd]'
+                                      : 'bg-[#dcfce7] text-[#065f46] border border-[#86efac]'
+                                  }`}
+                                >
+                                  {ppctLabel}
+                                </span>
+                              )}
+                              <span className="text-xs font-semibold text-[#475569] ml-auto">
+                                {it.subjectName}
+                              </span>
+                            </div>
+
+                            {/* Tên bài dạy lớn, rõ, không cắt chữ */}
+                            <div
+                              className={`text-[16px] font-semibold leading-snug break-words ${
+                                isOff ? 'text-[#64748b] line-through' : 'text-[#0f172a]'
+                              }`}
+                            >
+                              {formatOfficialLessonTitle(it) ||
+                                (it.isSpecialMarker ? 'Theo kế hoạch tuần' : 'Chưa gắn tên bài PPCT')}
+                            </div>
+
+                            {/* Badges & ghi chú */}
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                              {it.statusBadge !== 'Chính khóa' && (
+                                <span className={`px-2 py-0.5 rounded font-semibold ${getBadgeStyle(it.statusBadge)}`}>
+                                  {it.statusBadge}
+                                </span>
+                              )}
+                              {viewMode === 'class' && !it.isSpecialMarker && it.teacherName && (
+                                <span className="text-[#334155] font-medium">GV: {it.teacherName}</span>
+                              )}
+                              {it.note && (
+                                <span className="text-[#475569] italic">{it.note}</span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
+            ))
+          )}
         </div>
       ) : displayMode === 'official' ? (
         /* ============================================================================

@@ -35,11 +35,11 @@ export interface NavTab {
 export function getNavTabsForUser(user: AuthUser): NavTab[] {
   if (user.role === 'ADMIN') {
     return [
+      { to: '/lich-day', label: 'Báo giảng' },
       { to: '/quan-tri/tai-khoan', label: 'Tài khoản' },
       { to: '/pht/thiet-lap', label: 'Thiết lập' },
       { to: '/pht/phan-cong', label: 'Phân công' },
       { to: '/pht/tkb-ppct', label: 'TKB & PPCT' },
-      { to: '/lich-day', label: 'Báo giảng' },
       { to: '/ttcm/day-thay', label: 'Dạy thay/bù' },
       { to: '/hoat-dong', label: 'GDĐP/HĐTN' },
       { to: '/duyet-thong-ke', label: 'Thống kê' },
@@ -49,6 +49,11 @@ export function getNavTabsForUser(user: AuthUser): NavTab[] {
   }
 
   const tabs: NavTab[] = [];
+
+  // Với mọi tài khoản có giảng dạy (GV, TTCM, PHT, HT), "Lịch báo giảng" luôn ở vị trí đầu tiên
+  if (user.isTeaching || user.role === 'TEACHER') {
+    tabs.push({ to: '/lich-day', label: 'Lịch báo giảng' });
+  }
 
   if (user.role === 'DEPUTY_PRINCIPAL') {
     tabs.push(
@@ -62,8 +67,10 @@ export function getNavTabsForUser(user: AuthUser): NavTab[] {
     tabs.push(
       { to: '/duyet-thong-ke', label: 'Giám sát & Thống kê toàn trường' },
       { to: '/ttcm/day-thay', label: 'Dạy thay / Dạy bù' },
-      { to: '/lich-day', label: 'Xem Báo giảng' },
     );
+    if (!tabs.some((t) => t.to === '/lich-day')) {
+      tabs.unshift({ to: '/lich-day', label: 'Lịch báo giảng' });
+    }
   } else if (user.role === 'SUBJECT_HEAD') {
     tabs.push(
       { to: '/ttcm/day-thay', label: 'Dạy thay / Dạy bù' },
@@ -72,9 +79,6 @@ export function getNavTabsForUser(user: AuthUser): NavTab[] {
   }
 
   if (user.isTeaching || user.role === 'TEACHER') {
-    if (!tabs.some((t) => t.to === '/lich-day')) {
-      tabs.push({ to: '/lich-day', label: 'TKB & Tiến độ PPCT' });
-    }
     if (!tabs.some((t) => t.to === '/ttcm/day-thay')) {
       tabs.push({ to: '/day-bu-thay', label: 'Dạy bù / Nghỉ dạy' });
     }
@@ -85,7 +89,7 @@ export function getNavTabsForUser(user: AuthUser): NavTab[] {
   }
 
   if (tabs.length === 0) {
-    tabs.push({ to: '/lich-day', label: 'Tổng quan' });
+    tabs.push({ to: '/lich-day', label: 'Lịch báo giảng' });
   }
 
   return tabs;
@@ -93,6 +97,9 @@ export function getNavTabsForUser(user: AuthUser): NavTab[] {
 
 export function getDefaultRouteForUser(user: AuthUser): string {
   if (user.mustChangePassword) return '/doi-mat-khau-lan-dau';
+  if (user.isTeaching || user.role === 'TEACHER' || user.role === 'SUBJECT_HEAD' || user.role === 'DEPUTY_PRINCIPAL' || user.role === 'PRINCIPAL') {
+    return '/lich-day';
+  }
   const tabs = getNavTabsForUser(user);
   return tabs[0]?.to ?? '/lich-day';
 }
