@@ -102,6 +102,11 @@ const DEFAULT_COEFS: SpecialCoefficients = {
   hdtnGroupCoef: 1.5,
 };
 
+function cleanActivityNote(note: string | null | undefined): string {
+  if (!note) return '';
+  return note.replace(/\s*\[META:scope=(?:CLASS|GROUP);raw=[0-9]+(?:\.[0-9]+)?\]\s*/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 function getCoef(coefs: SpecialCoefficients, prog: 'GDDP' | 'HDTN_HN', scope: ActivityScope): number {
   if (prog === 'GDDP') return scope === 'CLASS' ? coefs.gddpClassCoef : coefs.gddpGroupCoef;
   return scope === 'CLASS' ? coefs.hdtnClassCoef : coefs.hdtnGroupCoef;
@@ -566,7 +571,7 @@ export function SpecialActivitiesPage() {
     setNotice(null);
     try {
       const scopeLabel = scope === 'GRADE' && gradeFilter !== 'ALL' ? `Khối ${gradeFilter}` : SCOPE_LABELS[scope];
-      const scopeTag = `[${scopeLabel} · ${rawPeriods} tiết × ${factor} = ${convertedPeriodsPerTeacher} tiết/GV]`;
+      const scopeTag = `[${scopeLabel}]`;
       const finalNote = note.trim() ? `${scopeTag} ${note.trim()}` : scopeTag;
 
       const res = await apiRequest<{ count: number; periodsPerTeacher: number; coefficient?: number }>(
@@ -1511,7 +1516,7 @@ export function SpecialActivitiesPage() {
                         Ngày {formatDateVi(act.date)} · GV: <strong>{act.teacher.fullName}</strong>
                         {act.class ? ` · Lớp ${act.class.name} (GVCN)` : ' · Theo khối / Toàn trường'}
                       </div>
-                      {act.note && <div className="text-xs text-[#64748b] italic">{act.note}</div>}
+                      {cleanActivityNote(act.note) && <div className="text-xs text-[#64748b] italic">{cleanActivityNote(act.note)}</div>}
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       {act.status === 'CONFIRMED' ? (

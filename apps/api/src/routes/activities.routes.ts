@@ -7,8 +7,12 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { recordAudit } from '../lib/audit';
 import {
+  computeConvertedPeriods,
+  encodeActivityMeta,
   getCoefficientForActivity,
   getSpecialCoefficients,
+  resolveActivityCoefficient,
+  stripActivityMeta,
 } from '../lib/special-coefficients';
 import { requireAuth } from '../middleware/auth';
 
@@ -729,20 +733,25 @@ activitiesRouter.post('/years/:yearId/programme-plan/:itemId/confirm', async (re
     }
 
     const coefficients = await getSpecialCoefficients(yearId);
-    const coef = getCoefficientForActivity(coefficients, item.programmeType, item.scope);
+    const isClassConfirm = item.scope === 'CLASS' || item.useHomeroomTeachers;
+    const coef = resolveActivityCoefficient(coefficients, item.programmeType, !isClassConfirm);
     const rawP = parsed.data.rawPeriods ?? item.rawPeriods;
-    const convertedPerTeacher = Number((rawP * coef).toFixed(2));
+    const convertedPerTeacher = computeConvertedPeriods(rawP, coef);
 
     const ppctTag = item.gradeLevel
       ? `[PPCT K${item.gradeLevel} · Tiết ${item.ppctText || rawP}]`
       : `[PPCT · ${item.ppctText || `${rawP} tiết`}]`;
     const extraNote = parsed.data.note?.trim() ?? '';
-    const finalNote = [planTag, ppctTag, extraNote].filter(Boolean).join(' ');
+    const baseFinalNote = [planTag, ppctTag, extraNote].filter(Boolean).join(' ');
+    const finalNote = encodeActivityMeta(baseFinalNote, {
+      scope: isClassConfirm ? 'CLASS' : 'GROUP',
+      rawPeriods: rawP,
+    });
     const now = new Date();
     const activityDate = new Date(parsed.data.date);
 
     // Nhánh THEO LỚP / GVCN
-    if (item.scope === 'CLASS' || item.useHomeroomTeachers) {
+    if (isClassConfirm) {
       const targetClasses = await prisma.schoolClass.findMany({
         where: {
           academicYearId: yearId,
@@ -801,7 +810,7 @@ activitiesRouter.post('/years/:yearId/programme-plan/:itemId/confirm', async (re
         count: createdList.length,
         periodsPerTeacher: convertedPerTeacher,
         coefficient: coef,
-        activities: createdList,
+        activities: createdList.map((a) => ({ ...a, note: stripActivityMeta(a.note) })),
       });
       return;
     }
@@ -856,7 +865,7 @@ activitiesRouter.post('/years/:yearId/programme-plan/:itemId/confirm', async (re
       count: createdList.length,
       periodsPerTeacher: convertedPerTeacher,
       coefficient: coef,
-      activities: createdList,
+      activities: createdList.map((a) => ({ ...a, note: stripActivityMeta(a.note) })),
     });
   } catch (err) {
     next(err);
@@ -954,7 +963,7 @@ activitiesRouter.get('/years/:yearId', async (req, res, next) => {
     ]);
 
     res.json({
-      activities,
+      activities: activities.map((a) => ({ ...a, note: stripActivityMeta(a.note) })),
       classes,
       teachers: perms.canManage ? teachers : [],
       ppctTopics: {
@@ -1060,7 +1069,8 @@ activitiesRouter.post('/years/:yearId', async (req, res, next) => {
       }
 
       const rawP = data.rawPeriods ?? data.periodsCount ?? 1;
-      const convertedPerClass = Number((rawP * activeCoef).toFixed(2));
+      const convertedPerClass = computeConvertedPeriods(rawP, activeCoef);
+      const encodedNote = encodeActivityMeta(finalNote, { scope: 'CLASS', rawPeriods: rawP });
 
       const createdList = await prisma.$transaction(
         selectedClasses.map((cls) =>
@@ -1074,7 +1084,7 @@ activitiesRouter.post('/years/:yearId', async (req, res, next) => {
               teacherId: cls.homeroomTeacherId!,
               periodsCount: convertedPerClass,
               status: ChangeStatus.PENDING,
-              note: finalNote || null,
+              note: encodedNote,
             },
             include: {
               class: { select: { name: true } },
@@ -1094,10 +1104,11 @@ activitiesRouter.post('/years/:yearId', async (req, res, next) => {
         req,
       });
 
+      const cleanCreated = createdList.map((a) => ({ ...a, note: stripActivityMeta(a.note) }));
       res.status(201).json({
-        activity: createdList[0],
-        activities: createdList,
-        count: createdList.length,
+        activity: cleanCreated[0],
+        activities: cleanCreated,
+        count: cleanCreated.length,
         periodsPerTeacher: convertedPerClass,
         coefficient: activeCoef,
       });
@@ -1127,8 +1138,9 @@ activitiesRouter.post('/years/:yearId', async (req, res, next) => {
       return;
     }
 
-    const rawP = data.rawPeriods ?? (data.periodsCount ? Number((data.periodsCount / activeCoef).toFixed(2)) : 1);
-    const convertedPerTeacher = Number((rawP * activeCoef).toFixed(2));
+    const rawP = data.rawPeriods ?? (data.periodsCount ? Number((data.periodsCount / activeCoef).toFixed(4)) : 1);
+    const convertedPerTeacher = computeConvertedPeriods(rawP, activeCoef);
+    const encodedNote = encodeActivityMeta(finalNote, { scope: 'GROUP', rawPeriods: rawP });
 
     const createdList = await prisma.$transaction(
       uniqueTeacherIds.map((tid) =>
@@ -1142,7 +1154,7 @@ activitiesRouter.post('/years/:yearId', async (req, res, next) => {
             teacherId: tid,
             periodsCount: convertedPerTeacher,
             status: ChangeStatus.PENDING,
-            note: finalNote || null,
+            note: encodedNote,
           },
           include: {
             class: { select: { name: true } },
@@ -1162,10 +1174,11 @@ activitiesRouter.post('/years/:yearId', async (req, res, next) => {
       req,
     });
 
+    const cleanCreated = createdList.map((a) => ({ ...a, note: stripActivityMeta(a.note) }));
     res.status(201).json({
-      activity: createdList[0],
-      activities: createdList,
-      count: createdList.length,
+      activity: cleanCreated[0],
+      activities: cleanCreated,
+      count: cleanCreated.length,
       periodsPerTeacher: convertedPerTeacher,
       coefficient: activeCoef,
     });

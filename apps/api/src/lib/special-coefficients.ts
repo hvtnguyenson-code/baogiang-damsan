@@ -55,13 +55,66 @@ export async function getSpecialCoefficients(yearId: string): Promise<SpecialCoe
   };
 }
 
+export type ActivityScopeGroup = 'CLASS' | 'GROUP';
+
+export interface ActivityMeta {
+  scope: ActivityScopeGroup;
+  rawPeriods: number;
+}
+
+const ACTIVITY_META_REGEX = /\s*\[META:scope=(CLASS|GROUP);raw=([0-9]+(?:\.[0-9]+)?)\]\s*/g;
+
+export function resolveActivityCoefficient(
+  coefs: SpecialCoefficients,
+  programmeType: SpecialProgrammeType,
+  isGroupScope: boolean,
+): number {
+  if (programmeType === SpecialProgrammeType.GDDP) {
+    return isGroupScope ? coefs.gddpGroupCoef : coefs.gddpClassCoef;
+  }
+  return isGroupScope ? coefs.hdtnGroupCoef : coefs.hdtnClassCoef;
+}
+
 export function getCoefficientForActivity(
   coefs: SpecialCoefficients,
   programmeType: SpecialProgrammeType,
   scope: 'CLASS' | 'GRADE' | 'SCHOOL',
 ): number {
-  if (programmeType === SpecialProgrammeType.GDDP) {
-    return scope === 'CLASS' ? coefs.gddpClassCoef : coefs.gddpGroupCoef;
-  }
-  return scope === 'CLASS' ? coefs.hdtnClassCoef : coefs.hdtnGroupCoef;
+  return resolveActivityCoefficient(coefs, programmeType, scope !== 'CLASS');
+}
+
+export function computeConvertedPeriods(rawPeriods: number, coef: number): number {
+  return Number((rawPeriods * coef).toFixed(2));
+}
+
+export function formatCoefLabel(coef: number): string {
+  const clean = Number(coef.toFixed(2));
+  return `×${Number.isInteger(clean) ? clean.toFixed(1) : clean}`;
+}
+
+export function parseActivityMeta(note: string | null | undefined): ActivityMeta | null {
+  if (!note) return null;
+  const regex = new RegExp(ACTIVITY_META_REGEX.source);
+  const match = regex.exec(note);
+  if (!match) return null;
+  const scope: ActivityScopeGroup = match[1] === 'CLASS' ? 'CLASS' : 'GROUP';
+  const rawPeriods = Number(match[2]);
+  if (!Number.isFinite(rawPeriods) || rawPeriods < 0) return null;
+  return { scope, rawPeriods };
+}
+
+export function stripActivityMeta(note: string | null | undefined): string | null {
+  if (!note) return null;
+  const cleaned = note.replace(ACTIVITY_META_REGEX, ' ').replace(/\s+/g, ' ').trim();
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+export function encodeActivityMeta(
+  note: string | null | undefined,
+  meta: ActivityMeta,
+): string {
+  const cleaned = stripActivityMeta(note);
+  const rawClean = Number(meta.rawPeriods.toFixed(4));
+  const tag = `[META:scope=${meta.scope};raw=${rawClean}]`;
+  return cleaned ? `${cleaned} ${tag}` : tag;
 }

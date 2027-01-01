@@ -322,17 +322,49 @@ export function PhtSetupPage() {
   const handleSaveSpecialCoefs = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedYearId) return;
-    void runAction(async () => {
-      await apiRequest(`/api/setup/years/${selectedYearId}/special-coefficients`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          gddpClassCoef: Number(gddpClassCoef),
-          gddpGroupCoef: Number(gddpGroupCoef),
-          hdtnClassCoef: Number(hdtnClassCoef),
-          hdtnGroupCoef: Number(hdtnGroupCoef),
-        }),
-      });
-    }, `Đã lưu hệ số quy đổi GDĐP & HĐTN-HN cho năm học ${selectedYear?.name ?? ''}.`);
+    setSaving(true);
+    setNotice(null);
+    void (async () => {
+      try {
+        const res = await apiRequest<{
+          coefficients: {
+            gddpClassCoef: number;
+            gddpGroupCoef: number;
+            hdtnClassCoef: number;
+            hdtnGroupCoef: number;
+          };
+          recalculatedCount?: number;
+        }>(`/api/setup/years/${selectedYearId}/special-coefficients`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            gddpClassCoef: Number(gddpClassCoef),
+            gddpGroupCoef: Number(gddpGroupCoef),
+            hdtnClassCoef: Number(hdtnClassCoef),
+            hdtnGroupCoef: Number(hdtnGroupCoef),
+          }),
+        });
+        setGddpClassCoef(res.coefficients.gddpClassCoef);
+        setGddpGroupCoef(res.coefficients.gddpGroupCoef);
+        setHdtnClassCoef(res.coefficients.hdtnClassCoef);
+        setHdtnGroupCoef(res.coefficients.hdtnGroupCoef);
+        const count = res.recalculatedCount ?? 0;
+        setNotice({
+          type: 'success',
+          text:
+            count > 0
+              ? `Đã lưu hệ số quy đổi và tự động tính lại ${count} bản ghi GDĐP/HĐTN-HN.`
+              : `Đã lưu hệ số quy đổi GDĐP & HĐTN-HN cho năm học ${selectedYear?.name ?? ''}.`,
+        });
+        await loadAll();
+      } catch (err) {
+        setNotice({
+          type: 'error',
+          text: err instanceof ApiError ? err.message : 'Không thể lưu hệ số quy đổi.',
+        });
+      } finally {
+        setSaving(false);
+      }
+    })();
   };
 
   const selectSingleSlot = (ts: TimeSlot) => {
@@ -1040,7 +1072,7 @@ export function PhtSetupPage() {
                       <tr>
                         <td className="px-3 py-2.5">
                           <div className="font-semibold text-xs text-[#0f172a]">Theo lớp (GVCN phụ trách)</div>
-                          <div className="text-[11px] text-[#64748b]">Mặc định 1,0</div>
+                          <div className="text-[11px] text-[#64748b]">Áp dụng cho hoạt động theo lớp</div>
                         </td>
                         <td className="px-2 py-2">
                           <input
@@ -1068,7 +1100,7 @@ export function PhtSetupPage() {
                       <tr>
                         <td className="px-3 py-2.5">
                           <div className="font-semibold text-xs text-[#0f172a]">Theo khối / Toàn trường (nhiều GV)</div>
-                          <div className="text-[11px] text-[#64748b]">Mặc định 1,5</div>
+                          <div className="text-[11px] text-[#64748b]">Áp dụng cho hoạt động khối / toàn trường</div>
                         </td>
                         <td className="px-2 py-2">
                           <input

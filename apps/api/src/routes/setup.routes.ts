@@ -5,7 +5,11 @@ import { prisma } from '../lib/prisma';
 import { recordAudit } from '../lib/audit';
 import {
   SPECIAL_COEFFICIENTS_AUDIT_ACTION,
+  computeConvertedPeriods,
+  encodeActivityMeta,
   getSpecialCoefficients,
+  parseActivityMeta,
+  resolveActivityCoefficient,
   specialCoefficientsSchema,
 } from '../lib/special-coefficients';
 import { requireAuth, requireRoles } from '../middleware/auth';
@@ -183,6 +187,7 @@ setupRouter.put('/years/:yearId/special-coefficients', async (req, res, next) =>
       return;
     }
 
+    const oldCoefs = await getSpecialCoefficients(yearId);
     const coefficients = {
       gddpClassCoef: Number(parsed.data.gddpClassCoef.toFixed(2)),
       gddpGroupCoef: Number(parsed.data.gddpGroupCoef.toFixed(2)),
@@ -190,17 +195,55 @@ setupRouter.put('/years/:yearId/special-coefficients', async (req, res, next) =>
       hdtnGroupCoef: Number(parsed.data.hdtnGroupCoef.toFixed(2)),
     };
 
+    // Tự động tính lại số tiết quy đổi cho toàn bộ bản ghi SpecialActivity của năm học này
+    const existingActivities = await prisma.specialActivity.findMany({
+      where: { academicYearId: yearId },
+      select: {
+        id: true,
+        programmeType: true,
+        classId: true,
+        periodsCount: true,
+        note: true,
+      },
+    });
+
+    const updates = existingActivities.map((act) => {
+      const meta = parseActivityMeta(act.note);
+      const scope: 'CLASS' | 'GROUP' = meta?.scope ?? (act.classId ? 'CLASS' : 'GROUP');
+      const isGroupScope = scope === 'GROUP';
+      const oldCoef = resolveActivityCoefficient(oldCoefs, act.programmeType, isGroupScope);
+      const newCoef = resolveActivityCoefficient(coefficients, act.programmeType, isGroupScope);
+      const rawPeriods =
+        meta?.rawPeriods ??
+        (oldCoef > 0 ? Number((act.periodsCount / oldCoef).toFixed(4)) : act.periodsCount);
+      const newPeriodsCount = computeConvertedPeriods(rawPeriods, newCoef);
+      const nextNote = encodeActivityMeta(act.note, { scope, rawPeriods });
+
+      return prisma.specialActivity.update({
+        where: { id: act.id },
+        data: {
+          periodsCount: newPeriodsCount,
+          note: nextNote,
+        },
+      });
+    });
+
+    if (updates.length > 0) {
+      await prisma.$transaction(updates);
+    }
+    const recalculatedCount = updates.length;
+
     await recordAudit({
       actorId: req.user!.id,
       action: SPECIAL_COEFFICIENTS_AUDIT_ACTION,
       entityType: 'AcademicYear',
       entityId: yearId,
-      summary: `Cập nhật hệ số quy đổi năm ${year.name}: Theo lớp (GDĐP ×${coefficients.gddpClassCoef}, HĐTN ×${coefficients.hdtnClassCoef}) | Khối/Toàn trường (GDĐP ×${coefficients.gddpGroupCoef}, HĐTN ×${coefficients.hdtnGroupCoef})`,
-      metadata: coefficients,
+      summary: `Cập nhật hệ số quy đổi năm ${year.name}: Theo lớp (GDĐP ×${coefficients.gddpClassCoef}, HĐTN ×${coefficients.hdtnClassCoef}) | Khối/Toàn trường (GDĐP ×${coefficients.gddpGroupCoef}, HĐTN ×${coefficients.hdtnGroupCoef}) — đã tự động tính lại ${recalculatedCount} bản ghi`,
+      metadata: { ...coefficients, recalculatedCount },
       req,
     });
 
-    res.json({ coefficients });
+    res.json({ coefficients, recalculatedCount });
   } catch (err) {
     next(err);
   }

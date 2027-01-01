@@ -22,7 +22,7 @@ import { requireAuth } from '../middleware/auth';
 import { buildYearTeachingLedger, isoDate } from '../lib/teaching-engine';
 import { registerVietnameseFonts } from '../lib/pdf-fonts';
 import { selectDefaultSchoolWeek, todayVnIso } from '../lib/vn-time';
-import { getSpecialCoefficients } from '../lib/special-coefficients';
+import { formatCoefLabel, getSpecialCoefficients } from '../lib/special-coefficients';
 
 function normalizeSubjectVi(s: string): string {
   return s
@@ -272,7 +272,6 @@ scheduleRouter.get('/years/:yearId/weekly', async (req, res, next) => {
       const gddpPeriods = round2(gddpActs.reduce((sum, a) => sum + a.periodsCount, 0));
       const hdtnPeriods = round2(hdtnActs.reduce((sum, a) => sum + a.periodsCount, 0));
 
-      const formatCoefLabel = (c: number) => `×${Number.isInteger(c) ? c.toFixed(1) : c}`;
       const buildActivityDetail = (
         acts: typeof weekActivities,
         classCoef: number,
