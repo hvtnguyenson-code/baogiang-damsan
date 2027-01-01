@@ -173,6 +173,8 @@ export function ApprovalStatsPage() {
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [viewingItem, setViewingItem] = useState<QueueItem | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<QueueItem | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const canApprove = user && ['SUBJECT_HEAD', 'DEPUTY_PRINCIPAL', 'PRINCIPAL'].includes(user.role);
@@ -226,18 +228,28 @@ export function ApprovalStatsPage() {
     return () => document.removeEventListener('keydown', onKey);
   }, [viewingItem]);
 
-  const handleReview = async (id: string, decision: 'APPROVED' | 'REJECTED') => {
+  const handleReview = async (id: string, decision: 'APPROVED' | 'REJECTED', explicitNote?: string) => {
+    const noteToSend = (explicitNote ?? reviewNotes[id] ?? '').trim();
+    if (decision === 'REJECTED' && !noteToSend) {
+      setNotice({
+        type: 'error',
+        text: 'Vui lòng nhập lý do trả lại bảng kê để giáo viên biết và chỉnh sửa.',
+      });
+      return;
+    }
     setBusyId(id);
     setNotice(null);
     try {
       await apiRequest(`/api/statements/${id}/review`, {
         method: 'POST',
-        body: JSON.stringify({ decision, reviewNote: reviewNotes[id] ?? '' }),
+        body: JSON.stringify({ decision, reviewNote: noteToSend }),
       });
       setNotice({
         type: 'success',
         text: decision === 'APPROVED' ? 'Đã phê duyệt và khóa cứng bảng kê.' : 'Đã trả lại bảng kê cho giáo viên chỉnh sửa.',
       });
+      setRejectTarget(null);
+      setRejectReason('');
       if (viewingItem?.id === id) setViewingItem(null);
       await loadData();
     } catch (err) {
@@ -249,6 +261,18 @@ export function ApprovalStatsPage() {
       setBusyId(null);
     }
   };
+
+  const openRejectModal = (item: QueueItem) => {
+    setRejectTarget(item);
+    setRejectReason((reviewNotes[item.id] ?? '').trim());
+  };
+
+  const QUICK_REJECT_REASONS = [
+    'Thiếu tiết dạy bù',
+    'Chưa khớp ngày nghỉ / dạy thay',
+    'Sai số tiết kiêm nhiệm',
+    'Chưa đủ số tuần trong kỳ',
+  ];
 
   const pendingCount = queue.filter((q) => q.status === 'SUBMITTED').length;
   const filteredQueue = useMemo(
@@ -277,17 +301,31 @@ export function ApprovalStatsPage() {
   const filteredTotals = useMemo(() => {
     const sum = (fn: (r: StatRow) => number) =>
       Number(filteredRows.reduce((acc, r) => acc + fn(r), 0).toFixed(2));
+    const quota = sum((r) => r.quotaPeriods);
+    const main = sum((r) => r.breakdown.mainPeriods);
+    const makeup = sum((r) => r.breakdown.makeupPeriods);
+    const sub = sum((r) => r.breakdown.substitutionPeriods);
+    const teaching = Number((main + makeup + sub).toFixed(2));
+    const gddp = sum((r) => r.breakdown.gddpPeriods);
+    const hdtn = sum((r) => r.breakdown.hdtnPeriods);
+    const special = Number((gddp + hdtn).toFixed(2));
+    const duty = sum((r) => r.breakdown.dutyPeriodsTotal);
+    const total = Number((teaching + duty + gddp + hdtn).toFixed(2));
+    const netBalance = Number((total - quota).toFixed(2));
     return {
-      quota: sum((r) => r.quotaPeriods),
-      main: sum((r) => r.breakdown.mainPeriods),
-      makeup: sum((r) => r.breakdown.makeupPeriods),
-      sub: sum((r) => r.breakdown.substitutionPeriods),
-      special: sum((r) => r.breakdown.gddpPeriods + r.breakdown.hdtnPeriods),
-      duty: sum((r) => r.breakdown.dutyPeriodsTotal),
-      taught: sum((r) => r.taughtPeriods),
+      quota,
+      main,
+      makeup,
+      sub,
+      teaching,
+      gddp,
+      hdtn,
+      special,
+      duty,
+      taught: total,
       excess: sum((r) => (r.balancePeriods > 0 ? r.balancePeriods : 0)),
       deficit: sum((r) => (r.balancePeriods < 0 ? Math.abs(r.balancePeriods) : 0)),
-      netBalance: sum((r) => r.balancePeriods),
+      netBalance,
     };
   }, [filteredRows]);
 
@@ -427,7 +465,7 @@ export function ApprovalStatsPage() {
                         <button
                           type="button"
                           disabled={busyId === item.id}
-                          onClick={() => void handleReview(item.id, 'REJECTED')}
+                          onClick={() => openRejectModal(item)}
                           className="ds-btn-danger text-xs px-3 py-1.5 min-h-[38px]"
                         >
                           <XCircle className="w-4 h-4" />
@@ -574,28 +612,51 @@ export function ApprovalStatsPage() {
 
           {stats && (
             <>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="ds-card p-3.5">
-                  <div className="text-xs font-semibold text-[#475569]">TỔNG TIẾT THỰC HIỆN</div>
-                  <div className="text-2xl font-bold text-[#1e3a8a] mt-1">{filteredTotals.taught}</div>
-                  <div className="text-[11px] text-[#64748b] mt-0.5">
-                    Đứng lớp {filteredTotals.main} · KN +{filteredTotals.duty}
+              <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+                <div className="ds-card p-3.5 bg-blue-50 border-blue-200">
+                  <div className="text-[11px] font-bold text-[#1e3a8a] leading-tight">TỔNG DẠY &amp; KIÊM NHIỆM</div>
+                  <div className="text-2xl font-extrabold text-[#1e3a8a] mt-1">{filteredTotals.taught}</div>
+                  <div className="text-[11px] text-[#334155] mt-0.5">
+                    Định mức chuẩn: {filteredTotals.quota} ({filteredRows.length} GV)
                   </div>
                 </div>
                 <div className="ds-card p-3.5">
-                  <div className="text-xs font-semibold text-[#475569]">TỔNG ĐỊNH MỨC CHUẨN</div>
-                  <div className="text-2xl font-bold text-[#0f172a] mt-1">{filteredTotals.quota}</div>
-                  <div className="text-[11px] text-[#64748b] mt-0.5">
-                    {filteredRows.length} GV × {weeksCount} tuần
+                  <div className="text-[11px] font-bold text-[#475569] leading-tight">TIẾT DẠY</div>
+                  <div className="text-2xl font-bold text-[#1e3a8a] mt-1">{filteredTotals.teaching}</div>
+                  <div className="text-[11px] text-[#64748b] mt-0.5">Đứng lớp + Bù + Thay</div>
+                </div>
+                <div className="ds-card p-3.5">
+                  <div className="text-[11px] font-bold text-[#475569] leading-tight">KIÊM NHIỆM</div>
+                  <div className="text-2xl font-bold text-purple-700 mt-1">{filteredTotals.duty}</div>
+                </div>
+                <div className="ds-card p-3.5">
+                  <div className="text-[11px] font-bold text-[#475569] leading-tight">GDĐP</div>
+                  <div className="text-2xl font-bold text-teal-700 mt-1">{filteredTotals.gddp}</div>
+                </div>
+                <div className="ds-card p-3.5">
+                  <div className="text-[11px] font-bold text-[#475569] leading-tight">HĐTN-HN</div>
+                  <div className="text-2xl font-bold text-indigo-700 mt-1">{filteredTotals.hdtn}</div>
+                </div>
+                <div className="ds-card p-3.5">
+                  <div className="text-[11px] font-bold text-[#475569] leading-tight">CÂN ĐỐI</div>
+                  <div
+                    className={`text-2xl font-bold mt-1 ${
+                      filteredTotals.netBalance > 0
+                        ? 'text-emerald-600'
+                        : filteredTotals.netBalance < 0
+                          ? 'text-rose-600'
+                          : 'text-[#334155]'
+                    }`}
+                  >
+                    {filteredTotals.netBalance > 0 ? `+${filteredTotals.netBalance}` : filteredTotals.netBalance}
                   </div>
-                </div>
-                <div className="ds-card p-3.5">
-                  <div className="text-xs font-semibold text-[#475569]">TỔNG THỪA TIẾT</div>
-                  <div className="text-2xl font-bold text-[#065f46] mt-1">+{filteredTotals.excess}</div>
-                </div>
-                <div className="ds-card p-3.5">
-                  <div className="text-xs font-semibold text-[#475569]">TỔNG THIẾU TIẾT</div>
-                  <div className="text-2xl font-bold text-[#9f1239] mt-1">-{filteredTotals.deficit}</div>
+                  <div className="text-[11px] text-[#64748b] mt-0.5">
+                    {filteredTotals.netBalance > 0
+                      ? 'Dư so với định mức'
+                      : filteredTotals.netBalance < 0
+                        ? 'Thiếu so với định mức'
+                        : 'Đủ định mức'}
+                  </div>
                 </div>
               </div>
 
@@ -961,7 +1022,7 @@ export function ApprovalStatsPage() {
                     <button
                       type="button"
                       disabled={busyId === viewingItem.id}
-                      onClick={() => void handleReview(viewingItem.id, 'REJECTED')}
+                      onClick={() => openRejectModal(viewingItem)}
                       className="ds-btn-danger text-xs px-3.5 py-1.5 min-h-[38px]"
                     >
                       <XCircle className="w-4 h-4" />
@@ -974,6 +1035,96 @@ export function ApprovalStatsPage() {
           </div>
         );
       })()}
+
+      {/* MODAL XÁC NHẬN TRẢ LẠI BẢNG KÊ (BẮT BUỘC LÝ DO) */}
+      {rejectTarget && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4"
+          onClick={() => {
+            if (busyId !== rejectTarget.id) setRejectTarget(null);
+          }}
+        >
+          <div
+            className="bg-white rounded-lg shadow-xl max-w-md w-full overflow-hidden border border-[#cbd5e1]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-[#9f1239] text-white px-4 py-3 flex items-center justify-between">
+              <div className="font-bold text-sm">Trả lại bảng kê chỉnh sửa</div>
+              <button
+                type="button"
+                onClick={() => setRejectTarget(null)}
+                className="text-white/80 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3 text-sm">
+              <div className="p-2.5 rounded bg-[#f8fafc] border border-[#cbd5e1] text-xs space-y-0.5">
+                <div className="font-bold text-[#0f172a]">{rejectTarget.teacher.fullName}</div>
+                <div className="text-[#475569]">Kỳ bảng kê: {rejectTarget.periodLabel}</div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#0f172a] mb-1">
+                  Lý do trả lại <span className="text-[#9f1239]">*</span>
+                </label>
+                <textarea
+                  autoFocus
+                  rows={3}
+                  maxLength={400}
+                  value={rejectReason}
+                  onChange={(e) => setRejectReason(e.target.value)}
+                  placeholder="Nhập rõ nội dung cần giáo viên kiểm tra và chỉnh sửa..."
+                  className="ds-input w-full text-sm resize-none"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-semibold text-[#475569]">Chọn nhanh lý do thường gặp:</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {QUICK_REJECT_REASONS.map((reason) => (
+                    <button
+                      key={reason}
+                      type="button"
+                      onClick={() =>
+                        setRejectReason((prev) =>
+                          prev.trim()
+                            ? prev.includes(reason)
+                              ? prev
+                              : `${prev.trim()}; ${reason}`
+                            : reason,
+                        )
+                      }
+                      className="text-[11px] px-2 py-1 rounded border border-[#cbd5e1] bg-[#f8fafc] hover:bg-[#eff6ff] hover:border-[#1e3a8a] text-[#334155]"
+                    >
+                      + {reason}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#e2e8f0]">
+                <button
+                  type="button"
+                  onClick={() => setRejectTarget(null)}
+                  className="ds-btn-secondary text-xs px-3 py-1.5 min-h-[36px]"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  disabled={!rejectReason.trim() || busyId === rejectTarget.id}
+                  onClick={() => void handleReview(rejectTarget.id, 'REJECTED', rejectReason)}
+                  className="ds-btn-danger text-xs px-3.5 py-1.5 min-h-[36px] disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <XCircle className="w-4 h-4" />
+                  <span>{busyId === rejectTarget.id ? 'Đang xử lý...' : 'Xác nhận trả lại'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

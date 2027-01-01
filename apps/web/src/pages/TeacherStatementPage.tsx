@@ -639,6 +639,56 @@ export function TeacherStatementPage() {
         </div>
       )}
 
+      {/* Cảnh báo nổi bật khi giáo viên có bảng kê bị trả lại chỉnh sửa */}
+      {(() => {
+        const currentRejected = statements.find(
+          (st) =>
+            st.status === 'REJECTED' &&
+            st.fromDate.slice(0, 10) === fromDate &&
+            st.toDate.slice(0, 10) === toDate,
+        );
+        const rejectedBanner = currentRejected ?? statements.find((st) => st.status === 'REJECTED') ?? null;
+        if (!rejectedBanner) return null;
+        const isDifferentPeriod =
+          rejectedBanner.fromDate.slice(0, 10) !== fromDate || rejectedBanner.toDate.slice(0, 10) !== toDate;
+        return (
+          <div className="flex items-start gap-3 p-4 rounded-md border-2 border-[#9f1239] bg-[#fff1f2] text-[#881337] print:hidden">
+            <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-[#9f1239]" />
+            <div className="space-y-1.5 flex-1 min-w-0">
+              <div className="font-bold text-sm">
+                Bảng kê kỳ [{rejectedBanner.periodLabel}] đã bị trả lại chỉnh sửa
+              </div>
+              <div className="text-sm space-y-0.5">
+                {rejectedBanner.approver?.fullName && (
+                  <div>
+                    Người trả lại: <strong>{rejectedBanner.approver.fullName}</strong>
+                  </div>
+                )}
+                <div>
+                  Lý do cụ thể:{' '}
+                  <strong className="text-[#9f1239]">
+                    {rejectedBanner.reviewNote || 'Chưa ghi lý do chi tiết.'}
+                  </strong>
+                </div>
+              </div>
+              {isDifferentPeriod && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFromDate(rejectedBanner.fromDate.slice(0, 10));
+                    setToDate(rejectedBanner.toDate.slice(0, 10));
+                    setPeriodLabel(rejectedBanner.periodLabel);
+                  }}
+                  className="mt-1 inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded bg-[#9f1239] text-white hover:bg-[#881337]"
+                >
+                  Mở đúng kỳ này để sửa &amp; gửi lại
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Thông báo khi có lớp đã hoàn thành 100% trần PPCT (Chính khóa + Chuyên đề) và tự dừng tính tiết */}
       {preview && preview.ppctCappedNotes && preview.ppctCappedNotes.length > 0 && (
         <div className="flex items-start gap-2.5 p-3.5 rounded border border-[#b45309] bg-[#fffbeb] text-[#78350f] text-sm print:hidden">

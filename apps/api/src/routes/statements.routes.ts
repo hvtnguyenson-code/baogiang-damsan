@@ -1164,13 +1164,19 @@ statementsRouter.post(
         return;
       }
 
+      const trimmedNote = (parsed.data.reviewNote ?? '').trim();
+      if (parsed.data.decision === 'REJECTED' && !trimmedNote) {
+        res.status(400).json({ error: 'Vui lòng nhập lý do trả lại bảng kê để giáo viên biết và chỉnh sửa.' });
+        return;
+      }
+
       const nextStatus = parsed.data.decision === 'APPROVED' ? StatementStatus.APPROVED : StatementStatus.REJECTED;
       const updated = await prisma.reportingStatement.update({
         where: { id: existing.id },
         data: {
           status: nextStatus,
           approverId: req.user!.id,
-          reviewNote: parsed.data.reviewNote || null,
+          reviewNote: trimmedNote || null,
           approvedAt: nextStatus === StatementStatus.APPROVED ? new Date() : null,
         },
       });
@@ -1178,8 +1184,14 @@ statementsRouter.post(
       await prisma.notification.create({
         data: {
           userId: existing.teacherId,
-          title: nextStatus === StatementStatus.APPROVED ? 'Bảng kê đã được phê duyệt' : 'Bảng kê được trả lại để chỉnh sửa',
-          message: `Bảng kê kỳ "${existing.periodLabel}" đã được ${req.user!.fullName} ${nextStatus === StatementStatus.APPROVED ? 'phê duyệt' : 'trả lại'}${parsed.data.reviewNote ? `: ${parsed.data.reviewNote}` : '.'}`,
+          title:
+            nextStatus === StatementStatus.APPROVED
+              ? 'Bảng kê đã được phê duyệt'
+              : 'Bảng kê bị trả lại chỉnh sửa',
+          message:
+            nextStatus === StatementStatus.APPROVED
+              ? `Bảng kê kỳ "${existing.periodLabel}" đã được ${req.user!.fullName} phê duyệt${trimmedNote ? `: ${trimmedNote}` : '.'}`
+              : `Bảng kê kỳ "${existing.periodLabel}" đã bị ${req.user!.fullName} trả lại chỉnh sửa. Lý do: ${trimmedNote}`,
           link: '/bang-ke',
         },
       });
@@ -1189,7 +1201,7 @@ statementsRouter.post(
         action: nextStatus === StatementStatus.APPROVED ? 'STATEMENT_APPROVED' : 'STATEMENT_REJECTED',
         entityType: 'ReportingStatement',
         entityId: existing.id,
-        summary: `${nextStatus === StatementStatus.APPROVED ? 'Phê duyệt' : 'Trả lại'} bảng kê "${existing.periodLabel}" của ${existing.teacher.fullName}`,
+        summary: `${nextStatus === StatementStatus.APPROVED ? 'Phê duyệt' : 'Trả lại'} bảng kê "${existing.periodLabel}" của ${existing.teacher.fullName}${trimmedNote ? ` — Lý do: ${trimmedNote}` : ''}`,
         req,
       });
 
@@ -1240,25 +1252,50 @@ statementsRouter.get(
         if (calc) rows.push(calc);
       }
 
-      const sampleRow = rows[0] ?? null;
+      const enrichedRows = rows.map((r) => {
+        const teachingPeriods = Number(
+          (r.breakdown.mainPeriods + r.breakdown.makeupPeriods + r.breakdown.substitutionPeriods).toFixed(2),
+        );
+        const dutyPeriods = Number(r.breakdown.dutyPeriodsTotal.toFixed(2));
+        const gddpPeriods = Number(r.breakdown.gddpPeriods.toFixed(2));
+        const hdtnPeriods = Number(r.breakdown.hdtnPeriods.toFixed(2));
+        const totalPeriods = Number((teachingPeriods + dutyPeriods + gddpPeriods + hdtnPeriods).toFixed(2));
+        const quotaPeriods = Number(r.quotaPeriods.toFixed(2));
+        const balancePeriods = Number((totalPeriods - quotaPeriods).toFixed(2));
+        return {
+          ...r,
+          teachingPeriods,
+          dutyPeriods,
+          gddpPeriods,
+          hdtnPeriods,
+          totalPeriods,
+          quotaPeriods,
+          balancePeriods,
+        };
+      });
+
+      const sampleRow = enrichedRows[0] ?? null;
       const totals = {
-        teacherCount: rows.length,
+        teacherCount: enrichedRows.length,
         weeksCount: sampleRow?.weeksCount ?? 0,
         daysWithoutTimetable: sampleRow?.daysWithoutTimetable ?? 0,
         timetableEffectiveDate: sampleRow?.timetableSummary?.effectiveDate ?? null,
         timetableVersionName: sampleRow?.timetableSummary?.versionName ?? null,
-        totalMain: Number(rows.reduce((s, r) => s + r.breakdown.mainPeriods, 0).toFixed(2)),
-        totalMakeup: Number(rows.reduce((s, r) => s + r.breakdown.makeupPeriods, 0).toFixed(2)),
-        totalSubstitution: Number(rows.reduce((s, r) => s + r.breakdown.substitutionPeriods, 0).toFixed(2)),
-        totalSpecial: Number(rows.reduce((s, r) => s + r.breakdown.gddpPeriods + r.breakdown.hdtnPeriods, 0).toFixed(2)),
-        totalDuty: Number(rows.reduce((s, r) => s + r.breakdown.dutyPeriodsTotal, 0).toFixed(2)),
-        totalTaught: Number(rows.reduce((s, r) => s + r.taughtPeriods, 0).toFixed(2)),
-        totalQuota: Number(rows.reduce((s, r) => s + r.quotaPeriods, 0).toFixed(2)),
-        totalExcess: Number(rows.filter((r) => r.balancePeriods > 0).reduce((s, r) => s + r.balancePeriods, 0).toFixed(2)),
-        totalDeficit: Number(rows.filter((r) => r.balancePeriods < 0).reduce((s, r) => s + Math.abs(r.balancePeriods), 0).toFixed(2)),
+        totalMain: Number(enrichedRows.reduce((s, r) => s + r.breakdown.mainPeriods, 0).toFixed(2)),
+        totalMakeup: Number(enrichedRows.reduce((s, r) => s + r.breakdown.makeupPeriods, 0).toFixed(2)),
+        totalSubstitution: Number(enrichedRows.reduce((s, r) => s + r.breakdown.substitutionPeriods, 0).toFixed(2)),
+        totalTeaching: Number(enrichedRows.reduce((s, r) => s + r.teachingPeriods, 0).toFixed(2)),
+        totalGddp: Number(enrichedRows.reduce((s, r) => s + r.gddpPeriods, 0).toFixed(2)),
+        totalHdtn: Number(enrichedRows.reduce((s, r) => s + r.hdtnPeriods, 0).toFixed(2)),
+        totalSpecial: Number(enrichedRows.reduce((s, r) => s + r.gddpPeriods + r.hdtnPeriods, 0).toFixed(2)),
+        totalDuty: Number(enrichedRows.reduce((s, r) => s + r.dutyPeriods, 0).toFixed(2)),
+        totalTaught: Number(enrichedRows.reduce((s, r) => s + r.totalPeriods, 0).toFixed(2)),
+        totalQuota: Number(enrichedRows.reduce((s, r) => s + r.quotaPeriods, 0).toFixed(2)),
+        totalExcess: Number(enrichedRows.filter((r) => r.balancePeriods > 0).reduce((s, r) => s + r.balancePeriods, 0).toFixed(2)),
+        totalDeficit: Number(enrichedRows.filter((r) => r.balancePeriods < 0).reduce((s, r) => s + Math.abs(r.balancePeriods), 0).toFixed(2)),
       };
 
-      res.json({ fromDate, toDate, totals, rows });
+      res.json({ fromDate, toDate, totals, rows: enrichedRows });
     } catch (err) {
       next(err);
     }
