@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { formatDateVi } from '../lib/date';
+import { formatDateVi, todayVnIso } from '../lib/date';
 import { DateInputVi } from '../components/DateInputVi';
 import { Calendar, Plus, Trash2, Search, CheckCircle2, AlertCircle, Save } from 'lucide-react';
 import { apiRequest, ApiError } from '../lib/api';
@@ -119,7 +119,7 @@ export function PhtSetupPage() {
   const [ruleRole, setRuleRole] = useState<UserRole>('TEACHER');
   const [rulePeriods, setRulePeriods] = useState(17);
   const [ruleDate, setRuleDate] = useState(
-    selectedYear?.startDate ? selectedYear.startDate.slice(0, 10) : new Date().toISOString().slice(0, 10),
+    selectedYear?.startDate ? selectedYear.startDate.slice(0, 10) : todayVnIso(),
   );
   const [ruleNote, setRuleNote] = useState('');
 

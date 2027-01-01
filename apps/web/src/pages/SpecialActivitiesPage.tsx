@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { DateInputVi } from '../components/DateInputVi';
+import { todayVnIso } from '../lib/date';
 import {
   Plus,
   CheckCircle2,
@@ -157,7 +158,7 @@ export function SpecialActivitiesPage() {
 
   // Modal xác nhận đã thực hiện 1 cú bấm
   const [confirmModalItem, setConfirmModalItem] = useState<ProgrammePlanItem | null>(null);
-  const [confirmDate, setConfirmDate] = useState(new Date().toISOString().slice(0, 10));
+  const [confirmDate, setConfirmDate] = useState(() => todayVnIso());
   const [confirmRawPeriods, setConfirmRawPeriods] = useState(1);
   const [confirmTeacherIds, setConfirmTeacherIds] = useState<string[]>([]);
   const [confirmClassIds, setConfirmClassIds] = useState<string[]>([]);
@@ -171,7 +172,7 @@ export function SpecialActivitiesPage() {
   const [gradeFilter, setGradeFilter] = useState<string>('10');
   const [selectedPpctId, setSelectedPpctId] = useState('');
   const [title, setTitle] = useState('');
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => todayVnIso());
   const [selectedClassIds, setSelectedClassIds] = useState<string[]>([]);
   const [selectedTeacherIds, setSelectedTeacherIds] = useState<string[]>([]);
   const [teacherSearch, setTeacherSearch] = useState('');
@@ -371,7 +372,7 @@ export function SpecialActivitiesPage() {
 
   const openConfirmModal = (item: ProgrammePlanItem) => {
     setConfirmModalItem(item);
-    setConfirmDate(item.confirmedDate ?? new Date().toISOString().slice(0, 10));
+    setConfirmDate(item.confirmedDate ?? todayVnIso());
     setConfirmRawPeriods(item.rawPeriods);
     setConfirmTeacherIds([...item.teacherIds]);
     const defaultClassIds =

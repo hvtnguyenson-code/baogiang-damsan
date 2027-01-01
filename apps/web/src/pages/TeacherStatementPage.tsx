@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
-import { formatDateVi } from '../lib/date';
+import { formatDateVi, formatVnSignatureDate } from '../lib/date';
 import { DateInputVi } from '../components/DateInputVi';
 import { SearchableSelect } from '../components/SearchableSelect';
 import {
@@ -844,8 +844,7 @@ export function TeacherStatementPage() {
           {/* Phần ngày ký & chữ ký chuẩn mẫu Đam San (hiển thị đẹp khi in) */}
           <div className={`pt-2 space-y-3 print:break-inside-avoid ${isCompactPrint ? 'print:pt-1 print:space-y-1' : 'print:pt-1 print:space-y-2'}`}>
             <div className="text-right text-[12pt] italic text-[#334155]">
-              Ea Drông, ngày {String(today.getDate()).padStart(2, '0')} tháng{' '}
-              {String(today.getMonth() + 1).padStart(2, '0')} năm {today.getFullYear()}
+              Ea Drông, {formatVnSignatureDate(today)}
             </div>
             <div className="grid grid-cols-3 gap-4 text-center text-[12pt]">
               <div>

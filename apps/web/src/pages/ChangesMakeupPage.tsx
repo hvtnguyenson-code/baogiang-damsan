@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { DateInputVi } from '../components/DateInputVi';
+import { todayVnIso } from '../lib/date';
 import { SearchableSelect } from '../components/SearchableSelect';
 import { Plus, Search, XCircle, CheckCircle2, AlertCircle, Users, CalendarOff, ArrowLeftRight, ShieldCheck , Download } from 'lucide-react';
 import { apiRequest, ApiError } from '../lib/api';
@@ -145,7 +146,7 @@ export function ChangesMakeupPage({ mode = 'personal' }: { mode?: 'personal' | '
     { shift: 'MORNING' | 'AFTERNOON'; periodNumber: number; classId: string; className: string; subjectName: string }[]
   >([]);
   const [loadingDaySlots, setLoadingDaySlots] = useState(false);
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => todayVnIso());
   const [shift, setShift] = useState<'MORNING' | 'AFTERNOON'>('MORNING');
   const [periodNumber, setPeriodNumber] = useState(1);
   const [classId, setClassId] = useState('');
@@ -160,7 +161,7 @@ export function ChangesMakeupPage({ mode = 'personal' }: { mode?: 'personal' | '
   const [exceptionSearch, setExceptionSearch] = useState('');
 
   // State Tab 2: Khai báo lịch nghỉ / Ngoại lệ đặc biệt
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = todayVnIso();
   const [exScope, setExScope] = useState<ExceptionScope>('SCHOOL');
   const [exGrades, setExGrades] = useState<number[]>([10]);
   const [exClassIds, setExClassIds] = useState<string[]>([]);

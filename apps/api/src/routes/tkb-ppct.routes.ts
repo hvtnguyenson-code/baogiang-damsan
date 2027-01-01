@@ -6,6 +6,7 @@ import { prisma } from '../lib/prisma';
 import { recordAudit } from '../lib/audit';
 import { requireAuth, requireRoles } from '../middleware/auth';
 import { getSpecializedOverrides } from '../lib/teaching-engine';
+import { formatVnDateDisplay, todayVnIso } from '../lib/vn-time';
 
 export const tkbPpctRouter = Router();
 
@@ -687,7 +688,7 @@ tkbPpctRouter.post('/years/:yearId/timetable/apply', upload.single('file'), asyn
       return;
     }
     const yearId = String(req.params.yearId);
-    const name = String(req.body?.name ?? '').trim() || `TKB áp dụng ${new Date().toLocaleDateString('vi-VN')}`;
+    const name = String(req.body?.name ?? '').trim() || `TKB áp dụng ${formatVnDateDisplay()}`;
     const effectiveWeek = Math.max(1, Number(req.body?.effectiveWeek || '1'));
     const matchedWeek = await prisma.academicWeek.findFirst({
       where: { academicYearId: yearId, weekNumber: effectiveWeek },
@@ -695,7 +696,7 @@ tkbPpctRouter.post('/years/:yearId/timetable/apply', upload.single('file'), asyn
     const rawDateStr = String(req.body?.effectiveDate ?? '').trim();
     const effectiveDate = matchedWeek
       ? (rawDateStr && /^\d{4}-\d{2}-\d{2}$/.test(rawDateStr) ? new Date(rawDateStr) : matchedWeek.startDate)
-      : new Date(rawDateStr || new Date().toISOString().slice(0, 10));
+      : new Date(rawDateStr || todayVnIso());
 
     const parsed = await parseTkbWorkbook(yearId, req.file.buffer);
     if (parsed.validRows.length === 0) {

@@ -17,6 +17,7 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import { apiRequest, ApiError } from '../lib/api';
+import { getVnDayOfWeek, todayVnIso } from '../lib/date';
 import { SearchableSelect } from '../components/SearchableSelect';
 import { matchesVi } from '../lib/search';
 import { useWorkingYear } from '../context/WorkingYearContext';
@@ -65,6 +66,7 @@ interface TeacherInfo {
 interface WeeklyResponse {
   weeks: WeekItem[];
   selectedWeek: WeekItem | null;
+  todayVn?: string;
   activeVersion: { id: string; name: string; effectiveWeek: number } | null;
   teacherInfo?: TeacherInfo | null;
   noWeeks?: boolean;
@@ -260,9 +262,8 @@ export function TeacherSchedulePage() {
   const subMakeupCount = items.filter((i) => i.statusBadge.startsWith('Dạy thay') || i.statusBadge === 'Dạy bù').length;
   const offCount = items.filter((i) => i.statusBadge.startsWith('Nghỉ')).length;
 
-  const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
-  const todayJsDay = new Date().getDay();
-  const todayDayOfWeek = todayJsDay === 0 ? 8 : todayJsDay + 1;
+  const todayIso = data?.todayVn ?? todayVnIso();
+  const todayDayOfWeek = useMemo(() => getVnDayOfWeek(todayIso), [todayIso]);
   const isCurrentWeekSelected = useMemo(() => {
     const sw = data?.selectedWeek;
     if (!sw) return false;

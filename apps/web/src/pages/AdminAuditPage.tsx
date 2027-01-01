@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { RefreshCw, Search } from 'lucide-react';
 import { apiRequest, ApiError } from '../lib/api';
+import { formatVnDateTime } from '../lib/date';
 import { matchesVi } from '../lib/search';
 import type { AuditLogItem } from '../types';
 
@@ -105,7 +106,7 @@ export function AdminAuditPage() {
               filteredLogs.map((log) => (
                 <tr key={log.id} className="hover:bg-[#f8fafc]">
                   <td className="px-4 py-2.5 font-mono text-xs text-[#334155] whitespace-nowrap">
-                    {new Date(log.createdAt).toLocaleString('vi-VN')}
+                    {formatVnDateTime(log.createdAt)}
                   </td>
                   <td className="px-4 py-2.5 whitespace-nowrap">
                     {log.actor ? (

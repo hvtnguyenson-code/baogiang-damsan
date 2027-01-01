@@ -21,6 +21,7 @@ import { prisma } from '../lib/prisma';
 import { requireAuth } from '../middleware/auth';
 import { buildYearTeachingLedger, isoDate } from '../lib/teaching-engine';
 import { registerVietnameseFonts } from '../lib/pdf-fonts';
+import { selectDefaultSchoolWeek, todayVnIso } from '../lib/vn-time';
 
 export const scheduleRouter = Router();
 scheduleRouter.use(requireAuth);
@@ -101,11 +102,7 @@ scheduleRouter.get('/years/:yearId/weekly', async (req, res, next) => {
       return;
     }
 
-    const todayStr = isoDate(new Date());
-    const selectedWeek =
-      weeks.find((w) => w.weekNumber === requestedWeek) ??
-      weeks.find((w) => isoDate(w.startDate) <= todayStr && todayStr <= isoDate(w.endDate)) ??
-      weeks[0];
+    const selectedWeek = selectDefaultSchoolWeek(weeks, requestedWeek);
 
     const ledger = await buildYearTeachingLedger(yearId, selectedWeek.weekNumber);
 
@@ -160,6 +157,7 @@ scheduleRouter.get('/years/:yearId/weekly', async (req, res, next) => {
     res.json({
       weeks,
       selectedWeek,
+      todayVn: todayVnIso(),
       activeVersion,
       teacherInfo,
       noWeeks: false,
@@ -215,11 +213,7 @@ scheduleRouter.get('/years/:yearId/weekly/export-excel', async (req, res, next) 
       return;
     }
 
-    const todayStr = isoDate(new Date());
-    const selectedWeek =
-      weeks.find((w) => w.weekNumber === requestedWeek) ??
-      weeks.find((w) => isoDate(w.startDate) <= todayStr && todayStr <= isoDate(w.endDate)) ??
-      weeks[0];
+    const selectedWeek = selectDefaultSchoolWeek(weeks, requestedWeek);
 
     const ledger = await buildYearTeachingLedger(yearId, selectedWeek.weekNumber);
     const rawEvents = ledger.eventsByWeek.get(selectedWeek.weekNumber) ?? [];
@@ -511,11 +505,7 @@ scheduleRouter.get('/years/:yearId/weekly/export-word', async (req, res, next) =
       return;
     }
 
-    const todayStr = isoDate(new Date());
-    const selectedWeek =
-      weeks.find((w) => w.weekNumber === requestedWeek) ??
-      weeks.find((w) => isoDate(w.startDate) <= todayStr && todayStr <= isoDate(w.endDate)) ??
-      weeks[0];
+    const selectedWeek = selectDefaultSchoolWeek(weeks, requestedWeek);
 
     const ledger = await buildYearTeachingLedger(yearId, selectedWeek.weekNumber);
     const rawEvents = ledger.eventsByWeek.get(selectedWeek.weekNumber) ?? [];
@@ -1005,11 +995,7 @@ scheduleRouter.get('/years/:yearId/weekly/export-pdf', async (req, res, next) =>
       return;
     }
 
-    const todayStr = isoDate(new Date());
-    const selectedWeek =
-      weeks.find((w) => w.weekNumber === requestedWeek) ??
-      weeks.find((w) => isoDate(w.startDate) <= todayStr && todayStr <= isoDate(w.endDate)) ??
-      weeks[0];
+    const selectedWeek = selectDefaultSchoolWeek(weeks, requestedWeek);
 
     const ledger = await buildYearTeachingLedger(yearId, selectedWeek.weekNumber);
     const rawEvents = ledger.eventsByWeek.get(selectedWeek.weekNumber) ?? [];

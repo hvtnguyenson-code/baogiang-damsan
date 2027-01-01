@@ -5,6 +5,7 @@ import multer from 'multer';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { recordAudit } from '../lib/audit';
+import { todayVnIso } from '../lib/vn-time';
 import { requireAuth, requireRoles } from '../middleware/auth';
 
 export const assignmentsRouter = Router();
@@ -667,7 +668,7 @@ assignmentsRouter.post('/years/:yearId/matrix-apply', upload.single('file'), asy
       return;
     }
     const yearId = String(req.params.yearId);
-    const effectiveFromStr = String(req.body?.effectiveFrom ?? '').trim() || new Date().toISOString().slice(0, 10);
+    const effectiveFromStr = String(req.body?.effectiveFrom ?? '').trim() || todayVnIso();
     const effectiveFrom = new Date(effectiveFromStr);
 
     const parsed = await parseAssignmentMatrix(yearId, req.file.buffer);

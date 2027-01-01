@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { DateInputVi } from '../components/DateInputVi';
 import { SearchableSelect } from '../components/SearchableSelect';
-import { formatDateVi } from '../lib/date';
+import { formatDateVi, todayVnIso } from '../lib/date';
 import { Plus, Trash2, CheckCircle2, AlertCircle, Download, Upload, FileSpreadsheet, Search, X } from 'lucide-react';
 import { apiRequest, apiUpload, ApiError } from '../lib/api';
 import { matchesVi } from '../lib/search';
@@ -100,7 +100,7 @@ export function PhtAssignmentsPage() {
   const [subjectId, setSubjectId] = useState('');
   const [periodsPerWeek, setPeriodsPerWeek] = useState(2);
   const [effectiveFrom, setEffectiveFrom] = useState(
-    selectedYear?.startDate ? selectedYear.startDate.slice(0, 10) : new Date().toISOString().slice(0, 10),
+    selectedYear?.startDate ? selectedYear.startDate.slice(0, 10) : todayVnIso(),
   );
 
   useEffect(() => {
@@ -114,7 +114,7 @@ export function PhtAssignmentsPage() {
   const [dutyId, setDutyId] = useState('');
   const [dutyScope, setDutyScope] = useState('');
   const [endingDutyId, setEndingDutyId] = useState<string | null>(null);
-  const [endingDutyDate, setEndingDutyDate] = useState(new Date().toISOString().slice(0, 10));
+  const [endingDutyDate, setEndingDutyDate] = useState(() => todayVnIso());
   const [dutySearch, setDutySearch] = useState('');
   const staffOptions = useMemo(
     () => staff.map((u) => ({ value: u.id, label: u.fullName, sublabel: u.subjectGroup?.name ?? undefined })),
@@ -1110,7 +1110,7 @@ export function PhtAssignmentsPage() {
                                 type="button"
                                 onClick={() => {
                                   setEndingDutyId(da.id);
-                                  setEndingDutyDate(new Date().toISOString().slice(0, 10));
+                                  setEndingDutyDate(todayVnIso());
                                 }}
                                 title="Giữ nguyên số tiết các tuần cũ, chỉ ngừng tính từ sau ngày chốt"
                                 className="text-xs font-semibold px-2 py-1 rounded border border-[#b45309] text-[#78350f] hover:bg-[#fffbeb]"

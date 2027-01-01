@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { DateInputVi } from '../components/DateInputVi';
+import { todayVnIso } from '../lib/date';
 import { SearchableSelect } from '../components/SearchableSelect';
 import { Upload, Download, CheckCircle2, AlertCircle, FileSpreadsheet, AlertTriangle, Search, Layers, RotateCcw, Save } from 'lucide-react';
 import { apiRequest, apiUpload, ApiError } from '../lib/api';
@@ -139,7 +140,7 @@ export function PhtTkbPpctPage() {
   const [tkbPreview, setTkbPreview] = useState<TkbPreviewResult | null>(null);
   const [tkbName, setTkbName] = useState('TKB áp dụng chính thức');
   const [tkbWeek, setTkbWeek] = useState(1);
-  const [tkbDate, setTkbDate] = useState(new Date().toISOString().slice(0, 10));
+  const [tkbDate, setTkbDate] = useState(() => todayVnIso());
 
   // PPCT upload state (hỗ trợ tải 1 hoặc nhiều file cùng lúc)
   const [ppctFiles, setPpctFiles] = useState<File[]>([]);

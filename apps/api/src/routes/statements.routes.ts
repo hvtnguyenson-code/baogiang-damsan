@@ -23,6 +23,7 @@ import { recordAudit } from '../lib/audit';
 import { requireAuth, requireRoles } from '../middleware/auth';
 import { buildYearTeachingLedger } from '../lib/teaching-engine';
 import { registerVietnameseFonts } from '../lib/pdf-fonts';
+import { formatVnSignatureDate } from '../lib/vn-time';
 
 export const statementsRouter = Router();
 statementsRouter.use(requireAuth);
@@ -1802,10 +1803,7 @@ statementsRouter.get('/years/:yearId/my-export-word', async (req, res, next) => 
       }),
     );
 
-    const today = new Date();
-    const dateLine = `Ea Drông, ngày ${String(today.getDate()).padStart(2, '0')} tháng ${String(
-      today.getMonth() + 1,
-    ).padStart(2, '0')} năm ${today.getFullYear()}`;
+    const dateLine = `Ea Drông, ${formatVnSignatureDate()}`;
     const headName = teacherFull?.subjectGroup?.headTeacher?.fullName ?? '';
 
     const doc = new Document({
@@ -2246,10 +2244,7 @@ statementsRouter.get('/years/:yearId/my-export-pdf', async (req, res, next) => {
     y += totH;
 
     // Ngày ký & 3 cột chữ ký
-    const today = new Date();
-    const dateLine = `Ea Drông, ngày ${String(today.getDate()).padStart(2, '0')} tháng ${String(
-      today.getMonth() + 1,
-    ).padStart(2, '0')} năm ${today.getFullYear()}`;
+    const dateLine = `Ea Drông, ${formatVnSignatureDate()}`;
     const headName = teacherFull?.subjectGroup?.headTeacher?.fullName ?? '';
 
     const dateY = Math.min(pageH - 76, y + 10);
