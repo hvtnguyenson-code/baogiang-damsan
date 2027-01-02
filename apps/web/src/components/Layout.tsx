@@ -3,7 +3,6 @@ import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import {
   LogOut,
   KeyRound,
-  ShieldCheck,
   Calendar,
   Bell,
   CheckCheck,
@@ -109,9 +108,11 @@ export function Layout() {
         {/* Header Desktop (md trở lên) + Compact Mobile Header (< 768px, cao <= 56px) */}
         <div className="max-w-7xl mx-auto px-3 md:px-4 h-14 md:h-auto md:py-3 flex items-center justify-between gap-2 md:gap-3">
           <div className="flex items-center gap-2 md:gap-3 min-w-0">
-            <div className="w-8 h-8 md:w-9 md:h-9 rounded bg-[#2563eb] flex items-center justify-center font-bold text-white shrink-0">
-              <ShieldCheck className="w-4 h-4 md:w-5 md:h-5" />
-            </div>
+            <img
+              src="/icons/icon-192.png?v=2"
+              alt="Báo giảng Đam San"
+              className="w-9 h-9 rounded-lg object-cover shadow-sm shrink-0"
+            />
             <div className="min-w-0">
               <div className="font-bold text-sm md:text-base leading-tight tracking-tight truncate">
                 Báo giảng Đam San
