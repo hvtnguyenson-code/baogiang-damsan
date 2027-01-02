@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback, useMemo } from 'react';
 import { DateInputVi } from '../components/DateInputVi';
 import { SearchableSelect } from '../components/SearchableSelect';
 import { formatDateVi } from '../lib/date';
-import { CheckCircle2, XCircle, AlertCircle, AlertTriangle, Download, Printer, BarChart3, ClipboardCheck, Search, Eye, X } from 'lucide-react';
+import { CheckCircle2, XCircle, AlertCircle, AlertTriangle, Download, Printer, BarChart3, ClipboardCheck, Search, Eye, X, Calendar } from 'lucide-react';
 import { apiRequest, ApiError } from '../lib/api';
 import { matchesVi } from '../lib/search';
 import { useWorkingYear } from '../context/WorkingYearContext';
@@ -654,8 +654,9 @@ export function ApprovalStatsPage() {
                     className="ds-input w-full h-10 text-xs py-1.5"
                   />
                 </div>
-                <span className="inline-flex items-center px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600 whitespace-nowrap w-fit">
-                  {shortDayMonth(fromDate)}–{shortDayMonth(toDate)} ({weeksCount} tuần)
+                <span className="inline-flex items-center gap-1.5 h-10 px-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 font-bold text-sm whitespace-nowrap w-fit">
+                  <Calendar className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span>{shortDayMonth(fromDate)}–{shortDayMonth(toDate)} ({weeksCount} tuần)</span>
                 </span>
               </div>
 
