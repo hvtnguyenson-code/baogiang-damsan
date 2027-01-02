@@ -568,9 +568,9 @@ export function ApprovalStatsPage() {
       {tab === 'stats' && (
         <div className="space-y-4 print-a4-landscape">
           <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3 print:hidden">
-            {/* Hàng 1: Khối lọc Thời gian (5 ô thẳng hàng tuyệt đối) */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
-              <div className="w-full">
+            {/* Hàng 1: Khối lọc Thời gian (3 ô tuần rộng rãi, 2 ô ngày vừa khít) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[1.35fr_1.35fr_1.35fr_0.95fr_0.95fr] gap-3 items-end">
+              <div className="w-full min-w-0">
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Chọn nhanh 1 tuần</label>
                 <SearchableSelect
                   options={weeks.map((w) => ({
@@ -584,7 +584,7 @@ export function ApprovalStatsPage() {
                   searchPlaceholder="Gõ số tuần hoặc ngày..."
                 />
               </div>
-              <div className="w-full">
+              <div className="w-full min-w-0">
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Từ tuần</label>
                 <SearchableSelect
                   options={weeks.map((w) => ({
@@ -598,7 +598,7 @@ export function ApprovalStatsPage() {
                   searchPlaceholder="Gõ số tuần..."
                 />
               </div>
-              <div className="w-full">
+              <div className="w-full min-w-0">
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Đến tuần</label>
                 <SearchableSelect
                   options={weeks.map((w) => ({
@@ -612,13 +612,21 @@ export function ApprovalStatsPage() {
                   searchPlaceholder="Gõ số tuần..."
                 />
               </div>
-              <div className="w-full">
+              <div className="w-full min-w-0">
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Từ ngày</label>
-                <DateInputVi value={fromDate} onChange={handleManualFromDate} className="h-10 w-full" />
+                <DateInputVi
+                  value={fromDate}
+                  onChange={handleManualFromDate}
+                  className="border border-slate-400 border-l-[3px] border-l-blue-600 rounded-lg bg-white h-10 w-full"
+                />
               </div>
-              <div className="w-full">
+              <div className="w-full min-w-0">
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Đến ngày</label>
-                <DateInputVi value={toDate} onChange={handleManualToDate} className="h-10 w-full" />
+                <DateInputVi
+                  value={toDate}
+                  onChange={handleManualToDate}
+                  className="border border-slate-400 border-l-[3px] border-l-blue-600 rounded-lg bg-white h-10 w-full"
+                />
               </div>
             </div>
 
@@ -628,14 +636,14 @@ export function ApprovalStatsPage() {
                 <select
                   value={groupFilter}
                   onChange={(e) => setGroupFilter(e.target.value)}
-                  className="ds-input w-full sm:w-60 h-10 text-xs py-1.5"
+                  className="ds-input w-full sm:w-64 lg:w-72 shrink-0 h-10 text-xs py-1.5"
                 >
                   <option value="">Tất cả tổ chuyên môn ({stats?.rows.length ?? 0} GV)</option>
                   {groupOptions.map((g) => (
                     <option key={g} value={g}>{g}</option>
                   ))}
                 </select>
-                <div className="relative w-full sm:w-64">
+                <div className="relative w-full sm:w-60 lg:flex-1 lg:min-w-[220px] lg:max-w-[280px]">
                   <Search className="w-3.5 h-3.5 text-[#64748b] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="search"
@@ -647,9 +655,7 @@ export function ApprovalStatsPage() {
                   />
                 </div>
                 <span className="inline-flex items-center px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-600 whitespace-nowrap w-fit">
-                  Kỳ: <strong className="ml-1">{formatDateVi(fromDate)} – {formatDateVi(toDate)}</strong>
-                  <span className="mx-1">·</span>
-                  <strong>{weeksCount} tuần</strong>
+                  {shortDayMonth(fromDate)}–{shortDayMonth(toDate)} ({weeksCount} tuần)
                 </span>
               </div>
 
@@ -657,25 +663,25 @@ export function ApprovalStatsPage() {
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <a
                     href={`/api/statements/years/${selectedYearId}/statistics/export?fromDate=${fromDate}&toDate=${toDate}${groupFilter ? `&groupName=${encodeURIComponent(groupFilter)}` : ''}`}
-                    className="ds-btn-primary h-10 px-3.5 inline-flex items-center gap-1.5"
+                    className="ds-btn-primary h-10 px-3 text-sm whitespace-nowrap inline-flex items-center gap-1.5"
                   >
                     <Download className="w-4 h-4" />
-                    <span>Xuất Excel kỳ này</span>
+                    <span>Excel kỳ này</span>
                   </a>
                   <a
                     href={`/api/statements/years/${selectedYearId}/export-annual-matrix`}
-                    className="ds-btn-secondary h-10 px-3.5 inline-flex items-center gap-1.5"
+                    className="ds-btn-secondary h-10 px-3 text-sm whitespace-nowrap inline-flex items-center gap-1.5"
                   >
                     <Download className="w-4 h-4" />
-                    <span>Xuất Ma trận 35 tuần</span>
+                    <span>Ma trận 35 tuần</span>
                   </a>
                   <button
                     type="button"
                     onClick={() => window.print()}
-                    className="ds-btn-secondary h-10 px-3.5 inline-flex items-center gap-1.5"
+                    className="ds-btn-secondary h-10 px-3 text-sm whitespace-nowrap inline-flex items-center gap-1.5"
                   >
                     <Printer className="w-4 h-4" />
-                    <span>In / Xuất PDF</span>
+                    <span>In / PDF</span>
                   </button>
                 </div>
               )}
